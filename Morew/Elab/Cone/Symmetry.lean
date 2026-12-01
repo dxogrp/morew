@@ -4,7 +4,7 @@ SPDX-License-Identifier: Apache-2.0
 -/
 module
 
-public import Morew.Conic.PSD
+public import Morew.Matrix.SymmMatrix
 public import Morew.Elab.Affine.Expansion
 public import Morew.Elab.Evidence
 public import Mathlib.Tactic.FinCases
@@ -36,12 +36,6 @@ theorem sumSymmetric {ι n : Type*} (s : Finset ι)
     (∑ i ∈ s, f i).IsSymm := by
   simp only [Matrix.IsSymm, Matrix.transpose_sum, fun i => (h i).eq]
 
-theorem posDefSymmetric {n : Type*} (M : Matrix n n ℝ)
-    (h : M.PosDef) : M.IsSymm := Matrix.isHermitian_iff_isSymm.mp h.isHermitian
-
-theorem psdSymmetric {n : Type*} (M : Matrix n n ℝ)
-    (h : M.PosSemidef) : M.IsSymm := Matrix.isHermitian_iff_isSymm.mp h.isHermitian
-
 private meta def structuralRules (matrix : Expr) : Array Name := Id.run do
   let head := matrix.getAppFn.constName?
   if head == some ``HAdd.hAdd then
@@ -55,15 +49,15 @@ private meta def structuralRules (matrix : Expr) : Array Name := Id.run do
   if head == some ``Matrix.diagonal then return #[``Matrix.isSymm_diagonal]
   if head == some ``Finset.sum then return #[``sumSymmetric]
   if head == some ``Matrix.fromBlocks then return #[``Matrix.IsSymm.fromBlocks]
-  if head == some ``Morew.Conic.fromBlocksFin then
-    return #[``Morew.Conic.isSymm_fromBlocksFin]
+  if head == some ``Matrix.fromBlocksFin then
+    return #[``Matrix.IsSymm.fromBlocksFin]
   if head == some ``Matrix.reindex then return #[``Matrix.IsSymm.reindex]
   if head == some ``DFunLike.coe && matrix.getAppNumArgs == 6 then
     let operation := matrix.getAppArgs[4]!
     if operation.isAppOf ``Matrix.reindex then return #[``Matrix.IsSymm.reindex]
   if head == some ``Matrix.submatrix then return #[``Matrix.IsSymm.submatrix]
-  if head == some ``Morew.Conic.SymmetricMatrix.toMatrix then
-    return #[``Morew.Conic.SymmetricMatrix.toMatrix_isSymm]
+  if head == some ``Morew.SymmMatrix.toMatrix then
+    return #[``Morew.SymmMatrix.toMatrix_isSymm]
   if head == some ``OfNat.ofNat then return #[``Matrix.isSymm_zero, ``Matrix.isSymm_one]
   if head == some ``Zero.zero then return #[``Matrix.isSymm_zero]
   return #[]
@@ -140,7 +134,7 @@ private meta partial def solve (goal : MVarId) (hypotheses : Array Expr) (fuel :
         for subgoal in goals do solve subgoal hypotheses (fuel - 1)
         return
       catch _ => saved.restore
-    for name in #[``posDefSymmetric, ``psdSymmetric] do
+    for name in #[``Matrix.PosDef.isHermitian, ``Matrix.PosSemidef.isHermitian] do
       try
         let goals ← goal.apply (← mkConstWithFreshMVarLevels name)
         for subgoal in goals do solve subgoal hypotheses (fuel - 1)

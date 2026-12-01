@@ -111,7 +111,7 @@ private meta def canonicalPSD : Expr :=
 
 theorem psdMembership {n : Nat}
     (value : Matrix (Fin n) (Fin n) ℝ) (symmetric : value.IsSymm) :
-    value.PosSemidef ↔ Morew.Conic.SymmetricMatrix.ofMatrix value symmetric ∈
+    value.PosSemidef ↔ Morew.SymmMatrix.ofMatrix value symmetric ∈
       (Morew.Conic.Cone.psd n).carrier := Iff.rfl
 
 private meta def canonicalScalarZeroMembership : Expr :=
@@ -279,26 +279,16 @@ meta def psdValue? (point body : Expr) : MetaM (Option Expr) := do
       let .ok (cone, value) ← membershipData point body none | return .error ()
       unless cone.isAppOfArity ``Morew.Conic.Cone.psd 1 do return .error ()
       let value ← Expr.reduceStructure value
-      if value.isAppOfArity ``Morew.Conic.SymmetricMatrix.ofMatrix 3 then
+      if value.isAppOfArity ``Morew.SymmMatrix.ofMatrix 3 then
         return .ok value.getAppArgs[1]!
-      return .ok (← mkAppM ``Morew.Conic.SymmetricMatrix.toMatrix #[value])
+      return .ok (← mkAppM ``Morew.SymmMatrix.toMatrix #[value])
     unless body.isAppOf ``Matrix.PosSemidef do return .error ()
     let value := body.getAppArgs.back!
-    let .forallE _ row columnType _ ← whnf (← inferType value) | return .error ()
-    let .forallE _ column scalar _ ← whnf columnType | return .error ()
-    let row ← whnf row
-    let column ← whnf column
-    unless row.isAppOfArity ``Fin 1 && column.isAppOfArity ``Fin 1 &&
-        (← isDefEq row column) && (← whnf scalar).isConstOf ``Real do return .error ()
-    let n := row.getAppArgs[0]!
+    let some n ← Expr.squareRealMatrixDimension? (← inferType value) | return .error ()
     if ← Expr.depends point n then return .error ()
     let canonical := (mkAppN canonicalPSD
       #[n, value]).headBeta
-    let arguments := body.getAppArgs
-    let expected := canonical.getAppArgs
-    unless arguments.size == expected.size do return .error ()
-    for index in [:arguments.size - 1] do
-      unless ← isDefEq arguments[index]! expected[index]! do return .error ()
+    unless (← Expr.operationPrefixMismatch? body canonical 1).isNone do return .error ()
     unless ← isDefEq body canonical do return .error ()
     return .ok value
   return result.toOption
@@ -390,27 +380,23 @@ private meta def normalizePSDRow (predicate domain point body : Expr)
     (provider : Affine.EvidenceProvider) (label? : Option Name) :
     MetaM (Except Expr.Error RowResult) := do
   let value := body.getAppArgs.back!
-  let .forallE _ row columnType _ ← whnf (← inferType value)
+  let type ← inferType value
+  let .forallE _ _ columnType _ ← whnf type
     | return .error (← rowError body "PSD coordinates require a square real matrix indexed by Fin n" label?)
-  let .forallE _ column scalar _ ← whnf columnType
+  let .forallE .. ← whnf columnType
     | return .error (← rowError body "PSD coordinates require a square real matrix indexed by Fin n" label?)
-  let row ← whnf row
-  let column ← whnf column
-  unless row.isAppOfArity ``Fin 1 && column.isAppOfArity ``Fin 1 &&
-      (← isDefEq row column) && (← whnf scalar).isConstOf ``Real do
-    return .error (← rowError body "PSD coordinates require a square real matrix indexed by Fin n; use fromBlocksFin for block indexing" label?)
-  let n := row.getAppArgs[0]!
+  let some n ← Expr.squareRealMatrixDimension? type
+    | return .error (← rowError body "PSD coordinates require a square real matrix indexed by Fin n; use fromBlocksFin for block indexing" label?)
   if ← Expr.depends point n then
     return .error (← rowError body "PSD matrix dimension depends on the decision point" label?)
   let canonical := (mkAppN canonicalPSD
     #[n, value]).headBeta
-  let arguments := body.getAppArgs
-  let canonicalArguments := canonical.getAppArgs
-  unless arguments.size == canonicalArguments.size do
+  match ← Expr.operationPrefixMismatch? body canonical 1 with
+  | some .shape =>
     return .error (← rowError body "PSD predicate has an unsupported instance signature" label?)
-  for index in [:arguments.size - 1] do
-    unless ← isDefEq arguments[index]! canonicalArguments[index]! do
-      return .error (← rowError body "PSD predicate uses unsupported scalar or matrix instances" label?)
+  | some .argument =>
+    return .error (← rowError body "PSD predicate uses unsupported scalar or matrix instances" label?)
+  | none => pure ()
   unless ← isDefEq body canonical do
     return .error (← rowError body "PSD predicate uses unsupported scalar or matrix instances" label?)
   let source ← mkLambdaFVars #[point] value
@@ -423,17 +409,17 @@ private meta def normalizePSDRow (predicate domain point body : Expr)
     | return .error (← rowError value
         m!"missing global matrix symmetry: required ∀ point, ({source} point).IsSymm; supply an all-point symmetry proof or a structurally symmetric expression" label?)
   let cone ← mkAppM ``Morew.Conic.Cone.psd #[n]
-  let target ← mkAppM ``Morew.Conic.SymmetricMatrix #[n]
+  let target ← mkAppM ``Morew.SymmMatrix #[n]
   let (constraint, membershipIff) ← Space.withCanonicalConeSpaces domain target do
     let certificate ← Affine.Space.withCanonicalSpaces #[domain, ← inferType value, target] do
       let ordinary ← mkAppM ``Morew.Affine.Certified.mk
         #[affine.map, affine.pointwiseEquality]
-      instantiateMVars (← mkAppM ``Morew.Affine.Certified.toSymmetricMatrix
+      instantiateMVars (← mkAppM ``Morew.Affine.Certified.toSymmMatrix
         #[ordinary, symmetric])
     let map ← mkProjection certificate `map
     let correct ← mkProjection certificate `correct
     let lifted ← mkLambdaFVars #[point]
-      (← mkAppM ``Morew.Conic.SymmetricMatrix.ofMatrix #[value, mkApp symmetric point])
+      (← mkAppM ``Morew.SymmMatrix.ofMatrix #[value, mkApp symmetric point])
     return (← instantiateMVars (← mkAppM ``Morew.Conic.Constraint.mk #[cone, map]),
       ← instantiateMVars (← mkAppM ``normalizeMembership #[cone, map, lifted, correct]))
   let conversion ← mkAppM ``psdMembership #[value, mkApp symmetric point]

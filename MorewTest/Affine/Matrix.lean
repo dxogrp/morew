@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 import MorewTest.Affine.Support
-import Morew.Affine.SymmetricMatrix
+import Morew.Affine.SymmMatrix
 import Morew.Elab.Affine.Space
 import Morew.Fn.Matrix
 
@@ -15,17 +15,17 @@ import Morew.Fn.Matrix
 namespace MorewTest.Affine.MatrixReification
 
 open Lean Lean.Meta Lean.Elab.Term
-open MorewTest.Affine Morew.Conic
+open Morew MorewTest.Affine
 open scoped Matrix BigOperators
 
-private abbrev SymmetricAlias (n : Nat) := SymmetricMatrix n
+private abbrev SymmetricAlias (n : Nat) := SymmMatrix n
 private def matrixHelper (x : ℝ) : Matrix (Fin 2) (Fin 2) ℝ := !![x, x + 1; x + 1, 2 * x]
 private def scalarHelper (x : ℝ) : ℝ := 2 * x + 1
 private def matrixOfHelper := Matrix.of (m := Fin 2) (n := Fin 2) (α := ℝ)
 private def matrixReindexHelper :=
   Matrix.reindex (Equiv.refl (Fin 2)) (Equiv.refl (Fin 2)) (α := ℝ)
 private def triangularHelper {n : Nat} (z : LowerTriangularEntries n) :=
-  lowerTriangularMatrix (fun ij => 2 * z ij + 1)
+  LowerTriangularEntries.toMatrix (fun ij => 2 * z ij + 1)
 
 /-! Native matrix operations remain available without helper expansion. -/
 
@@ -43,13 +43,13 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   assertAffine (← `(fun n : Nat => fun A : Matrix (Fin n) (Fin n) ℝ => Matrix.trace A)) 1
   assertAffine (← `(fun A : Matrix (Fin 0) (Fin 0) ℝ => Matrix.trace A))
   assertAffine (← `(fun n : Nat => fun z : LowerTriangularEntries n =>
-    lowerTriangularMatrix z)) 1
-  assertAffine (← `(fun z : LowerTriangularEntries 0 => lowerTriangularMatrix z))
+    z.toMatrix)) 1
+  assertAffine (← `(fun z : LowerTriangularEntries 0 => z.toMatrix))
   assertAffine (← `(fun n : Nat => fun p : LowerTriangularEntries n × (Fin n → ℝ) =>
-    lowerTriangularMatrix p.1 + Matrix.diagonal p.2)) 1
+    p.1.toMatrix + Matrix.diagonal p.2)) 1
   assertAffine (← `(fun n : Nat => fun z : LowerTriangularEntries n =>
-    fun i : Fin n => lowerTriangularMatrix z i i)) 1
-  assertAffine (← `(fun (m n : Nat) => fun p : SymmetricMatrix m × SymmetricMatrix n =>
+    fun i : Fin n => z.toMatrix i i)) 1
+  assertAffine (← `(fun (m n : Nat) => fun p : SymmMatrix m × SymmMatrix n =>
     (Matrix.trace p.1.toMatrix + Matrix.trace p.2.toMatrix) / 2)) 2
   assertAffine (← `(fun (m n : Nat) => fun A : Matrix (Fin m) (Fin n) ℝ => Aᵀ)) 2
   assertAffine (← `(fun A : Matrix (Fin 0) (Fin 2) ℝ => Aᵀ))
@@ -64,7 +64,7 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   assertAffine (← `(fun (m n : Nat) =>
     fun p : Matrix (Fin m) (Fin m) ℝ × Matrix (Fin m) (Fin n) ℝ ×
       Matrix (Fin n) (Fin m) ℝ × Matrix (Fin n) (Fin n) ℝ =>
-    fromBlocksFin p.1 p.2.1 p.2.2.1 p.2.2.2)) 2
+    Matrix.fromBlocksFin p.1 p.2.1 p.2.2.1 p.2.2.2)) 2
   assertAffine (← `(fun (l m n : Nat) (C : Matrix (Fin l) (Fin m) ℝ) =>
     fun A : Matrix (Fin m) (Fin n) ℝ => C * A)) 4
   assertAffine (← `(fun (l m n : Nat) (C : Matrix (Fin m) (Fin n) ℝ) =>
@@ -80,7 +80,7 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   assertAffine (← `(fun n : Nat => fun z : LowerTriangularEntries n =>
     triangularHelper z)) 1
   assertUnsupported (← `(fun z : LowerTriangularEntries 2 =>
-    lowerTriangularMatrix (fun ij => z ij ^ 2)))
+    LowerTriangularEntries.toMatrix (fun ij => z ij ^ 2)))
   assertUnsupported (← `(fun A : Matrix (Fin 1) (Fin 1) ℝ => A.det))
     (expectedHead? := some ``Matrix.det)
   assertUnsupported (← `(fun A : Matrix (Fin 1) (Fin 1) ℝ => Morew.Fn.logDet A))
@@ -111,25 +111,25 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 
 set_option morew.affine.maxExpansionDepth 0 in
 run_cmd Lean.Elab.Command.liftTermElabM do
-  assertAffine (← `(fun n : Nat => fun A : SymmetricMatrix n => A)) 1
+  assertAffine (← `(fun n : Nat => fun A : SymmMatrix n => A)) 1
   assertAffine (← `(fun n : Nat => fun A : SymmetricAlias n => A.toMatrix)) 1
-  assertAffine (← `(fun A : SymmetricMatrix 2 => A.val 0 1))
-  assertAffine (← `(fun A : SymmetricMatrix 2 => A.toMatrix 0 1))
+  assertAffine (← `(fun A : SymmMatrix 2 => A.val 0 1))
+  assertAffine (← `(fun A : SymmMatrix 2 => A.toMatrix 0 1))
   assertAffine (← `(fun p : ℝ × SymmetricAlias 2 => p.1 + p.2.toMatrix 0 1))
-  assertAffine (← `(fun A : SymmetricMatrix 2 => 2 • A - (-A)))
+  assertAffine (← `(fun A : SymmMatrix 2 => 2 • A - (-A)))
   assertAffine (← `(fun n : Nat => fun x : Fin n → ℝ =>
-    SymmetricMatrix.ofMatrix (Matrix.diagonal x) (Matrix.isSymm_diagonal x))) 1
+    SymmMatrix.ofMatrix (Matrix.diagonal x) (Matrix.isSymm_diagonal x))) 1
   assertAffine (← `(fun (n : Nat) (F : ℝ → Matrix (Fin n) (Fin n) ℝ)
-    (h : ∀ x, (F x).IsSymm) => fun _ : ℝ => SymmetricMatrix.ofMatrix (F 0) (h 0))) 3
-  assertAffine (← `(fun [AddCommGroup (SymmetricMatrix 2)] =>
-    fun A : SymmetricMatrix 2 => A)) 1
+    (h : ∀ x, (F x).IsSymm) => fun _ : ℝ => SymmMatrix.ofMatrix (F 0) (h 0))) 3
+  assertAffine (← `(fun [AddCommGroup (SymmMatrix 2)] =>
+    fun A : SymmMatrix 2 => A)) 1
 
 run_cmd Lean.Elab.Command.liftTermElabM do
   assertAffine (← `(fun x : ℝ => matrixHelper x))
   assertAffine (← `(fun x : ℝ => !![scalarHelper x, x; x, scalarHelper x]))
   assertAffine (← `(fun x : ℝ => (matrixHelper x)ᵀ))
   assertAffine (← `(fun x : Fin 2 → ℝ =>
-    SymmetricMatrix.ofMatrix (Matrix.diagonal (fun i => scalarHelper (x i)))
+    SymmMatrix.ofMatrix (Matrix.diagonal (fun i => scalarHelper (x i)))
       (Matrix.isSymm_diagonal _)))
 
 /-! Equivalence-valued helpers and local aliases preserve operand expansion. -/
@@ -168,7 +168,7 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 example {X : Type*} [AddCommGroup X] [Module ℝ X] {n : Nat}
     (f : X →ᵃ[ℝ] Matrix (Fin n) (Fin n) ℝ) (h : ∀ x, (f x).IsSymm)
     (x : X) (i j : Fin n) :
-    (Morew.Affine.restrictSymmetricMatrix f h x).toMatrix i j = f x i j := rfl
+    (AffineMap.toSymmMatrix f h x).toMatrix i j = f x i j := rfl
 
 /-! Nonlinear entries, bilinear matrix products and altered operation instances fail. -/
 
@@ -191,7 +191,7 @@ or the constant-map fast path. These malformed terms never become declarations. 
 
 run_cmd Lean.Elab.Command.liftTermElabM do
   let expression ← elaborate (← `(fun h : (Matrix.diagonal ![(1 : ℝ)]).IsSymm =>
-    fun _ : ℝ => SymmetricMatrix.ofMatrix (Matrix.diagonal ![1]) h))
+    fun _ : ℝ => SymmMatrix.ofMatrix (Matrix.diagonal ![1]) h))
   lambdaBoundedTelescope expression 1 fun parameters source => do
     let proofType ← inferType parameters[0]!
     for synthetic in [true, false] do

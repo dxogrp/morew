@@ -32,9 +32,9 @@ meta def checkPSDDetails (declaration : Lean.Name) (proofName : String)
   let compactAgain ← PrintDetails.printed declaration false
   unless compact == compactAgain do
     Lean.throwError "detailed PSD printing changed the next compact presentation"
-  unless !compact.contains "SymmetricMatrix.ofMatrix" && !compact.contains proofName do
+  unless !compact.contains "SymmMatrix.ofMatrix" && !compact.contains proofName do
     Lean.throwError m!"compact PSD printing retained its carrier conversion or proof: {compact}"
-  unless detailed.contains "SymmetricMatrix.ofMatrix" && detailed.contains proofName &&
+  unless detailed.contains "SymmMatrix.ofMatrix" && detailed.contains proofName &&
       !detailed.contains "⋯" && compact != detailed do
     Lean.throwError m!"detailed PSD printing did not restore its carrier conversion and proof: {detailed}"
   for fragment in required do
@@ -54,7 +54,7 @@ example : diagonalTarget.conicForm.data.toProblem = diagonalTarget :=
   diagonalTarget.conicForm.represents
 example : diagonalTarget.conicForm.data.rowCount = 2 := rfl
 example (x : ℝ) : diagonalTarget.feasible x ↔
-    SymmetricMatrix.ofMatrix (Matrix.diagonal ![x, 1]) (Matrix.isSymm_diagonal _) ∈ PSD 2 ∧
+    SymmMatrix.ofMatrix (Matrix.diagonal ![x, 1]) (Matrix.isSymm_diagonal _) ∈ PSD 2 ∧
       3 - x ∈ (Cone.nonnegScalar).carrier := Iff.rfl
 
 /--
@@ -92,7 +92,7 @@ info: problem (x : ℝ)
   let matrix := Matrix.diagonal ![x, 1]
   minimize x
   subject to
-    semidefinite : SymmetricMatrix.ofMatrix matrix (diagonalTarget._proof_14 x) ∈ PSD 2
+    semidefinite : SymmMatrix.ofMatrix matrix (diagonalTarget._proof_14 x) ∈ PSD 2
     upper : 3 - x ∈ ℝ₊
 -/
 #guard_msgs in
@@ -110,7 +110,7 @@ example : maximumTarget.conicForm.data.sense = ObjectiveSense.maximize := rfl
 example : GlobalEquiv maximumSource maximumTarget := maximumTarget.equiv
 
 def symmetricDecisionSource :=
-  problem (M : SymmetricMatrix 2)
+  problem (M : SymmMatrix 2)
     minimize M.toMatrix 0 0
     subject to
       semidefinite : M ∈ PSD 2
@@ -148,13 +148,13 @@ run_cmd do
 example : replayed n = target n := rfl
 end MatrixHelpers
 
-def schurMaximumSource (A : SymmetricMatrix 1) :=
+def schurMaximumSource (A : SymmMatrix 1) :=
   problem (B : Matrix (Fin 1) (Fin 1) ℝ) (t : ℝ)
     maximize t
     subject to
       schur : (Matrix.diagonal ![t] - B.transpose * A.toMatrix⁻¹ * B).PosSemidef
 
-variable (A : SymmetricMatrix 1) (hA : A.toMatrix.PosDef)
+variable (A : SymmMatrix 1) (hA : A.toMatrix.PosDef)
 
 reformulation schurSelected : (schurSource A) := by
   conic at schur using schurRule
@@ -174,13 +174,13 @@ reformulation schurMaximum : (schurMaximumSource A) := by
 example : (schurMaximum.conicForm A).data.sense = ObjectiveSense.maximize := rfl
 
 /-- This target retains symmetric block constructors instead of a native matrix. -/
-def blockSchurRule (A : SymmetricMatrix 1) (hA : A.toMatrix.PosDef) :
+def blockSchurRule (A : SymmMatrix 1) (hA : A.toMatrix.PosDef) :
     ConstraintRepr (fun p : Matrix (Fin 1) (Fin 1) ℝ × ℝ =>
       (Matrix.diagonal ![p.2] - p.1.transpose * A.toMatrix⁻¹ * p.1).PosSemidef) :=
   .ofIff (fun p => A.fromBlocks p.1
-    (SymmetricMatrix.ofMatrix (Matrix.diagonal ![p.2]) (Matrix.isSymm_diagonal _)) ∈ PSD (1 + 1))
+    (SymmMatrix.ofMatrix (Matrix.diagonal ![p.2]) (Matrix.isSymm_diagonal _)) ∈ PSD (1 + 1))
     (fun p => schurComplement_mem_iff A p.1
-      (SymmetricMatrix.ofMatrix (Matrix.diagonal ![p.2]) (Matrix.isSymm_diagonal _)) hA)
+      (SymmMatrix.ofMatrix (Matrix.diagonal ![p.2]) (Matrix.isSymm_diagonal _)) hA)
 
 reformulation blockSchur : (schurMaximumSource A) := by
   conic at schur using blockSchurRule
@@ -196,12 +196,12 @@ info: problem (B : Matrix (Fin 1) (Fin 1) ℝ) (t : ℝ)
 #printp blockSchur
 
 -- Only an unused diagonal index becomes anonymous in compact PSD output.
-def lambdaDiagonalSource (A : SymmetricMatrix 1) :=
+def lambdaDiagonalSource (A : SymmMatrix 1) :=
   problem (B : Matrix (Fin 1) (Fin 2) ℝ) (d : Fin 2 → ℝ) (t : ℝ)
     minimize t
     subject to
       constant : A.fromBlocks B
-        (SymmetricMatrix.ofMatrix (Matrix.diagonal (fun _ : Fin 2 => t))
+        (SymmMatrix.ofMatrix (Matrix.diagonal (fun _ : Fin 2 => t))
           (Matrix.isSymm_diagonal _)) ∈ PSD (1 + 2)
       indexed : (Matrix.diagonal (fun i : Fin 2 => d i + t)).PosSemidef
 
@@ -228,13 +228,13 @@ def nestedBlockSource :=
   problem (x y z : ℝ)
     minimize x
     subject to
-      semidefinite : (SymmetricMatrix.fromBlocks
-        (SymmetricMatrix.fromBlocks
-          (SymmetricMatrix.ofMatrix (Matrix.diagonal ![x]) (Matrix.isSymm_diagonal _))
+      semidefinite : (SymmMatrix.fromBlocks
+        (SymmMatrix.fromBlocks
+          (SymmMatrix.ofMatrix (Matrix.diagonal ![x]) (Matrix.isSymm_diagonal _))
           (0 : Matrix (Fin 1) (Fin 1) ℝ)
-          (SymmetricMatrix.ofMatrix (Matrix.diagonal ![y]) (Matrix.isSymm_diagonal _)))
+          (SymmMatrix.ofMatrix (Matrix.diagonal ![y]) (Matrix.isSymm_diagonal _)))
         (0 : Matrix (Fin (1 + 1)) (Fin 1) ℝ)
-        (SymmetricMatrix.ofMatrix (Matrix.diagonal ![z]) (Matrix.isSymm_diagonal _)))
+        (SymmMatrix.ofMatrix (Matrix.diagonal ![z]) (Matrix.isSymm_diagonal _)))
           ∈ PSD ((1 + 1) + 1)
 
 reformulation nestedBlocks : nestedBlockSource := by conic
@@ -242,7 +242,7 @@ reformulation nestedBlocks : nestedBlockSource := by conic
 -- Conversions outside a PSD coordinate keep their ordinary constructor syntax.
 def ordinaryConversionSource :=
   problem (x : ℝ)
-    let coordinate := SymmetricMatrix.ofMatrix (Matrix.diagonal ![x]) (Matrix.isSymm_diagonal _)
+    let coordinate := SymmMatrix.ofMatrix (Matrix.diagonal ![x]) (Matrix.isSymm_diagonal _)
     minimize coordinate.toMatrix 0 0
     subject to
       upper : x ≤ 3
@@ -254,22 +254,22 @@ run_cmd do
   checkPSDDetails ``nestedBlocks "_proof_"
     #["Matrix.diagonal ![x]", "Matrix.diagonal ![y]", "Matrix.diagonal ![z]", "fromBlocks"]
   let ordinary ← PrintDetails.printed ``ordinaryConversion false
-  unless ordinary.contains "let coordinate := SymmetricMatrix.ofMatrix" do
+  unless ordinary.contains "let coordinate := SymmMatrix.ofMatrix" do
     Lean.throwError m!"compact PSD formatting changed an unrelated local definition: {ordinary}"
 
-def rightSchurRule (D : SymmetricMatrix 1) (hD : D.toMatrix.PosDef) :
+def rightSchurRule (D : SymmMatrix 1) (hD : D.toMatrix.PosDef) :
     ConstraintRepr (fun p : Matrix (Fin 1) (Fin 1) ℝ × ℝ =>
       (Matrix.diagonal ![p.2] - p.1 * D.toMatrix⁻¹ * p.1.transpose).PosSemidef) :=
   .ofIff (fun p =>
-    (fromBlocksFin (Matrix.diagonal ![p.2]) p.1 p.1.transpose D.toMatrix).PosSemidef) (by
+    (Matrix.fromBlocksFin (Matrix.diagonal ![p.2]) p.1 p.1.transpose D.toMatrix).PosSemidef) (by
       intro p
-      simpa only [Cone.mem_psd, SymmetricMatrix.toMatrix_fromBlocks,
-        SymmetricMatrix.toMatrix_ofMatrix] using
+      simpa only [Cone.mem_psd, SymmMatrix.toMatrix_fromBlocks,
+        SymmMatrix.toMatrix_ofMatrix] using
         schurComplement_mem_iff_right
-          (SymmetricMatrix.ofMatrix (Matrix.diagonal ![p.2]) (Matrix.isSymm_diagonal _))
+          (SymmMatrix.ofMatrix (Matrix.diagonal ![p.2]) (Matrix.isSymm_diagonal _))
           p.1 D hD)
 
-def rightSchurSource (D : SymmetricMatrix 1) :=
+def rightSchurSource (D : SymmMatrix 1) :=
   problem (B : Matrix (Fin 1) (Fin 1) ℝ) (t : ℝ)
     minimize t
     subject to
@@ -410,7 +410,7 @@ run_cmd do
     Lean.Elab.Command.elabCommand (← `(noncomputable def $(Lean.mkIdent copied) := $term))
   let detailed ← PrintDetails.printed ``localLetGroupTarget true
   unless detailed.contains "symmetric" && detailed.contains "scalar" &&
-      detailed.contains "SymmetricMatrix.ofMatrix matrix" do
+      detailed.contains "SymmMatrix.ofMatrix matrix" do
     Lean.throwError m!"PSD normalization lost its nested let or proof bindings: {detailed}"
 
 example : localLetReplay = localLetTarget := rfl
@@ -425,7 +425,7 @@ def mixedMembershipSource :=
     minimize x
     subject to
       semidefinite : True ∧
-        (SymmetricMatrix.ofMatrix matrix (Matrix.isSymm_diagonal _) ∈ PSD 1 ∧
+        (SymmMatrix.ofMatrix matrix (Matrix.isSymm_diagonal _) ∈ PSD 1 ∧
           matrix.PosSemidef)
       scalar : let value := x; (value ∈ (Cone.nonnegScalar).carrier ∧ True) ∧ 0 ≤ value
 

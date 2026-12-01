@@ -18,6 +18,7 @@ search, and links to source files in the Morew repository.
 
 - [Core](api/Morew/Core.html): optimization problems, feasible points, and global equivalence.
 - [Functions](api/Morew/Fn.html): vector norms, powers, exponential functions, and matrix functions.
+- [Matrix support](api/Morew/Matrix/SymmMatrix.html): symmetric matrix spaces, block constructions, and linear algebra.
 - [Affine maps](api/Morew/Affine.html): affine expressions on vector and matrix spaces.
 - [Transformations](api/Morew/Transform.html): epigraphs, substitutions, constraint changes, and restrictions.
 - [Substitution](api/Morew/Substitution.html): coordinate parameterizations and their range conditions.

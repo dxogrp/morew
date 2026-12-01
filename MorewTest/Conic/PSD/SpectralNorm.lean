@@ -26,14 +26,14 @@ example {m n : Nat} : (Spectral.spectralNormEpigraph (m := m) (n := n)).Auxiliar
 
 example {m n : Nat} (A : Matrix (Fin m) (Fin n) ℝ) (t : ℝ) :
     (Spectral.spectralNormEpigraph).target A t () ↔
-      0 ≤ t ∧ (fromBlocksFin (t • 1) A A.transpose (t • 1)).PosSemidef := Iff.rfl
+      0 ≤ t ∧ (Matrix.fromBlocksFin (t • 1) A A.transpose (t • 1)).PosSemidef := Iff.rfl
 
 example {m n : Nat} (A : Matrix (Fin m) (Fin n) ℝ) (t : ℝ) :
     ‖A‖ ≤ t ↔ ∃ auxiliary, Spectral.spectralNormEpigraph.target A t auxiliary :=
   Spectral.spectralNormEpigraph.source_iff_exists A t
 
 example {m n : Nat} (A : Matrix (Fin m) (Fin n) ℝ) :
-    (fromBlocksFin (0 : Matrix (Fin m) (Fin m) ℝ) A A.transpose
+    (Matrix.fromBlocksFin (0 : Matrix (Fin m) (Fin m) ℝ) A A.transpose
       (0 : Matrix (Fin n) (Fin n) ℝ)).PosSemidef ↔ A = 0 := by
   have h := Spectral.spectralNorm_le_iff A 0
   simpa only [zero_smul, le_refl, true_and, norm_le_zero_iff] using h.symm
@@ -68,7 +68,7 @@ example : ¬ Spectral.spectralNormEpigraph.target
   norm_num at hnonneg
 
 example (a t : ℝ) : |a| ≤ t ↔
-    0 ≤ t ∧ (fromBlocksFin (t • 1) (!![a]) (!![a]).transpose (t • 1)).PosSemidef := by
+    0 ≤ t ∧ (Matrix.fromBlocksFin (t • 1) (!![a]) (!![a]).transpose (t • 1)).PosSemidef := by
   have hnorm : ‖(!![a] : Matrix (Fin 1) (Fin 1) ℝ)‖ = |a| := by
     have hdiag : (!![a] : Matrix (Fin 1) (Fin 1) ℝ) = Matrix.diagonal (fun _ => a) := by
       ext i j
@@ -96,13 +96,13 @@ example : 4 < ‖(!![3, 4] : Matrix (Fin 1) (Fin 2) ℝ)‖ := by
 
 example (A : Matrix (Fin 2) (Fin 3) ℝ) (t : ℝ)
     (i : Fin 2) (j : Fin 3) :
-    fromBlocksFin (t • 1) A A.transpose (t • 1)
+    Matrix.fromBlocksFin (t • 1) A A.transpose (t • 1)
       (Fin.castAdd 3 i) (Fin.natAdd 2 j) = A i j := by
   simp
 
 example (A : Matrix (Fin 2) (Fin 3) ℝ) (t : ℝ)
     (i : Fin 2) (j : Fin 3) :
-    fromBlocksFin (t • 1) A A.transpose (t • 1)
+    Matrix.fromBlocksFin (t • 1) A A.transpose (t • 1)
       (Fin.natAdd 2 j) (Fin.castAdd 3 i) = A i j := by
   simp
 

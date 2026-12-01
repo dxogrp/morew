@@ -5,7 +5,9 @@ SPDX-License-Identifier: Apache-2.0
 
 module
 
-public import Mathlib.Analysis.InnerProductSpace.SingularValues
+public import Morew.Matrix.SingularVectors
+public import Morew.Matrix.QuadForm
+public import Morew.Fn.Norm
 public import Mathlib.Analysis.Matrix.Hermitian
 public import Mathlib.Analysis.Matrix.Spectrum
 public import Mathlib.LinearAlgebra.Matrix.NonsingularInverse
@@ -25,6 +27,7 @@ log-determinants. The conic representations use the domains stated below.
 namespace Morew.Fn
 
 open Matrix
+open scoped MatrixOrder Matrix.Norms.L2Operator
 
 /-- The quadratic form `xᵀ Q x`, with no factor of one half.
 The matrix may be arbitrary; a positive semidefinite matrix gives a nonnegative value. -/
@@ -54,6 +57,20 @@ theorem quadForm_nonneg {n : Nat} (x : Fin n → ℝ)
 /-- The quadratic form on an empty vector is zero. -/
 @[simp] theorem quadForm_empty (x : Fin 0 → ℝ) (Q : Matrix (Fin 0) (Fin 0) ℝ) :
     quadForm x Q = 0 := by simp [quadForm, dotProduct]
+
+/-- A matrix quadratic form is a squared Euclidean norm after applying the factor. -/
+theorem dotProduct_mulVec_eq_norm2_sq {n : Nat} (x : Fin n → ℝ)
+    (Q : Matrix (Fin n) (Fin n) ℝ) (hQ : Q.PosSemidef) :
+    x ⬝ᵥ (Q *ᵥ x) = Fn.norm2 (CFC.sqrt Q *ᵥ x) ^ 2 := by
+  conv_lhs => rw [← Matrix.PosSemidef.transpose_sqrt_mul_self Q hQ]
+  rw [← Matrix.mulVec_mulVec, Matrix.dotProduct_transpose_mulVec, Fn.norm2_sq_eq_sum]
+  simp only [dotProduct, pow_two]
+
+/-- The named quadratic form has the same squared-norm factorization. -/
+theorem quadForm_eq_norm2_sq {n : Nat} (x : Fin n → ℝ)
+    (Q : Matrix (Fin n) (Fin n) ℝ) (hQ : Q.PosSemidef) :
+    Fn.quadForm x Q = Fn.norm2 (CFC.sqrt Q *ᵥ x) ^ 2 :=
+  dotProduct_mulVec_eq_norm2_sq x Q hQ
 
 /-- The log-determinant `Real.log X.det`, using the total real logarithm.
 Its conic representation requires `X.PosDef`. -/
@@ -110,5 +127,29 @@ theorem normNuc_nonneg {m n : Nat} (A : Matrix (Fin m) (Fin n) ℝ) :
     normNuc A = 0 := by
   have : A = 0 := Subsingleton.elim _ _
   simp [this]
+
+theorem sum_positive_singularValues {m n : Nat} (A : Matrix (Fin m) (Fin n) ℝ) :
+    (∑ i : PosSingularIndex A, singularValues A i.val) = normNuc A := by
+  classical
+  rw [← Finset.sum_subtype (Finset.univ.filter fun i => 0 < singularValues A i) (by simp)]
+  change _ = ∑ i : Fin n, singularValues A i
+  apply Finset.sum_subset (Finset.filter_subset _ _)
+  intro i _ hi
+  have h : ¬ 0 < singularValues A i := by simpa using hi
+  exact le_antisymm (le_of_not_gt h) (singularValues_nonneg A i)
+
+/-- In one dimension, the nuclear norm is the absolute value of the entry. -/
+theorem normNuc_singleton (A : Matrix (Fin 1) (Fin 1) ℝ) :
+    normNuc A = |A 0 0| := by
+  have hlin : Matrix.toEuclideanLin A (rightSingularBasis A 0) =
+      A 0 0 • rightSingularBasis A 0 := by
+    ext i
+    have hi : i = 0 := Fin.eq_zero i
+    subst i
+    simp [Matrix.toLpLin_apply, Matrix.mulVec, dotProduct]
+  have h := norm_image_rightSingularBasis A 0
+  change ‖Matrix.toEuclideanLin A (rightSingularBasis A 0)‖ = singularValues A 0 at h
+  rw [hlin, norm_smul, (rightSingularBasis A).orthonormal.norm_eq_one, mul_one] at h
+  simpa [normNuc, singularValues] using h.symm
 
 end Morew.Fn

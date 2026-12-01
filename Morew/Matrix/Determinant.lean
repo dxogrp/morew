@@ -19,14 +19,14 @@ positive-definite real matrix.
 
 public section
 
-namespace Morew.Conic.LogDet
+namespace Matrix
 
 open Matrix
 open scoped MatrixOrder Matrix.Norms.L2Operator
 
 /-- Every principal minor contributes nonnegatively to `det (I + H)` when `H`
 is positive semidefinite, and the empty minor contributes one. -/
-theorem one_le_det_one_add {n : Nat} {H : Matrix (Fin n) (Fin n) ℝ}
+theorem PosSemidef.one_le_det_one_add {n : Nat} {H : Matrix (Fin n) (Fin n) ℝ}
     (hH : H.PosSemidef) : 1 ≤ (1 + H).det := by
   classical
   have hexpand : (1 + H).det =
@@ -49,7 +49,7 @@ theorem one_le_det_one_add {n : Nat} {H : Matrix (Fin n) (Fin n) ℝ}
 
 /-- The determinant increases under a positive-semidefinite perturbation of a
 positive-definite real matrix. -/
-theorem det_le_det {n : Nat} {A B : Matrix (Fin n) (Fin n) ℝ}
+theorem PosDef.det_le_det {n : Nat} {A B : Matrix (Fin n) (Fin n) ℝ}
     (hA : A.PosDef) (hBA : (B - A).PosSemidef) : A.det ≤ B.det := by
   classical
   let S := CFC.sqrt A
@@ -70,7 +70,7 @@ theorem det_le_det {n : Nat} {A B : Matrix (Fin n) (Fin n) ℝ}
   calc
     A.det = S.det * S.det := by rw [← det_mul, hSS]
     _ ≤ S.det * S.det * (1 + H).det :=
-      le_mul_of_one_le_right (mul_self_nonneg _) (one_le_det_one_add hH)
+      le_mul_of_one_le_right (mul_self_nonneg _) (PosSemidef.one_le_det_one_add hH)
     _ = B.det := by rw [← hfactor, det_mul, det_mul]; ring
 
-end Morew.Conic.LogDet
+end Matrix

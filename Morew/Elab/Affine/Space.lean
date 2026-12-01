@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.Affine
-public import Morew.Conic.PSD
+public import Morew.Matrix.SymmMatrix
 public meta import Morew.Elab.Expr
 public meta import Morew.Elab.State
 public import Lean.Meta.Basic
@@ -43,7 +43,7 @@ abbrev euclidean (n : ℕ) : Structure (EuclideanSpace ℝ (Fin n)) where
   module := inferInstance
 
 /-- Canonical structures on the named symmetric-matrix submodule. -/
-abbrev symmetricMatrix (n : ℕ) : Structure (Morew.Conic.SymmetricMatrix n) where
+abbrev symmetricMatrix (n : ℕ) : Structure (Morew.SymmMatrix n) where
   group := inferInstance
   module := inferInstance
 

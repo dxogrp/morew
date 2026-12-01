@@ -25,8 +25,8 @@ open Matrix
 positive-definite upper-left block. -/
 theorem posDef_of_fromBlocksFin_identity_psd {n : Nat}
     (P W : Matrix (Fin n) (Fin n) ℝ)
-    (h : (fromBlocksFin P 1 1 W).PosSemidef) : P.PosDef := by
-  have hB := (psd_fromBlocksFin_iff P 1 1 W).mp h
+    (h : (Matrix.fromBlocksFin P 1 1 W).PosSemidef) : P.PosDef := by
+  have hB := (Matrix.posSemidef_fromBlocksFin_iff P 1 1 W).mp h
   have hP : P.PosSemidef := hB.submatrix Sum.inl
   apply Matrix.PosDef.of_dotProduct_mulVec_pos hP.isHermitian
   intro x hx
@@ -46,16 +46,16 @@ theorem posDef_of_fromBlocksFin_identity_psd {n : Nat}
 with identity off-diagonal blocks. -/
 theorem posDef_iff_exists_identity_block {n : Nat}
     (P : Matrix (Fin n) (Fin n) ℝ) :
-    P.PosDef ↔ ∃ W : SymmetricMatrix n, (fromBlocksFin P 1 1 W.toMatrix).PosSemidef := by
+    P.PosDef ↔ ∃ W : SymmMatrix n, (Matrix.fromBlocksFin P 1 1 W.toMatrix).PosSemidef := by
   constructor
   · intro hP
-    let A := SymmetricMatrix.ofMatrix P (Matrix.isHermitian_iff_isSymm.mp hP.isHermitian)
-    let W := SymmetricMatrix.ofMatrix P⁻¹
+    let A := SymmMatrix.ofMatrix P (Matrix.isHermitian_iff_isSymm.mp hP.isHermitian)
+    let W := SymmMatrix.ofMatrix P⁻¹
       (Matrix.isHermitian_iff_isSymm.mp hP.isHermitian).inv
     refine ⟨W, ?_⟩
     have h := (schurComplement_mem_iff A (1 : Matrix (Fin n) (Fin n) ℝ) W hP).mp
       (by simpa [A, W] using (Matrix.PosSemidef.zero (n := Fin n) (R := ℝ)))
-    simpa [A, W, SymmetricMatrix.fromBlocks] using h
+    simpa [A, W, SymmMatrix.fromBlocks] using h
   · rintro ⟨W, hW⟩
     exact posDef_of_fromBlocksFin_identity_psd P W.toMatrix hW
 

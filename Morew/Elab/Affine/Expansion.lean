@@ -73,9 +73,9 @@ private def operandStart? (name : Name) (arity : Nat) : Option Nat := do
     else if name == `Matrix.det then some 5
     else if name == ``Matrix.submatrix then some 5
     else if name == ``Matrix.fromBlocks then some 5
-    else if name == `Morew.Conic.fromBlocksFin then some 2
-    else if name == `Morew.Conic.SymmetricMatrix.toMatrix then some 1
-    else if name == `Morew.Conic.lowerTriangularMatrix then some 1
+    else if name == `Matrix.fromBlocksFin then some 2
+    else if name == `Morew.SymmMatrix.toMatrix then some 1
+    else if name == `Morew.LowerTriangularEntries.toMatrix then some 1
     else if ([`Morew.Fn.lambdaMax, `Morew.Fn.lambdaMin, `Morew.Fn.matFrac, `Morew.Fn.logDet,
         `Morew.Fn.quadForm, `Morew.Fn.cvar].contains name)
       then some 1
@@ -169,7 +169,7 @@ private partial def visit (source : Expr) (reduce : Expr → Bool → MetaM Expr
     if let some expanded ← unfoldContainer? operation bounds depth then
       return ← visit (mkAppN head (arguments.set! 4 expanded)) reduce bounds (depth + 1)
   if let some name := head.constName? then
-    if name == `Morew.Conic.SymmetricMatrix.ofMatrix && arguments.size >= 3 then
+    if name == `Morew.SymmMatrix.ofMatrix && arguments.size >= 3 then
       let mut expanded := arguments
       expanded := expanded.set! 1 (← visit arguments[1]! reduce bounds depth)
       for i in [3:arguments.size] do

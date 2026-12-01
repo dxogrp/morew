@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.Core
-public import Morew.Conic.PSD
+public import Morew.Matrix.SymmMatrix
 public import Mathlib.Analysis.InnerProductSpace.PiL2
 public import Lean.Meta.Basic
 public import Lean.Meta.Transform
@@ -195,6 +195,16 @@ def euclideanDimension? (type : Expr) : MetaM (Option Expr) := do
   unless index.isAppOfArity ``Fin 1 do return none
   return some index.getAppArgs[0]!
 
+/-- Recognize a square real matrix indexed by `Fin n`, including aliases. -/
+def squareRealMatrixDimension? (type : Expr) : MetaM (Option Expr) :=
+  forallBoundedTelescope type (some 2) fun indices scalar => do
+    unless indices.size == 2 do return none
+    let row ← whnf (← inferType indices[0]!)
+    let column ← whnf (← inferType indices[1]!)
+    unless row.isAppOfArity ``Fin 1 && column.isAppOfArity ``Fin 1 &&
+        (← isDefEq row column) && (← whnf scalar).isConstOf ``Real do return none
+    return some row.getAppArgs[0]!
+
 /-- Recognize the canonical symmetric-matrix subtype, including aliases. -/
 def symmetricMatrixDimension? (type : Expr) : MetaM (Option Expr) := do
   let shape ← whnf type
@@ -204,7 +214,7 @@ def symmetricMatrixDimension? (type : Expr) : MetaM (Option Expr) := do
   let row ← whnf row
   unless row.isAppOfArity ``Fin 1 do return none
   let n := row.getAppArgs[0]!
-  let expected ← mkAppM ``Morew.Conic.SymmetricMatrix #[n]
+  let expected ← mkAppM ``Morew.SymmMatrix #[n]
   unless ← isDefEq type expected do return none
   return some n
 

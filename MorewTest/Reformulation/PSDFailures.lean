@@ -27,7 +27,7 @@ example (M : Matrix (Fin 2) (Fin 3) ℝ) : Prop := M.PosSemidef
 #guard_error_fragments ["type mismatch", "Fin 2", "Fin 3"] in
 example (A : Matrix (Fin 2) (Fin 2) ℝ) (B : Matrix (Fin 2) (Fin 3) ℝ)
     (C : Matrix (Fin 2) (Fin 2) ℝ) (D : Matrix (Fin 3) (Fin 3) ℝ) :=
-  fromBlocksFin A B C D
+  Matrix.fromBlocksFin A B C D
 
 elab "assert_psd_atomic% " nested:command : command =>
   MorewTest.elabNoNewDeclarations nested fun name => m!"failed PSD conversion leaked declaration {name}"
@@ -56,7 +56,7 @@ def nonlinearMembershipSource :=
   problem (x : ℝ)
     minimize x
     subject to
-      semidefinite : SymmetricMatrix.ofMatrix (Matrix.diagonal ![x ^ 2, 1])
+      semidefinite : SymmMatrix.ofMatrix (Matrix.diagonal ![x ^ 2, 1])
         (Matrix.isSymm_diagonal _) ∈ PSD 2
 
 #guard_error_fragments ["semidefinite", "power"] in
@@ -74,7 +74,7 @@ assert_psd_atomic%
 reformulation bilinear : bilinearSource := by conic
 
 namespace MissingPD
-variable (A : SymmetricMatrix 1)
+variable (A : SymmMatrix 1)
 
 #guard_error_fragments ["schur", "positive-definiteness"] in
 assert_psd_atomic%
@@ -83,13 +83,13 @@ reformulation missing : (schurSource A) := by
 end MissingPD
 
 namespace Polarity
-def source (A : SymmetricMatrix 1) :=
+def source (A : SymmMatrix 1) :=
   problem (B : Matrix (Fin 1) (Fin 1) ℝ) (t : ℝ)
     minimize t
     subject to
       schur : ¬ (Matrix.diagonal ![t] - B.transpose * A.toMatrix⁻¹ * B).PosSemidef
 
-variable (A : SymmetricMatrix 1) (hA : A.toMatrix.PosDef)
+variable (A : SymmMatrix 1) (hA : A.toMatrix.PosDef)
 
 #guard_error_fragments ["schur", "does not match"] in
 assert_psd_atomic%
@@ -97,9 +97,9 @@ reformulation rejected : (source A) := by conic at schur using schurRule
 end Polarity
 
 namespace Ambiguity
-def otherSchurRule (A : SymmetricMatrix 1) (hA : A.toMatrix.PosDef) := schurRule A hA
+def otherSchurRule (A : SymmMatrix 1) (hA : A.toMatrix.PosDef) := schurRule A hA
 attribute [local morew_conic] schurRule otherSchurRule
-variable (A : SymmetricMatrix 1) (hA : A.toMatrix.PosDef)
+variable (A : SymmMatrix 1) (hA : A.toMatrix.PosDef)
 
 #guard_error_fragments ["ambiguous exact conic rules", "schurRule", "otherSchurRule"] in
 assert_psd_atomic%
@@ -129,14 +129,14 @@ example : target.conicForm = 17 := rfl
 end DeclarationCollision
 
 namespace Freshening
-def source (A : SymmetricMatrix 1) :=
+def source (A : SymmMatrix 1) :=
   problem (B : Matrix (Fin 1) (Fin 1) ℝ) (t : ℝ)
     minimize t
     subject to
       schur : (Matrix.diagonal ![t] - B.transpose * A.toMatrix⁻¹ * B).PosSemidef
       schur_conic_1 : t ≤ 5
 
-variable (A : SymmetricMatrix 1) (hA : A.toMatrix.PosDef)
+variable (A : SymmMatrix 1) (hA : A.toMatrix.PosDef)
 
 reformulation target : (source A) := by
   conic at schur using schurRule

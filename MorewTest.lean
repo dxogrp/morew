@@ -44,7 +44,6 @@ public import MorewTest.Conic.PSD.LogDet
 public import MorewTest.Conic.PSD.MatrixFraction
 public import MorewTest.Conic.PSD.NuclearNorm
 public import MorewTest.Conic.PSD.SpectralNorm
-public import MorewTest.Conic.PSD.Triangular
 public import MorewTest.Conic.PSDElab
 public import MorewTest.Conic.PolyhedralElab
 public import MorewTest.Conic.Power
@@ -72,6 +71,7 @@ public import MorewTest.EnvironmentRollback
 public import MorewTest.Evidence
 public import MorewTest.Fn.Cvar
 public import MorewTest.Fn.Huber
+public import MorewTest.Fn.Matrix
 public import MorewTest.Fn.Norm
 public import MorewTest.Fn.SumLargest
 public import MorewTest.ImportCompatibility.AppliedSources
@@ -112,6 +112,7 @@ public import MorewTest.ImportCompatibility.TerminalConic.Defined
 public import MorewTest.ImportCompatibility.TerminalQuadConic
 public import MorewTest.ImportCompatibility.TerminalQuadConic.Defined
 public import MorewTest.ImportCompatibility.TypedPresentation
+public import MorewTest.Imports.AffineMatrix
 public import MorewTest.Imports.Basic
 public import MorewTest.Imports.BasicSuites
 public import MorewTest.Imports.ConeRows
@@ -121,6 +122,7 @@ public import MorewTest.Imports.ConicBackend
 public import MorewTest.Imports.ConicNLP
 public import MorewTest.Imports.ConicSuites
 public import MorewTest.Imports.Library
+public import MorewTest.Imports.Matrix
 public import MorewTest.Imports.NLP
 public import MorewTest.Imports.NLPConic
 public import MorewTest.Imports.NLPSuites
@@ -128,6 +130,9 @@ public import MorewTest.Imports.QuadConicBackend
 public import MorewTest.Imports.Reformulation
 public import MorewTest.Imports.Repr
 public import MorewTest.Imports.Semantic
+public import MorewTest.Matrix.Blocks
+public import MorewTest.Matrix.SymmMatrix
+public import MorewTest.Matrix.Triangular
 public import MorewTest.ModuleSystem.Commands
 public import MorewTest.ModuleSystem.Defined
 public import MorewTest.ModuleSystem.Registry

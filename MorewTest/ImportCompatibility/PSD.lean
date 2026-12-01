@@ -25,7 +25,7 @@ example : GlobalEquiv diagonalSource continued :=
   diagonalTarget.equiv.trans continued.equiv
 example : continued.conicForm.data.toProblem = continued := continued.conicForm.represents
 
-variable (A : SymmetricMatrix 1) (hA : A.toMatrix.PosDef)
+variable (A : SymmMatrix 1) (hA : A.toMatrix.PosDef)
 
 reformulation importedSchur : (schurSelected A) := by conic
 
@@ -35,7 +35,7 @@ example : (importedSchur.conicForm A).data.rowCount = 3 := rfl
 
 namespace Shadow
 def Matrix.diagonal (x : ℝ) : ℝ := x + 100
-def SymmetricMatrix.ofMatrix (x : ℝ) : ℝ := x + 200
+def SymmMatrix.ofMatrix (x : ℝ) : ℝ := x + 200
 
 run_cmd do
   for (original, copied) in #[(``diagonalTarget, `diagonalCopy),
@@ -65,14 +65,14 @@ local instance : OfNat Nat 2 := ⟨3⟩
 
 -- The source dimension is three, with local notation `2`.
 def source :=
-  problem (M : SymmetricMatrix 2)
+  problem (M : SymmMatrix 2)
     minimize (0 : ℝ)
     subject to
       semidefinite : M ∈ PSD 2
 
 reformulation target : source := by conic
 
-example : Problem (SymmetricMatrix 3) ℝ := target
+example : Problem (SymmMatrix 3) ℝ := target
 
 -- Imported ordinary dimensions must also survive a different numeral instance.
 run_cmd do

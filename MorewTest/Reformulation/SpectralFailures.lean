@@ -192,7 +192,7 @@ reformulation rejectedNonlinearNuclear : nonlinearNuclear := by conic at bound
 example (A : Matrix (Fin 2) (Fin 3) ℂ) : ℝ := Fn.normNuc A
 
 def reverseLargest :=
-  problem (A : SymmetricMatrix 2) (t : ℝ)
+  problem (A : SymmMatrix 2) (t : ℝ)
     minimize t
     subject to bound : t ≤ Fn.lambdaMax A.toMatrix
 
@@ -201,7 +201,7 @@ assert_spectral_atomic%
 reformulation rejectedReverseLargest : reverseLargest := by conic at bound
 
 def equalityLargest :=
-  problem (A : SymmetricMatrix 2) (t : ℝ)
+  problem (A : SymmMatrix 2) (t : ℝ)
     minimize t
     subject to bound : Fn.lambdaMax A.toMatrix = t
 
@@ -228,7 +228,7 @@ assert_spectral_atomic%
 reformulation rejectedNonlinearLargest : nonlinearLargest := by conic at bound
 
 def emptyLargest :=
-  problem (A : SymmetricMatrix 0) (t : ℝ)
+  problem (A : SymmMatrix 0) (t : ℝ)
     minimize t
     subject to bound : Fn.lambdaMax A.toMatrix ≤ t
 
@@ -237,7 +237,7 @@ assert_spectral_atomic%
 reformulation rejectedEmptyLargest : emptyLargest := by conic at bound
 
 def symbolicLargest (n : Nat) :=
-  problem (A : SymmetricMatrix n) (t : ℝ)
+  problem (A : SymmMatrix n) (t : ℝ)
     minimize t
     subject to bound : Fn.lambdaMax A.toMatrix ≤ t
 
@@ -251,7 +251,7 @@ reformulation rejectedMissingDimension : (symbolicLargest n) := by conic at boun
 example (A : Matrix (Fin 2) (Fin 2) ℂ) : ℝ := Fn.lambdaMax A
 
 def reverseSmallest :=
-  problem (A : SymmetricMatrix 2) (t : ℝ)
+  problem (A : SymmMatrix 2) (t : ℝ)
     maximize t
     subject to bound : Fn.lambdaMin A.toMatrix ≤ t
 
@@ -260,7 +260,7 @@ assert_spectral_atomic%
 reformulation rejectedReverseSmallest : reverseSmallest := by conic at bound
 
 def equalitySmallest :=
-  problem (A : SymmetricMatrix 2) (t : ℝ)
+  problem (A : SymmMatrix 2) (t : ℝ)
     maximize t
     subject to bound : Fn.lambdaMin A.toMatrix = t
 
@@ -292,7 +292,7 @@ assert_spectral_atomic%
 reformulation rejectedNonlinearSmallest : nonlinearSmallest := by conic at bound
 
 def nonlinearSmallestBound :=
-  problem (A : SymmetricMatrix 2) (t : ℝ)
+  problem (A : SymmMatrix 2) (t : ℝ)
     maximize t
     subject to bound : t ^ 2 ≤ Fn.lambdaMin A.toMatrix
 
@@ -302,7 +302,7 @@ reformulation rejectedNonlinearSmallestBound : nonlinearSmallestBound := by
   conic at bound using (Conic.Spectral.lambdaMinHypograph (Nat.zero_lt_succ 1))
 
 def symbolicSmallest (n : Nat) :=
-  problem (A : SymmetricMatrix n) (t : ℝ)
+  problem (A : SymmMatrix n) (t : ℝ)
     maximize t
     subject to bound : t ≤ Fn.lambdaMin A.toMatrix
 

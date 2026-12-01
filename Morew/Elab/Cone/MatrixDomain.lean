@@ -36,24 +36,7 @@ theorem posDefOfMargin {n : Nat} (P : Matrix (Fin n) (Fin n) ℝ)
   simpa only [add_sub_cancel] using identity.add_posSemidef bound
 
 private meta def samePrefix (actual expected : Expr) (operands : Nat) : MetaM Bool := do
-  unless actual.getAppFn == expected.getAppFn &&
-      actual.getAppNumArgs == expected.getAppNumArgs do return false
-  let actualArgs := actual.getAppArgs
-  let expectedArgs := expected.getAppArgs
-  for i in [:actualArgs.size - operands] do
-    unless ← isDefEq actualArgs[i]! expectedArgs[i]! do return false
-  return true
-
-private meta def squareDimension? (point matrix : Expr) : MetaM (Option Expr) := do
-  let .forallE _ row columnType _ ← whnf (← inferType matrix) | return none
-  let .forallE _ column scalar _ ← whnf columnType | return none
-  let row ← whnf row
-  let column ← whnf column
-  unless row.isAppOfArity ``Fin 1 && column.isAppOfArity ``Fin 1 &&
-      (← isDefEq row column) && (← whnf scalar).isConstOf ``Real do return none
-  let n := row.getAppArgs[0]!
-  if (← Expr.depends point n) || (← Expr.hasUnresolved n) then return none
-  return some n
+  return (← Expr.operationPrefixMismatch? actual expected operands).isNone
 
 private meta def posDefGoal (n matrix : Expr) : MetaM Expr := do
   return (mkAppN canonicalPosDef #[n, matrix]).headBeta
@@ -97,7 +80,7 @@ private meta def independentEvidence? (point goal : Expr) : MetaM (Option Expr) 
 
 theorem posDefOfTransposedIdentity {n : Nat}
     (P W : Matrix (Fin n) (Fin n) ℝ)
-    (h : (Morew.Conic.fromBlocksFin P 1 (1 : Matrix (Fin n) (Fin n) ℝ).transpose W).PosSemidef) :
+    (h : (Matrix.fromBlocksFin P 1 (1 : Matrix (Fin n) (Fin n) ℝ).transpose W).PosSemidef) :
     P.PosDef := by
   apply Morew.Conic.posDef_of_fromBlocksFin_identity_psd P W
   simpa only [Matrix.transpose_one] using h
@@ -106,44 +89,44 @@ theorem posDefOfTransposedIdentity {n : Nat}
 private meta partial def bundledCoordinate? (value : Expr) (fuel := 32) : MetaM (Option Expr) := do
   if fuel == 0 then return none
   let value ← Expr.reduceStructure value
-  if value.isAppOfArity ``Morew.Conic.SymmetricMatrix.ofMatrix 3 then
+  if value.isAppOfArity ``Morew.SymmMatrix.ofMatrix 3 then
     return some value.getAppArgs[1]!
-  if value.isAppOfArity ``Morew.Conic.SymmetricMatrix.fromBlocks 5 then
+  if value.isAppOfArity ``Morew.SymmMatrix.fromBlocks 5 then
     let args := value.getAppArgs
-    let equality ← inferType (← mkAppM ``Morew.Conic.SymmetricMatrix.toMatrix_fromBlocks
+    let equality ← inferType (← mkAppM ``Morew.SymmMatrix.toMatrix_fromBlocks
       #[args[2]!, args[3]!, args[4]!])
     return some equality.getAppArgs[2]!
   let rule? := if value.isAppOfArity ``HSub.hSub 6 then
-      some ``Morew.Conic.SymmetricMatrix.toMatrix_sub
+      some ``Morew.SymmMatrix.toMatrix_sub
     else if value.isAppOfArity ``HSMul.hSMul 6 then
-      some ``Morew.Conic.SymmetricMatrix.toMatrix_smul
+      some ``Morew.SymmMatrix.toMatrix_smul
     else none
   if let some rule := rule? then
     let args := value.getAppArgs
     let type ← inferType value
     unless ← isDefEq (← inferType args[5]!) type do return none
-    let leftType := if rule == ``Morew.Conic.SymmetricMatrix.toMatrix_sub then type else q(ℝ)
+    let leftType := if rule == ``Morew.SymmMatrix.toMatrix_sub then type else q(ℝ)
     unless ← isDefEq (← inferType args[4]!) leftType do return none
     let equality ← inferType (← mkAppM rule #[args[4]!, args[5]!])
     let canonical := equality.getAppArgs[1]!.getAppArgs[1]!
     unless ← samePrefix value canonical 2 do return none
     let some right ← bundledCoordinate? args[5]! (fuel - 1) | return none
-    let left ← if rule == ``Morew.Conic.SymmetricMatrix.toMatrix_sub then
+    let left ← if rule == ``Morew.SymmMatrix.toMatrix_sub then
         bundledCoordinate? args[4]! (fuel - 1)
       else pure (some args[4]!)
     let some left := left | return none
     let result := equality.getAppArgs[2]!
     return some (mkAppN result.getAppFn ((result.getAppArgs.set! 4 left).set! 5 right))
-  return some (← mkAppM ``Morew.Conic.SymmetricMatrix.toMatrix #[value])
+  return some (← mkAppM ``Morew.SymmMatrix.toMatrix #[value])
 
 private meta def fromPSD? (point n matrix body proof : Expr) : MetaM (Option Expr) := do
   let some coordinate ← psdValue? point body | return none
-  let coordinate ← if coordinate.isAppOfArity ``Morew.Conic.SymmetricMatrix.toMatrix 2 then
+  let coordinate ← if coordinate.isAppOfArity ``Morew.SymmMatrix.toMatrix 2 then
       bundledCoordinate? coordinate.getAppArgs[1]!
     else pure (some coordinate)
   let some coordinate := coordinate | return none
   let coordinate ← Expr.reduceStructure coordinate
-  if coordinate.isAppOfArity ``Morew.Conic.fromBlocksFin 6 then
+  if coordinate.isAppOfArity ``Matrix.fromBlocksFin 6 then
     let args := coordinate.getAppArgs
     unless (← isDefEq args[0]! n) && (← isDefEq args[1]! n) &&
         (← isDefEq args[2]! matrix) do return none
@@ -194,7 +177,8 @@ meta def prove? (point goal : Expr) (retained : Array Expr) (remainderProof : Ex
     unless ← Evidence.complete goal do return .error ()
     unless goal.isAppOf ``Matrix.PosDef do return .error ()
     let matrix := goal.getAppArgs.back!
-    let some n ← squareDimension? point matrix | return .error ()
+    let some n ← Expr.squareRealMatrixDimension? (← inferType matrix) | return .error ()
+    if (← Expr.depends point n) || (← Expr.hasUnresolved n) then return .error ()
     let canonical ← posDefGoal n matrix
     unless (← samePrefix goal canonical 1) && (← isDefEq goal canonical) do return .error ()
     let mut result ← independentEvidence? point canonical

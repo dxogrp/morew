@@ -23,7 +23,7 @@ elab "assert_logdet_atomic% " nested:command : command =>
   MorewTest.elabNoNewDeclarations nested fun name => m!"failed log-det rewrite leaked declaration {name}"
 
 def missingDomain :=
-  problem (X : SymmetricMatrix 2) (t : ℝ)
+  problem (X : SymmMatrix 2) (t : ℝ)
     maximize t
     subject to bound : t ≤ Fn.logDet X.toMatrix
 
@@ -36,7 +36,7 @@ assert_logdet_atomic%
 reformulation rejectedMissingTerminal : missingDomain := by conic
 
 def nativeMissingDomain :=
-  problem (X : SymmetricMatrix 2) (t : ℝ)
+  problem (X : SymmMatrix 2) (t : ℝ)
     maximize t
     subject to bound : t ≤ Real.log X.toMatrix.det
 
@@ -46,7 +46,7 @@ reformulation rejectedNativeMissing : nativeMissingDomain := by
   conic at bound using Morew.Conic.LogDet.nativeHypograph
 
 def semidefiniteDomain :=
-  problem (X : SymmetricMatrix 2) (t : ℝ)
+  problem (X : SymmMatrix 2) (t : ℝ)
     maximize t
     subject to
       domain : X.toMatrix.PosSemidef
@@ -66,7 +66,7 @@ assert_logdet_atomic%
 reformulation rejectedSingular : singularMatrix := by conic at bound
 
 def positiveDeterminant :=
-  problem (X : SymmetricMatrix 2) (t : ℝ)
+  problem (X : SymmMatrix 2) (t : ℝ)
     maximize t
     subject to
       determinant : 0 < X.toMatrix.det
@@ -86,7 +86,7 @@ assert_logdet_atomic%
 reformulation rejectedIndefinite : indefiniteMatrix := by conic at bound
 
 def wrongMatrix :=
-  problem (X Y : SymmetricMatrix 2) (t : ℝ)
+  problem (X Y : SymmMatrix 2) (t : ℝ)
     maximize t
     subject to
       domain : Y.toMatrix.PosDef
@@ -97,7 +97,7 @@ assert_logdet_atomic%
 reformulation rejectedWrongMatrix : wrongMatrix := by conic at bound
 
 def zeroMargin :=
-  problem (X : SymmetricMatrix 2) (t : ℝ)
+  problem (X : SymmMatrix 2) (t : ℝ)
     maximize t
     subject to
       margin : (X.toMatrix - (0 : ℝ) • 1).PosSemidef
@@ -108,10 +108,10 @@ assert_logdet_atomic%
 reformulation rejectedZeroMargin : zeroMargin := by conic at bound
 
 def mismatchedWitness :=
-  problem (X W : SymmetricMatrix 2) (t : ℝ)
+  problem (X W : SymmMatrix 2) (t : ℝ)
     maximize t
     subject to
-      witness : SymmetricMatrix.fromBlocks X 0 W ∈ PSD 4
+      witness : SymmMatrix.fromBlocks X 0 W ∈ PSD 4
       bound : t ≤ Fn.logDet X.toMatrix
 
 #guard_error_fragments ["bound", "positive-definiteness"] in
@@ -130,7 +130,7 @@ assert_logdet_atomic%
 reformulation rejectedNonlinearMatrix : nonlinearMatrix := by conic at bound
 
 def nonlinearBound :=
-  problem (X : SymmetricMatrix 2) (t : ℝ)
+  problem (X : SymmMatrix 2) (t : ℝ)
     maximize t
     subject to
       domain : X.toMatrix.PosDef
@@ -141,7 +141,7 @@ assert_logdet_atomic%
 reformulation rejectedNonlinearBound : nonlinearBound := by conic at bound
 
 def reverse :=
-  problem (X : SymmetricMatrix 2) (t : ℝ)
+  problem (X : SymmMatrix 2) (t : ℝ)
     maximize t
     subject to
       domain : X.toMatrix.PosDef
@@ -152,7 +152,7 @@ assert_logdet_atomic%
 reformulation rejectedReverse : reverse := by conic at bound
 
 def equality :=
-  problem (X : SymmetricMatrix 2) (t : ℝ)
+  problem (X : SymmMatrix 2) (t : ℝ)
     maximize t
     subject to
       domain : X.toMatrix.PosDef
@@ -174,7 +174,7 @@ assert_logdet_atomic%
 reformulation rejectedSymmetry : missingGlobalSymmetry := by conic at bound
 
 def emptyDimension :=
-  problem (X : SymmetricMatrix 0) (t : ℝ)
+  problem (X : SymmMatrix 0) (t : ℝ)
     maximize t
     subject to
       domain : X.toMatrix.PosDef
@@ -194,7 +194,7 @@ assert_logdet_atomic%
 reformulation rejectedEmptyTerminal : emptyDimension := by conic
 
 def alteredOrder :=
-  problem (X : SymmetricMatrix 2) (t : ℝ)
+  problem (X : SymmMatrix 2) (t : ℝ)
     maximize t
     subject to
       domain : X.toMatrix.PosDef
@@ -206,7 +206,7 @@ reformulation rejectedOrder : alteredOrder := by
   conic at bound using Morew.Conic.LogDet.hypograph
 
 def alteredNegation :=
-  problem (X : SymmetricMatrix 2) (t : ℝ)
+  problem (X : SymmMatrix 2) (t : ℝ)
     minimize t
     subject to
       domain : X.toMatrix.PosDef
@@ -218,7 +218,7 @@ reformulation rejectedNegation : alteredNegation := by
   conic at bound using Morew.Conic.LogDet.hypograph
 
 def validSource :=
-  problem (X : SymmetricMatrix 2) (t : ℝ)
+  problem (X : SymmMatrix 2) (t : ℝ)
     maximize t
     subject to
       domain : X.toMatrix.PosDef
@@ -328,7 +328,7 @@ assert_not_exists rejectedMissingTargeted rejectedMissingTerminal rejectedNative
 
 open Lean Lean.Meta Lean.Elab.Term Lean.Elab.Command in
 run_cmd liftTermElabM do
-  let source ← elaborateUnchecked (← `(fun p : SymmetricMatrix 2 × ℝ =>
+  let source ← elaborateUnchecked (← `(fun p : SymmMatrix 2 × ℝ =>
     p.2 ≤ Fn.logDet p.1.toMatrix))
   let sentinel ← mkFreshExprMVar (mkConst ``Real)
   let before ← getMCtx

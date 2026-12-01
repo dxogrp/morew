@@ -56,8 +56,8 @@ symmetric PSD block, together with a nonnegative bound. The scalar row retains
 the correct meaning when both matrix dimensions are zero. -/
 theorem spectralNorm_le_iff {m n : Nat} (A : Matrix (Fin m) (Fin n) ℝ) (t : ℝ) :
     ‖A‖ ≤ t ↔ 0 ≤ t ∧
-      (fromBlocksFin (t • 1) A A.transpose (t • 1)).PosSemidef := by
-  rw [psd_fromBlocksFin_iff, block_psd_iff]
+      (Matrix.fromBlocksFin (t • 1) A A.transpose (t • 1)).PosSemidef := by
+  rw [Matrix.posSemidef_fromBlocksFin_iff, block_psd_iff]
   constructor
   · intro h
     have ht : 0 ≤ t := (norm_nonneg A).trans h

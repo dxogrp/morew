@@ -40,7 +40,7 @@ example : GlobalEquiv (source n) (domainFirst n) := domainFirst.equiv n
 example : GlobalEquiv (source n) (fractionFirst n) := fractionFirst.equiv n
 
 def reverseSource (n : Nat) :=
-  problem (x : Fin n → ℝ) (P : SymmetricMatrix n) (t : ℝ)
+  problem (x : Fin n → ℝ) (P : SymmMatrix n) (t : ℝ)
     maximize t
     subject to
       bound : x ⬝ᵥ (P.toMatrix⁻¹ *ᵥ x) ≤ t
@@ -49,7 +49,7 @@ def reverseSource (n : Nat) :=
 reformulation reverseTarget : (reverseSource n) := by conic
 
 def groupedSource (n : Nat) :=
-  problem (x : Fin n → ℝ) (P : SymmetricMatrix n) (t : ℝ)
+  problem (x : Fin n → ℝ) (P : SymmMatrix n) (t : ℝ)
     minimize t
     subject to
       group : (let pivot := P.toMatrix; pivot.PosDef ∧ Fn.matFrac x pivot ≤ t)
@@ -59,7 +59,7 @@ reformulation groupedTarget : (groupedSource n) := by conic
 example : (groupedTarget.conicForm n).data.rowCount = 3 := rfl
 
 def marginSource (n : Nat) (epsilon : ℝ) :=
-  problem (x : Fin n → ℝ) (P : SymmetricMatrix n) (t : ℝ)
+  problem (x : Fin n → ℝ) (P : SymmMatrix n) (t : ℝ)
     minimize t
     subject to
       margin : (P.toMatrix - epsilon • 1).PosSemidef
@@ -116,20 +116,20 @@ example : GlobalEquiv (fixedSource n P) (fixedTarget n P hP) :=
   fixedTarget.equiv n P hP
 
 def witnessedSource (n : Nat) :=
-  problem (x : Fin n → ℝ) (P W : SymmetricMatrix n) (t : ℝ)
+  problem (x : Fin n → ℝ) (P W : SymmMatrix n) (t : ℝ)
     minimize t
     subject to
-      witness : SymmetricMatrix.fromBlocks P 1 W ∈ PSD (n + n)
+      witness : SymmMatrix.fromBlocks P 1 W ∈ PSD (n + n)
       bound : Fn.matFrac x P.toMatrix ≤ t
 
 reformulation witnessedTarget : (witnessedSource n) := by conic
 example : (witnessedTarget.conicForm n).data.rowCount = 2 := rfl
 
 def bundledMarginSource (n : Nat) :=
-  problem (x : Fin n → ℝ) (P : SymmetricMatrix n) (t : ℝ)
+  problem (x : Fin n → ℝ) (P : SymmMatrix n) (t : ℝ)
     minimize t
     subject to
-      margin : P - (2 : ℝ) • SymmetricMatrix.ofMatrix 1 Matrix.isSymm_one ∈ PSD n
+      margin : P - (2 : ℝ) • SymmMatrix.ofMatrix 1 Matrix.isSymm_one ∈ PSD n
       bound : Fn.matFrac x P.toMatrix ≤ t
 
 reformulation bundledMarginTarget : (bundledMarginSource n) := by conic

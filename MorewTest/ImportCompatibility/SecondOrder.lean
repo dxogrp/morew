@@ -7,6 +7,7 @@ module
 
 import Morew.Reformulation.Conic
 import MorewTest.ImportCompatibility.SecondOrder.Defined
+import MorewTest.Reformulation.PrintSupport
 
 /-!
 # Imported second-order presentations and certificates
@@ -26,6 +27,25 @@ noncomputable section
 set_option linter.concreteInstances false
 
 variable [Parameter]
+
+variable {n : Nat} (Q : Matrix (Fin n) (Fin n) ℝ) (hQ : Q.PosSemidef)
+
+-- Imported square-root coordinates retain their matrix instances without opening their scopes.
+example : GlobalEquiv (quadraticSource Q) (quadraticLowered Q) :=
+  quadraticLowered.equiv Q hQ
+
+example : IsConic (quadraticLowered Q) := quadraticLowered.isConic Q
+
+example : (quadraticLowered.conicForm Q).data.toProblem = quadraticLowered Q :=
+  (quadraticLowered.conicForm Q).represents
+
+example (p : FeasiblePoint (quadraticLowered Q)) :
+    ((quadraticLowered.equiv Q hQ).backward.map p).val = p.val := rfl
+
+run_cmd do
+  let printed ← MorewTest.Reformulation.PrintDetails.printed ``quadraticLowered false
+  unless printed.contains "CFC.sqrt Q" && printed.contains "RSOC n" do
+    Lean.throwError "imported quadratic form lost its native square-root coordinates: {printed}"
 
 /--
 info: problem (v : Fin Parameter.size → ℝ) (x y t : ℝ)
@@ -91,8 +111,11 @@ def Parameter.size : Nat := 37
 
 def Parameter.offset : ℝ := 100
 
+def CFC.sqrt (x : ℝ) : ℝ := x + 200
+
 run_cmd do
-  for (source, copied) in #[(``lowered, `copiedLowered), (``continued, `copiedContinued)] do
+  for (source, copied) in #[(``lowered, `copiedLowered), (``continued, `copiedContinued),
+      (``quadraticLowered, `copiedQuadratic)] do
     let some view := Morew.Syntax.getProblemView? (← Lean.getEnv) source
       | Lean.throwError "import lost the second-order presentation: {source}"
     let term ← Lean.Elab.liftMacroM view.toTermSyntax
@@ -100,6 +123,8 @@ run_cmd do
     Lean.Elab.Command.elabCommand (← `(def $name := $term))
 
 end Shadow
+
+example : Shadow.copiedQuadratic Q = quadraticLowered Q := rfl
 
 -- These comparisons require the imported dimension and coefficient, not the
 -- consumer's same-spelled declarations, and kernel-check the cone notation.

@@ -19,7 +19,7 @@ open scoped Matrix
 noncomputable section
 
 def source (n : Nat) :=
-  problem (x : Fin n → ℝ) (P : SymmetricMatrix n) (t : ℝ)
+  problem (x : Fin n → ℝ) (P : SymmMatrix n) (t : ℝ)
     minimize t
     subject to
       domain : P.toMatrix.PosDef

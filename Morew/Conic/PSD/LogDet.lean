@@ -6,12 +6,12 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.Conic.PSD
-public import Morew.Conic.PSD.Triangular
+public import Morew.Matrix.Triangular
 public import Morew.Conic.Exponential
 public import Morew.Fn.Matrix
 
-import Morew.Conic.PSD.LDL
-import Morew.Conic.PSD.Determinant
+import Morew.Matrix.LDL
+import Morew.Matrix.Determinant
 
 /-!
 # Exact log-determinant hypographs
@@ -33,9 +33,9 @@ semidefinite constraint with diagonal product equal to `det X`. -/
 theorem exists_triangular_block {X : Matrix (Fin n) (Fin n) ℝ} (hX : X.PosDef) :
     ∃ Z : Matrix (Fin n) (Fin n) ℝ,
       Z.IsLowerTriangular ∧ (∀ i, 0 < Z i i) ∧
-      (fromBlocksFin X Z Z.transpose (Matrix.diagonal (fun i => Z i i))).PosSemidef ∧
+      (Matrix.fromBlocksFin X Z Z.transpose (Matrix.diagonal (fun i => Z i i))).PosSemidef ∧
       X.det = ∏ i, Z i i := by
-  obtain ⟨L, d, hL, hdiag, hd, hfactor⟩ := exists_lower_diagonal_factor hX
+  obtain ⟨L, d, hL, hdiag, hd, hfactor⟩ := Matrix.PosDef.exists_ldl hX
   let D := Matrix.diagonal d
   let Z := L * D
   have hD : D.PosDef := Matrix.PosDef.diagonal hd
@@ -49,20 +49,20 @@ theorem exists_triangular_block {X : Matrix (Fin n) (Fin n) ℝ} (hX : X.PosDef)
       Matrix.mul_assoc, Matrix.inv_mul_cancel_left_of_invertible] using hfactor
   refine ⟨Z, hZ, fun i => hZdiag i ▸ hd i, ?_, ?_⟩
   · simp only [hZdiag]
-    rw [psd_fromBlocksFin_iff]
+    rw [Matrix.posSemidef_fromBlocksFin_iff]
     have h := (Matrix.PosDef.fromBlocks₂₂ X Z hD).mpr
       (show (X - Z * D⁻¹ * Z.transpose).PosSemidef by
         rw [hschur, sub_self]
         exact Matrix.PosSemidef.zero)
     simpa only [Matrix.conjTranspose_eq_transpose_of_trivial] using h
-  · simpa only [hZdiag] using det_eq_prod_of_lower_diagonal_factor hL hdiag hfactor
+  · simpa only [hZdiag] using Matrix.det_eq_prod_of_ldl hL hdiag hfactor
 
 /-- Positive triangular diagonals and the PSD block force a positive-definite
 matrix and bound the product of the diagonal by its determinant. -/
 theorem posDef_and_prod_le_det_of_triangular_block
     {X Z : Matrix (Fin n) (Fin n) ℝ} (hZ : Z.IsLowerTriangular)
     (hd : ∀ i, 0 < Z i i)
-    (hblock : (fromBlocksFin X Z Z.transpose
+    (hblock : (Matrix.fromBlocksFin X Z Z.transpose
       (Matrix.diagonal (fun i => Z i i))).PosSemidef) :
     X.PosDef ∧ (∏ i, Z i i) ≤ X.det := by
   let D := Matrix.diagonal (fun i => Z i i)
@@ -79,28 +79,28 @@ theorem posDef_and_prod_le_det_of_triangular_block
   have hdiff : (X - Q).PosSemidef := by
     apply (Matrix.PosDef.fromBlocks₂₂ X Z hD).mp
     simpa only [Matrix.conjTranspose_eq_transpose_of_trivial] using
-      (psd_fromBlocksFin_iff _ _ _ _).mp hblock
+      (Matrix.posSemidef_fromBlocksFin_iff _ _ _ _).mp hblock
   have hX : X.PosDef := by
     simpa only [add_sub_cancel] using hQ.add_posSemidef hdiff
   have hdetQ : Q.det = ∏ i, Z i i := by
     simp only [Q, Matrix.det_mul, Matrix.det_transpose, Matrix.det_nonsing_inv,
       D, Matrix.det_diagonal, hdetZ, Ring.inverse_eq_inv]
     field_simp
-  exact ⟨hX, hdetQ ▸ det_le_det hQ hdiff⟩
+  exact ⟨hX, hdetQ ▸ Matrix.PosDef.det_le_det hQ hdiff⟩
 
 /-- A semidefinite/exponential cone representation of the log-determinant
 hypograph for positive-definite matrices of positive dimension. -/
 theorem hypograph_iff (X : Matrix (Fin n) (Fin n) ℝ) (t : ℝ) (_hn : 0 < n) :
     (X.PosDef ∧ t ≤ Fn.logDet X) ↔
       ∃ z : LowerTriangularEntries n, ∃ u : Fin n → ℝ,
-        (fromBlocksFin X (lowerTriangularMatrix z) (lowerTriangularMatrix z).transpose
-          (Matrix.diagonal (fun i => lowerTriangularMatrix z i i))).PosSemidef ∧
-        (∀ i, (u i, 1, lowerTriangularMatrix z i i) ∈ EXP) ∧ t ≤ ∑ i, u i := by
+        (Matrix.fromBlocksFin X z.toMatrix z.toMatrix.transpose
+          (Matrix.diagonal (fun i => z.toMatrix i i))).PosSemidef ∧
+        (∀ i, (u i, 1, z.toMatrix i i) ∈ EXP) ∧ t ≤ ∑ i, u i := by
   constructor
   · rintro ⟨hX, ht⟩
     obtain ⟨Z, hZ, hd, hblock, hdet⟩ := exists_triangular_block hX
     let z : LowerTriangularEntries n := fun ij => Z ij.1.1 ij.1.2
-    have hz : lowerTriangularMatrix z = Z := lowerTriangularMatrix_restrict Z hZ
+    have hz : z.toMatrix = Z := LowerTriangularEntries.toMatrix_restrict Z hZ
     refine ⟨z, fun i => Real.log (Z i i), ?_, ?_, ?_⟩
     · simpa only [hz] using hblock
     · intro i
@@ -109,15 +109,15 @@ theorem hypograph_iff (X : Matrix (Fin n) (Fin n) ℝ) (t : ℝ) (_hn : 0 < n) :
     · change t ≤ Real.log X.det at ht
       rwa [hdet, Real.log_prod (fun i _ => (hd i).ne')] at ht
   · rintro ⟨z, u, hblock, hu, ht⟩
-    have hd : ∀ i, 0 < lowerTriangularMatrix z i i := fun i =>
+    have hd : ∀ i, 0 < z.toMatrix i i := fun i =>
       (Real.exp_pos (u i)).trans_le ((Exponential.exp_le_iff _ _).mpr (hu i))
     obtain ⟨hX, hdet⟩ := posDef_and_prod_le_det_of_triangular_block
-      (lowerTriangularMatrix_isLowerTriangular z) hd hblock
+      (LowerTriangularEntries.toMatrix_isLowerTriangular z) hd hblock
     refine ⟨hX, ht.trans ?_⟩
     calc
-      ∑ i, u i ≤ ∑ i, Real.log (lowerTriangularMatrix z i i) :=
+      ∑ i, u i ≤ ∑ i, Real.log (z.toMatrix i i) :=
         Finset.sum_le_sum fun i _ => (Exponential.le_log_iff _ _ (hd i)).mpr (hu i)
-      _ = Real.log (∏ i, lowerTriangularMatrix z i i) :=
+      _ = Real.log (∏ i, z.toMatrix i i) :=
         (Real.log_prod (fun i _ => (hd i).ne')).symm
       _ ≤ Fn.logDet X := Real.log_le_log (Finset.prod_pos fun i _ => hd i) hdet
 
@@ -126,9 +126,9 @@ theorem le_logDet_iff (X : Matrix (Fin n) (Fin n) ℝ) (hX : X.PosDef)
     (t : ℝ) (hn : 0 < n) :
     t ≤ Fn.logDet X ↔
       ∃ z : LowerTriangularEntries n, ∃ u : Fin n → ℝ,
-        (fromBlocksFin X (lowerTriangularMatrix z) (lowerTriangularMatrix z).transpose
-          (Matrix.diagonal (fun i => lowerTriangularMatrix z i i))).PosSemidef ∧
-        (∀ i, (u i, 1, lowerTriangularMatrix z i i) ∈ EXP) ∧ t ≤ ∑ i, u i := by
+        (Matrix.fromBlocksFin X z.toMatrix z.toMatrix.transpose
+          (Matrix.diagonal (fun i => z.toMatrix i i))).PosSemidef ∧
+        (∀ i, (u i, 1, z.toMatrix i i) ∈ EXP) ∧ t ≤ ∑ i, u i := by
   simpa only [hX, true_and] using hypograph_iff X t hn
 
 end Morew.Conic.LogDet

@@ -19,7 +19,7 @@ open Morew Morew.Conic
 noncomputable section
 
 def maximum :=
-  problem (X : SymmetricMatrix 2)
+  problem (X : SymmMatrix 2)
     maximize Fn.logDet X.toMatrix
     subject to
       domain : X.toMatrix.PosDef
@@ -30,7 +30,7 @@ reformulation maximumTarget : maximum := by
   conic
 
 def negativeMinimum :=
-  problem (X : SymmetricMatrix 2)
+  problem (X : SymmMatrix 2)
     minimize -Fn.logDet X.toMatrix
     subject to
       domain : X.toMatrix.PosDef

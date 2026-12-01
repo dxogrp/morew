@@ -25,10 +25,10 @@ open Matrix
 theorem matFrac_le_iff {n : Nat} (x : Fin n → ℝ)
     (P : Matrix (Fin n) (Fin n) ℝ) (hP : P.PosDef) (t : ℝ) :
     Fn.matFrac x P ≤ t ↔
-      (fromBlocksFin P (fun (i : Fin n) (_ : Fin 1) => x i) (fun _ : Fin 1 => x)
+      (Matrix.fromBlocksFin P (fun (i : Fin n) (_ : Fin 1) => x i) (fun _ : Fin 1 => x)
         (Matrix.diagonal (fun _ : Fin 1 => t))).PosSemidef := by
-  let A := SymmetricMatrix.ofMatrix P (Matrix.isHermitian_iff_isSymm.mp hP.isHermitian)
-  let D := SymmetricMatrix.ofMatrix (Matrix.diagonal (fun _ : Fin 1 => t))
+  let A := SymmMatrix.ofMatrix P (Matrix.isHermitian_iff_isSymm.mp hP.isHermitian)
+  let D := SymmMatrix.ofMatrix (Matrix.diagonal (fun _ : Fin 1 => t))
     (Matrix.isSymm_diagonal _)
   let B : Matrix (Fin n) (Fin 1) ℝ := fun i _ => x i
   have hscalar : D.toMatrix - B.transpose * A.toMatrix⁻¹ * B =
@@ -45,6 +45,6 @@ theorem matFrac_le_iff {n : Nat} (x : Fin n → ℝ)
   have hs := schurComplement_mem_iff A B D hP
   rw [hscalar] at hs
   have hB : B.transpose = (fun _ : Fin 1 => x) := by ext i j; rfl
-  simpa [A, D, SymmetricMatrix.fromBlocks, hB, B, sub_nonneg] using hs
+  simpa [A, D, SymmMatrix.fromBlocks, hB, B, sub_nonneg] using hs
 
 end Morew.Conic.MatrixFraction

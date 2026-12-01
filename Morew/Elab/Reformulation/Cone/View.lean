@@ -168,18 +168,18 @@ def delabPowerConeMembership : Delab := do
   `($value ∈ POW $exponent)
 
 private def presentationPSDMembership (n : Q(Nat))
-    (value : Q(Morew.Conic.SymmetricMatrix $n)) : Q(Prop) :=
+    (value : Q(Morew.SymmMatrix $n)) : Q(Prop) :=
   q($value ∈ (Morew.Conic.Cone.psd $n).carrier)
 
 open Lean.PrettyPrinter.Delaborator Lean.PrettyPrinter.Delaborator.SubExpr in
 /-- Omit symmetric-subtype conversions within compact PSD coordinates. -/
-@[delab app.Morew.Conic.SymmetricMatrix.ofMatrix]
+@[delab app.Morew.SymmMatrix.ofMatrix]
 def delabCompactPSDCoordinate : Delab := do
   let options ← getOptions
   unless options.getBool compactPSDCoordinatesOption && options.getBool compactPSDOption &&
       options.getBool presentationNotationOption && !options.getBool `pp.explicit &&
       !getPPProofs options do failure
-  guard <| (← getExpr).isAppOfArity ``Morew.Conic.SymmetricMatrix.ofMatrix 3
+  guard <| (← getExpr).isAppOfArity ``Morew.SymmMatrix.ofMatrix 3
   withNaryArg 1 delab
 
 open Lean.PrettyPrinter.Delaborator Lean.PrettyPrinter.Delaborator.SubExpr in

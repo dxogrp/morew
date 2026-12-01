@@ -45,5 +45,21 @@ reformulation lowered : source := by
 
 example : GlobalEquiv source lowered := lowered.equiv
 
+def quadraticSource {n : Nat} (Q : Matrix (Fin n) (Fin n) ℝ) :=
+  problem (x : Fin n → ℝ) (t : ℝ)
+    minimize t
+    subject to
+      bound : Fn.quadForm x Q ≤ t
+
+variable {n : Nat} (Q : Matrix (Fin n) (Fin n) ℝ) (hQ : Q.PosSemidef)
+
+include hQ in
+reformulation quadraticLowered : (quadraticSource Q) := by conic
+
+open scoped Matrix MatrixOrder Matrix.Norms.L2Operator in
+example (x : Fin n → ℝ) (t : ℝ) :
+    (quadraticLowered Q).feasible (x, t) ↔
+      (t, 1 / 2, CFC.sqrt Q *ᵥ x) ∈ RSOC n := Iff.rfl
+
 end
 end MorewTest.ImportCompatibility.SecondOrder
