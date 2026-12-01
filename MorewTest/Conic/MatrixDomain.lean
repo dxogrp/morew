@@ -22,15 +22,21 @@ open Lean Lean.Meta Lean.Elab.Term Lean.Elab.Command
 open Morew Morew.Conic MorewTest.Affine
 
 private abbrev SquareMatrixAlias (n : Nat) := Matrix (Fin n) (Fin n) ℝ
+private abbrev MatrixRowAlias (_i : Fin 2) := Fin 2 → ℝ
+private abbrev MatrixScalarAlias (_i _j : Fin 2) := ℝ
 
 /-! Shared matrix shape recognition accepts aliases and equal dimensions,
-and rejects rectangular, non-real, and non-`Fin` coordinates. -/
+and rejects dependent, rectangular, non-real, and non-`Fin` coordinates. -/
 
 run_cmd liftTermElabM do
   let cases : Array (TSyntax `term × Option Nat) := #[
     (← `(SquareMatrixAlias 3), some 3),
     (← `(Matrix (Fin (1 + 2)) (Fin 3) ℝ), some 3),
     (← `(Matrix (Fin 0) (Fin 0) ℝ), some 0),
+    (← `((i : Fin 2) → MatrixRowAlias i), some 2),
+    (← `((i j : Fin 2) → MatrixScalarAlias i j), some 2),
+    (← `((i : Fin 2) → Fin i.val → ℝ), none),
+    (← `((i j : Fin 2) → if i = j then ℝ else ℤ), none),
     (← `(Matrix (Fin 2) (Fin 3) ℝ), none),
     (← `(Matrix (Fin 2) (Fin 2) ℤ), none),
     (← `(Matrix Bool Bool ℝ), none),

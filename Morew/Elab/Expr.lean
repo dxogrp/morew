@@ -196,14 +196,14 @@ def euclideanDimension? (type : Expr) : MetaM (Option Expr) := do
   return some index.getAppArgs[0]!
 
 /-- Recognize a square real matrix indexed by `Fin n`, including aliases. -/
-def squareRealMatrixDimension? (type : Expr) : MetaM (Option Expr) := do
-  let .forallE _ row columnType _ ← whnf type | return none
-  let .forallE _ column scalar _ ← whnf columnType | return none
-  let row ← whnf row
-  let column ← whnf column
-  unless row.isAppOfArity ``Fin 1 && column.isAppOfArity ``Fin 1 &&
-      (← isDefEq row column) && (← whnf scalar).isConstOf ``Real do return none
-  return some row.getAppArgs[0]!
+def squareRealMatrixDimension? (type : Expr) : MetaM (Option Expr) :=
+  forallBoundedTelescope type (some 2) fun indices scalar => do
+    unless indices.size == 2 do return none
+    let row ← whnf (← inferType indices[0]!)
+    let column ← whnf (← inferType indices[1]!)
+    unless row.isAppOfArity ``Fin 1 && column.isAppOfArity ``Fin 1 &&
+        (← isDefEq row column) && (← whnf scalar).isConstOf ``Real do return none
+    return some row.getAppArgs[0]!
 
 /-- Recognize the canonical symmetric-matrix subtype, including aliases. -/
 def symmetricMatrixDimension? (type : Expr) : MetaM (Option Expr) := do
