@@ -88,7 +88,8 @@ theorem singularValues_smul_leftSingularVector (i : PosSingularIndex A) :
     singularValues A i.val • leftSingularVector A i = A.toEuclideanLin (rightSingularBasis A i.val) := by
   simp [leftSingularVector, smul_smul, ne_of_gt i.property]
 
-theorem image_eq_sum_positive (x : EuclideanSpace ℝ (Fin n)) :
+/-- Expand the image of a vector over the positive singular values. -/
+theorem toEuclideanLin_eq_sum_singularValues (x : EuclideanSpace ℝ (Fin n)) :
     A.toEuclideanLin x = ∑ i : PosSingularIndex A,
       ⟪rightSingularBasis A i.val, x⟫ •
         (singularValues A i.val • leftSingularVector A i) := by
@@ -112,14 +113,16 @@ theorem image_eq_sum_positive (x : EuclideanSpace ℝ (Fin n)) :
     rw [norm_image_rightSingularBasis, hz]
   simp [hv]
 
-theorem matrix_eq_sum_positive :
+/-- Decompose a matrix into outer products weighted by its positive singular values. -/
+theorem eq_sum_singularValues_smul_vecMulVec :
     A = ∑ i : PosSingularIndex A,
       singularValues A i.val • Matrix.vecMulVec
         (leftSingularVector A i).ofLp (rightSingularBasis A i.val).ofLp := by
   classical
   apply Matrix.toEuclideanLin.injective
   ext x j
-  have h := congrArg (fun v : EuclideanSpace ℝ (Fin m) => v j) (image_eq_sum_positive A x)
+  have h := congrArg (fun v : EuclideanSpace ℝ (Fin m) => v j)
+    (toEuclideanLin_eq_sum_singularValues A x)
   simpa [Matrix.toLpLin_apply, Matrix.sum_mulVec, Matrix.smul_mulVec,
     Matrix.vecMulVec_mulVec, EuclideanSpace.inner_eq_star_dotProduct,
     Finset.sum_apply, WithLp.ofLp_sum, WithLp.ofLp_smul, smul_eq_mul,

@@ -85,12 +85,14 @@ theorem nuclearWitness_block_psd :
       | inl j => simp [nuclearLeftWitness, w, Matrix.sum_apply, Matrix.vecMulVec_apply]
       | inr j =>
         simpa [w, Matrix.sum_apply, Matrix.vecMulVec_apply] using
-          congrArg (fun M : Matrix (Fin m) (Fin n) ℝ => M i j) (matrix_eq_sum_positive A)
+          congrArg (fun M : Matrix (Fin m) (Fin n) ℝ => M i j)
+            (eq_sum_singularValues_smul_vecMulVec A)
     | inr i =>
       cases j with
       | inl j =>
         simpa [w, Matrix.sum_apply, Matrix.vecMulVec_apply, mul_comm] using
-          congrArg (fun M : Matrix (Fin m) (Fin n) ℝ => M j i) (matrix_eq_sum_positive A)
+          congrArg (fun M : Matrix (Fin m) (Fin n) ℝ => M j i)
+            (eq_sum_singularValues_smul_vecMulVec A)
       | inr j => simp [nuclearRightWitness, w, Matrix.sum_apply, Matrix.vecMulVec_apply]
   rw [heq]
   apply Matrix.posSemidef_sum
