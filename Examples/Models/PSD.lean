@@ -53,7 +53,7 @@ For a symmetric 2 × 2 matrix variable `P`, the trace problem is
 -/
 
 def posDefModel :=
-  problem (P : SymmetricMatrix 2)
+  problem (P : SymmMatrix 2)
     minimize P.toMatrix.trace
     subject to
       domain : P.toMatrix.PosDef

@@ -32,7 +32,7 @@ open Morew Morew.Conic
 noncomputable section
 
 def maximum :=
-  problem (X : SymmetricMatrix 2)
+  problem (X : SymmMatrix 2)
     maximize Fn.logDet X.toMatrix
     subject to
       domain : X.toMatrix.PosDef
@@ -69,7 +69,7 @@ example : maximumWithoutDomainConic.conicForm.data.toProblem = maximumWithoutDom
 
 -- The same objective can use native `Real.log` and `Matrix.det` directly.
 def nativeMaximum :=
-  problem (X : SymmetricMatrix 2)
+  problem (X : SymmMatrix 2)
     maximize Real.log X.toMatrix.det
     subject to
       domain : X.toMatrix.PosDef

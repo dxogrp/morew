@@ -31,7 +31,7 @@ open Morew Morew.Conic
 noncomputable section
 
 def largestEigenvalueModel :=
-  problem (A : SymmetricMatrix 2)
+  problem (A : SymmMatrix 2)
     minimize Fn.lambdaMax A.toMatrix
     subject to
       normalization : A.toMatrix.trace = 1
@@ -120,7 +120,7 @@ The matrix-fraction model has a vector variable `x ∈ ℝ²` and a symmetric
 -/
 
 def matrixFractionModel :=
-  problem (x : Fin 2 → ℝ) (P : SymmetricMatrix 2)
+  problem (x : Fin 2 → ℝ) (P : SymmMatrix 2)
     minimize Fn.matFrac x P.toMatrix
     subject to
       domain : P.toMatrix.PosDef
