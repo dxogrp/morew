@@ -80,5 +80,25 @@ def toMatrixLinearMap (n : Nat) :
     (z : LowerTriangularEntries n) :
     toMatrixLinearMap n z = toMatrix z := rfl
 
+@[simp] theorem toMatrix_zero {n : Nat} :
+    toMatrix (0 : LowerTriangularEntries n) = 0 :=
+  (toMatrixLinearMap n).map_zero
+
+@[simp] theorem toMatrix_add {n : Nat} (z w : LowerTriangularEntries n) :
+    toMatrix (z + w) = z.toMatrix + w.toMatrix :=
+  (toMatrixLinearMap n).map_add z w
+
+@[simp] theorem toMatrix_neg {n : Nat} (z : LowerTriangularEntries n) :
+    toMatrix (-z) = -z.toMatrix :=
+  (toMatrixLinearMap n).map_neg z
+
+@[simp] theorem toMatrix_sub {n : Nat} (z w : LowerTriangularEntries n) :
+    toMatrix (z - w) = z.toMatrix - w.toMatrix :=
+  (toMatrixLinearMap n).map_sub z w
+
+@[simp] theorem toMatrix_smul {n : Nat} (c : ℝ) (z : LowerTriangularEntries n) :
+    toMatrix (c • z) = c • z.toMatrix :=
+  (toMatrixLinearMap n).map_smul c z
+
 end LowerTriangularEntries
 end Morew

@@ -30,12 +30,14 @@ example (A : Matrix (Fin n) (Fin n) ℝ) (hA : A.IsLowerTriangular) :
   toMatrix_restrict A hA
 
 example (z w : LowerTriangularEntries n) :
-    toMatrix (z + w) = z.toMatrix + w.toMatrix :=
-  (toMatrixLinearMap n).map_add z w
+    toMatrix (z + w) = z.toMatrix + w.toMatrix := by simp
 
 example (c : ℝ) (z : LowerTriangularEntries n) :
-    toMatrix (c • z) = c • z.toMatrix :=
-  (toMatrixLinearMap n).map_smul c z
+    toMatrix (c • z) = c • z.toMatrix := by simp
+
+example (c : ℝ) (z w : LowerTriangularEntries n) :
+    toMatrix (-(c • (z - w))) + toMatrix (0 : LowerTriangularEntries n) =
+      -(c • (z.toMatrix - w.toMatrix)) := by simp
 
 example (z : LowerTriangularEntries 0) : z.toMatrix = 0 := by
   ext i
