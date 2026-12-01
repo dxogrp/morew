@@ -111,7 +111,7 @@ private def secondMatrix (x : ℝ) := Matrix.diagonal ![x]
 -- Each occurrence keeps its own conversion, change status and operand spelling.
 run_cmd liftTermElabM do
   let source ← elaborate (← `(fun x : ℝ =>
-    True ∧ (Morew.Conic.SymmetricMatrix.ofMatrix (firstMatrix x)
+    True ∧ (Morew.SymmMatrix.ofMatrix (firstMatrix x)
       (Matrix.isSymm_diagonal _) ∈ (Morew.Conic.Cone.psd 1).carrier) ∧
       (secondMatrix x).PosSemidef))
   let (leaves, _) ← Morew.Elab.Rewrite.decomposePredicate source

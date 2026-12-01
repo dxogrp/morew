@@ -20,7 +20,7 @@ the original ordinary matrix predicate exactly.
 namespace MorewTest.Conic.PSDElab
 
 open Lean Lean.Meta Lean.Elab.Term
-open Morew.Conic MorewTest.Affine
+open Morew Morew.Conic MorewTest.Affine
 
 private meta def assertSymmetry (term : TSyntax `term) (parameters : Nat := 0)
     (accepted : Bool := true) : TermElabM Unit := do
@@ -118,14 +118,14 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     fun x : Fin n → ℝ => (Matrix.diagonal x).transpose)) 1
   assertSymmetry (← `(fun n : Nat =>
     fun x : Matrix (Fin n) (Fin n) ℝ => x + x.transpose)) 1
-  assertSymmetry (← `(fun n : Nat => fun x : SymmetricMatrix n => x.toMatrix)) 1
+  assertSymmetry (← `(fun n : Nat => fun x : SymmMatrix n => x.toMatrix)) 1
   assertSymmetry (← `(fun (m n : Nat) (C : Matrix (Fin m) (Fin n) ℝ) =>
     fun x : Fin m → ℝ => C.transpose * Matrix.diagonal x * C)) 3
   assertSymmetry (← `(fun (m n : Nat) (C : Matrix (Fin m) (Fin n) ℝ) =>
     fun x : Fin n → ℝ => C * Matrix.diagonal x * C.transpose)) 3
   assertSymmetry (← `(fun (m n : Nat) (B : Matrix (Fin m) (Fin n) ℝ) =>
     fun x : (Fin m → ℝ) × (Fin n → ℝ) =>
-      fromBlocksFin (Matrix.diagonal x.1) B B.transpose (Matrix.diagonal x.2))) 3
+      Matrix.fromBlocksFin (Matrix.diagonal x.1) B B.transpose (Matrix.diagonal x.2))) 3
   assertSymmetry (← `(fun (k n : Nat) => fun x : Fin k → Fin n → ℝ =>
     ∑ i, Matrix.diagonal (x i))) 2
   assertSymmetry (← `(fun (n : Nat) (e : Fin n ≃ Fin n) =>
@@ -137,8 +137,8 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 
 run_cmd Lean.Elab.Command.liftTermElabM do
   assertRow (← `(fun n : Nat => fun x : Fin n → ℝ => (Matrix.diagonal x).PosSemidef)) 1
-  assertRow (← `(fun n : Nat => fun x : SymmetricMatrix n => x ∈ PSD n)) 1
-  assertRow (← `(fun n : Nat => fun x : SymmetricMatrix n => x.toMatrix.PosSemidef)) 1
+  assertRow (← `(fun n : Nat => fun x : SymmMatrix n => x ∈ PSD n)) 1
+  assertRow (← `(fun n : Nat => fun x : SymmMatrix n => x.toMatrix.PosSemidef)) 1
   assertRow (← `(fun x : ℝ => (!![x, 2; 2, x + 1] :
     Matrix (Fin 2) (Fin 2) ℝ).PosSemidef))
   assertRow (← `(fun x : Fin 0 → ℝ => (Matrix.diagonal x).PosSemidef))
@@ -149,7 +149,7 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     fun x : Fin n → ℝ => (C * Matrix.diagonal x * C.transpose).PosSemidef)) 3
   assertRow (← `(fun (m n : Nat) (B : Matrix (Fin m) (Fin n) ℝ) =>
     fun x : (Fin m → ℝ) × (Fin n → ℝ) =>
-      (fromBlocksFin (Matrix.diagonal x.1) B B.transpose (Matrix.diagonal x.2)).PosSemidef)) 3
+      (Matrix.fromBlocksFin (Matrix.diagonal x.1) B B.transpose (Matrix.diagonal x.2)).PosSemidef)) 3
   assertRow (← `(fun (k n : Nat) => fun x : Fin k → Fin n → ℝ =>
     (∑ i, Matrix.diagonal (x i)).PosSemidef)) 2
   assertRow (← `(fun (n : Nat) (e : Fin n ≃ Fin n) =>
@@ -210,8 +210,8 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 of whether a custom operation happens to agree at a particular point. -/
 
 run_cmd Lean.Elab.Command.liftTermElabM do
-  assertRowUnsupported (← `(fun n : Nat => fun x : SymmetricMatrix n =>
-    @Membership.mem (SymmetricMatrix n) (ConvexCone ℝ (SymmetricMatrix n))
+  assertRowUnsupported (← `(fun n : Nat => fun x : SymmMatrix n =>
+    @Membership.mem (SymmMatrix n) (ConvexCone ℝ (SymmMatrix n))
       ⟨fun _ _ => True⟩ (PSD n) x)) 1
   assertRowUnsupported (← `(fun [PartialOrder ℝ] =>
     fun x : Fin 2 → ℝ => (Matrix.diagonal x).PosSemidef)) 1
@@ -220,7 +220,7 @@ run_cmd Lean.Elab.Command.liftTermElabM do
       (Matrix (Fin 1) (Fin 1) ℝ) ⟨fun _ _ => !![1]⟩ !![x] !![x]).PosSemidef))
 
 run_cmd Lean.Elab.Command.liftTermElabM do
-  let expression ← elaborate (← `(fun n : Nat => fun x : SymmetricMatrix n => x ∈ PSD n))
+  let expression ← elaborate (← `(fun n : Nat => fun x : SymmMatrix n => x ∈ PSD n))
   lambdaBoundedTelescope expression 1 fun _ source => do
     lambdaTelescope source fun points body => do
       let arguments := body.getAppArgs

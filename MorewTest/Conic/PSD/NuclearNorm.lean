@@ -34,11 +34,11 @@ private theorem completion_entry_bound {m n : Nat}
   linarith
 
 example : Fn.normNuc (!![-3] : Matrix (Fin 1) (Fin 1) ℝ) = 3 := by
-  rw [normNuc_singleton]
+  rw [Fn.normNuc_singleton]
   norm_num
 
 example : Fn.normNuc (!![3] : Matrix (Fin 1) (Fin 1) ℝ) = 3 := by
-  rw [normNuc_singleton]
+  rw [Fn.normNuc_singleton]
   norm_num
 
 -- Two nonzero singular values distinguish the nuclear norm from both the
@@ -104,17 +104,17 @@ example {m n : Nat} (A : Matrix (Fin m) (Fin n) ℝ) :
   ring
 
 example (A : Matrix (Fin 2) (Fin 3) ℝ) (t : ℝ) :
-    Fn.normNuc A ≤ t ↔ ∃ W : SymmetricMatrix 2, ∃ V : SymmetricMatrix 3,
-      SymmetricMatrix.fromBlocks W A V ∈ PSD 5 ∧
+    Fn.normNuc A ≤ t ↔ ∃ W : SymmMatrix 2, ∃ V : SymmMatrix 3,
+      SymmMatrix.fromBlocks W A V ∈ PSD 5 ∧
         (W.toMatrix.trace + V.toMatrix.trace) / 2 ≤ t :=
   normNuc_le_iff A t
 
-example (A : Matrix (Fin 3) (Fin 2) ℝ) (W : SymmetricMatrix 3) (V : SymmetricMatrix 2)
-    (h : SymmetricMatrix.fromBlocks W A V ∈ PSD 5) :
+example (A : Matrix (Fin 3) (Fin 2) ℝ) (W : SymmMatrix 3) (V : SymmMatrix 2)
+    (h : SymmMatrix.fromBlocks W A V ∈ PSD 5) :
     2 * Fn.normNuc A ≤ W.toMatrix.trace + V.toMatrix.trace := by
   have hc : (Matrix.fromBlocks W.toMatrix A A.transpose V.toMatrix).PosSemidef := by
-    rw [Cone.mem_psd, SymmetricMatrix.toMatrix_fromBlocks,
-      psd_fromBlocksFin_iff] at h
+    rw [Cone.mem_psd, SymmMatrix.toMatrix_fromBlocks,
+      Matrix.posSemidef_fromBlocksFin_iff] at h
     exact h
   have hb := normNuc_le_half_trace A hc
   linarith

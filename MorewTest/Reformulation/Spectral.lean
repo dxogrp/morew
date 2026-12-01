@@ -21,7 +21,7 @@ open Morew Morew.Conic
 noncomputable section
 
 def largestSource (n : Nat) :=
-  problem (A : SymmetricMatrix n) (t : ℝ)
+  problem (A : SymmMatrix n) (t : ℝ)
     minimize t
     subject to
       bound : Fn.lambdaMax A.toMatrix ≤ t
@@ -69,7 +69,7 @@ end Universal
 end ConjoinedSymmetry
 
 def smallestSource (n : Nat) :=
-  problem (A : SymmetricMatrix n) (t : ℝ)
+  problem (A : SymmMatrix n) (t : ℝ)
     maximize t
     subject to bound : t ≤ Fn.lambdaMin A.toMatrix
 
@@ -96,7 +96,7 @@ example : (smallestTarget.conicForm n).data.toProblem = smallestTarget n :=
   (smallestTarget.conicForm n).represents
 example : (smallestTarget.conicForm n).data.rowCount = 1 := rfl
 
-example (A : SymmetricMatrix n) (t : ℝ) : (smallestTarget n).feasible (A, t) ↔
+example (A : SymmMatrix n) (t : ℝ) : (smallestTarget n).feasible (A, t) ↔
     (A.toMatrix - t • (1 : Matrix (Fin n) (Fin n) ℝ)).PosSemidef := Iff.rfl
 
 example (p : FeasiblePoint (smallestTarget n)) :
@@ -156,14 +156,14 @@ end AffineSmallest
 
 section SmallestObjective
 
-def smallestObjective (n : Nat) (A₀ A₁ : SymmetricMatrix n) :=
+def smallestObjective (n : Nat) (A₀ A₁ : SymmMatrix n) :=
   problem (x : ℝ)
     maximize Fn.lambdaMin (matrixPencil A₀.toMatrix A₁.toMatrix x)
     subject to
       lower : 0 ≤ x
       upper : x ≤ 1
 
-variable (A₀ A₁ : SymmetricMatrix n)
+variable (A₀ A₁ : SymmMatrix n)
 
 reformulation smallestLift : (smallestObjective n A₀ A₁) := by
   hypograph t
@@ -257,7 +257,7 @@ reformulation nuclearCollisionTarget : nuclearCollision := by conic
 
 run_cmd do
   let printed ← PrintDetails.printed ``nuclearCollisionTarget false
-  unless printed.contains "bound_aux_1" && printed.contains "SymmetricMatrix 2 × SymmetricMatrix 3" &&
+  unless printed.contains "bound_aux_1" && printed.contains "SymmMatrix 2 × SymmMatrix 3" &&
       printed.contains "PSD (2 + 3)" && printed.contains "/ 2" do
     Lean.throwError "nuclear auxiliaries, block dimension, or half trace changed: {printed}"
   let detailed ← PrintDetails.printed ``nuclearCollisionTarget true

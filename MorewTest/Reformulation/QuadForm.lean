@@ -19,7 +19,7 @@ variables by projection.
 namespace MorewTest.Reformulation.QuadForm
 
 open Morew Morew.Conic
-open scoped Matrix
+open scoped Matrix MatrixOrder Matrix.Norms.L2Operator
 
 noncomputable section
 
@@ -94,9 +94,9 @@ example : (namedAutomatic.conicForm Q A b).data.rowCount = 3 := rfl
 example (x : Fin n → ℝ) (t : ℝ) : (namedAutomatic Q A b).objective (x, t) = t := rfl
 
 example (x : Fin n → ℝ) (t : ℝ) : (namedAutomatic Q A b).feasible (x, t) ↔
-    0 ≤ x ∧ (t, 1 / 2, Conic.QuadForm.factor Q *ᵥ (A *ᵥ x + b)) ∈ RSOC m ∧
+    0 ≤ x ∧ (t, 1 / 2, CFC.sqrt Q *ᵥ (A *ᵥ x + b)) ∈ RSOC m ∧
       t ≤ 100 := by
-  change (0 ≤ x ∧ (t, 1 / 2, Conic.QuadForm.factor Q *ᵥ (A *ᵥ x + b)) ∈ RSOC m ∧
+  change (0 ≤ x ∧ (t, 1 / 2, CFC.sqrt Q *ᵥ (A *ᵥ x + b)) ∈ RSOC m ∧
     0 ≤ 100 - t) ↔ _
   rw [sub_nonneg]
 
@@ -143,7 +143,7 @@ example : (namedLift.conicForm Q A b).data.rowCount = 1 := rfl
 example (x : Fin n → ℝ) (t : ℝ) : (namedLift Q A b).objective (x, t) = t := rfl
 
 example (x : Fin n → ℝ) (t : ℝ) : (namedLift Q A b).feasible (x, t) ↔
-    (t, 1 / 2, Conic.QuadForm.factor Q *ᵥ (A *ᵥ x + b)) ∈ RSOC m := Iff.rfl
+    (t, 1 / 2, CFC.sqrt Q *ᵥ (A *ᵥ x + b)) ∈ RSOC m := Iff.rfl
 
 example (p : FeasiblePoint (namedObjective Q A b)) :
     ((namedLift.equiv Q A b hQ).forward.map p).val =
@@ -172,7 +172,7 @@ example : GlobalEquiv (namedObjective singular (1 : Matrix (Fin 2) (Fin 2) ℝ) 
   namedLift.equiv _ _ _ singularPSD
 
 example : (namedLift singular (1 : Matrix (Fin 2) (Fin 2) ℝ) ![1, 2]).feasible (![2, 3], 9) := by
-  change (9, 1 / 2, Conic.QuadForm.factor singular *ᵥ
+  change (9, 1 / 2, CFC.sqrt singular *ᵥ
     ((1 : Matrix (Fin 2) (Fin 2) ℝ) *ᵥ ![2, 3] + ![1, 2])) ∈ RSOC 2
   rw [← Conic.QuadForm.quadForm_le_iff _ _ singularPSD]
   norm_num [Fn.quadForm, singular, Matrix.mulVec, dotProduct, Fin.sum_univ_succ]
@@ -182,14 +182,14 @@ example : GlobalEquiv (nativeObjective (0 : Matrix (Fin m) (Fin m) ℝ) A b)
 
 example (A : Matrix (Fin 0) (Fin n) ℝ) (b : Fin 0 → ℝ) (x : Fin n → ℝ) (t : ℝ) :
     (namedLift (0 : Matrix (Fin 0) (Fin 0) ℝ) A b).feasible (x, t) ↔ 0 ≤ t := by
-  change (t, 1 / 2, Conic.QuadForm.factor 0 *ᵥ (A *ᵥ x + b)) ∈ RSOC 0 ↔ 0 ≤ t
+  change (t, 1 / 2, CFC.sqrt 0 *ᵥ (A *ᵥ x + b)) ∈ RSOC 0 ↔ 0 ≤ t
   rw [← Conic.QuadForm.quadForm_le_iff _ _ Matrix.PosSemidef.zero]
   simp
 
 example (A : Matrix (Fin m) (Fin 0) ℝ) : IsConic (nativeLift Q A b) :=
   nativeLift.isConic Q A b
 
--- Stored cone syntax re-elaborates without exposing the matrix-square-root construction.
+-- Stored cone syntax re-elaborates with the native matrix square root.
 run_cmd do
   let some view := Morew.Syntax.getProblemView? (← Lean.getEnv) ``namedLift
     | Lean.throwError "missing matrix-quadratic presentation"

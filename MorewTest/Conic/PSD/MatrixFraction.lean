@@ -22,22 +22,22 @@ assert_not_exists Morew.Syntax.ProblemView
 
 namespace MorewTest.Conic.MatrixFraction
 
-open Matrix Morew.Conic
+open Matrix Morew Morew.Conic
 
 example (n : Nat) (x : Fin n → ℝ) (P : Matrix (Fin n) (Fin n) ℝ)
     (hP : P.PosDef) (t : ℝ) :
     Morew.Fn.matFrac x P ≤ t ↔
-      (fromBlocksFin P (fun (i : Fin n) (_ : Fin 1) => x i) (fun _ : Fin 1 => x)
+      (Matrix.fromBlocksFin P (fun (i : Fin n) (_ : Fin 1) => x i) (fun _ : Fin 1 => x)
         (Matrix.diagonal (fun _ : Fin 1 => t))).PosSemidef :=
   Morew.Conic.MatrixFraction.matFrac_le_iff x P hP t
 
 example (n : Nat) (P : Matrix (Fin n) (Fin n) ℝ) :
-    P.PosDef ↔ ∃ W : SymmetricMatrix n,
-      (fromBlocksFin P 1 1 W.toMatrix).PosSemidef :=
+    P.PosDef ↔ ∃ W : SymmMatrix n,
+      (Matrix.fromBlocksFin P 1 1 W.toMatrix).PosSemidef :=
   posDefRepr.source_iff_exists P
 
 example (n : Nat) (P W : Matrix (Fin n) (Fin n) ℝ)
-    (h : (fromBlocksFin P 1 1 W).PosSemidef) : P.PosDef :=
+    (h : (Matrix.fromBlocksFin P 1 1 W).PosSemidef) : P.PosDef :=
   posDef_of_fromBlocksFin_identity_psd P W h
 
 example (x p : ℝ) :
@@ -50,7 +50,7 @@ example (x : Fin 0 → ℝ) (P : Matrix (Fin 0) (Fin 0) ℝ) (t : ℝ) :
     Morew.Fn.matFrac x P ≤ t ↔ 0 ≤ t := by simp
 
 example (P : Matrix (Fin 0) (Fin 0) ℝ) :
-    ∃ W : SymmetricMatrix 0, (fromBlocksFin P 1 1 W.toMatrix).PosSemidef := by
+    ∃ W : SymmMatrix 0, (Matrix.fromBlocksFin P 1 1 W.toMatrix).PosSemidef := by
   apply (posDef_iff_exists_identity_block P).mp
   have hP : P = 1 := Subsingleton.elim _ _
   rw [hP]
@@ -60,7 +60,7 @@ example : Morew.Fn.matFrac ![1] (0 : Matrix (Fin 1) (Fin 1) ℝ) = 0 := by
   simp [Morew.Fn.matFrac]
 
 example (t : ℝ) :
-    ¬ (fromBlocksFin (0 : Matrix (Fin 1) (Fin 1) ℝ) 1 1
+    ¬ (Matrix.fromBlocksFin (0 : Matrix (Fin 1) (Fin 1) ℝ) 1 1
       (Matrix.diagonal (fun _ : Fin 1 => t))).PosSemidef := by
   intro h
   have hP := posDef_of_fromBlocksFin_identity_psd _ _ h

@@ -21,7 +21,7 @@ namespace MorewTest.Conic.MatFracPriority
 
 open Lean Lean.Meta Lean.Elab.Term Lean.Elab.Command
 open Morew Morew.Conic MorewTest.Affine
-open scoped Matrix
+open scoped Matrix MatrixOrder Matrix.Norms.L2Operator
 
 private meta def check (source expected : Expr) (rule? : Option Name := none) : MetaM Unit := do
   let before ← getMCtx
@@ -65,10 +65,10 @@ private meta def checkBoth (ambiguous : Bool := false) : TermElabM Unit := do
     (_hP : P.PosDef) (_hQ : (P⁻¹).PosSemidef) =>
     ((fun p : (Fin n → ℝ) × ℝ => p.1 ⬝ᵥ (P⁻¹ *ᵥ p.1) ≤ p.2),
      (fun p : (Fin n → ℝ) × ℝ =>
-       (fromBlocksFin P (fun i (_ : Fin 1) => p.1 i) (fun _ : Fin 1 => p.1)
+       (Matrix.fromBlocksFin P (fun i (_ : Fin 1) => p.1 i) (fun _ : Fin 1 => p.1)
          (Matrix.diagonal (fun _ : Fin 1 => p.2))).PosSemidef),
      (fun p : (Fin n → ℝ) × ℝ =>
-       (p.2, 1 / 2, Conic.QuadForm.factor P⁻¹ *ᵥ p.1) ∈ RSOC n))))
+       (p.2, 1 / 2, CFC.sqrt P⁻¹ *ᵥ p.1) ∈ RSOC n))))
   lambdaBoundedTelescope expression 4 fun _ bodies => do
     let source ← whnf <| .proj ``Prod 0 bodies
     let targets ← whnf <| .proj ``Prod 1 bodies
@@ -89,7 +89,7 @@ run_cmd liftTermElabM do
     (_hQ : (P⁻¹).PosSemidef) =>
     ((fun p : (Fin n → ℝ) × ℝ => p.1 ⬝ᵥ (P⁻¹ *ᵥ p.1) ≤ p.2),
      (fun p : (Fin n → ℝ) × ℝ =>
-       (p.2, 1 / 2, Conic.QuadForm.factor P⁻¹ *ᵥ p.1) ∈ RSOC n))))
+       (p.2, 1 / 2, CFC.sqrt P⁻¹ *ᵥ p.1) ∈ RSOC n))))
   lambdaBoundedTelescope expression 3 fun _ bodies => do
     check (← whnf <| .proj ``Prod 0 bodies) (← whnf <| .proj ``Prod 1 bodies)
 

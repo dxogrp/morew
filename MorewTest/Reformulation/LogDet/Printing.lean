@@ -28,7 +28,7 @@ example : GlobalEquiv (source 2) helpersDisabled := helpersDisabled.equiv
 example : IsConic helpersDisabled := helpersDisabled.isConic
 
 def collisionSource :=
-  problem (X : SymmetricMatrix 2) (bound_aux t : ℝ)
+  problem (X : SymmMatrix 2) (bound_aux t : ℝ)
     maximize bound_aux
     subject to
       domain : X.toMatrix.PosDef

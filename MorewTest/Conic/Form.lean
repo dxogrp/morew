@@ -92,7 +92,7 @@ example : True := by
     have : Norm (Matrix (Fin 2) (Fin 3) ℝ) := inferInstance
   trivial
 
-def symmetricSource : Problem (Conic.SymmetricMatrix 2) ℝ :=
+def symmetricSource : Problem (SymmMatrix 2) ℝ :=
   ⟨fun A => A.toMatrix 0 1, fun A => A.toMatrix 0 1 ≤ 1⟩
 
 def inferredSymmetricForm := form_for% symmetricSource

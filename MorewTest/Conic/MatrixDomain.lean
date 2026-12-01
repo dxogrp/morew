@@ -19,7 +19,7 @@ metavariables unchanged.
 namespace MorewTest.Conic.MatrixDomain
 
 open Lean Lean.Meta Lean.Elab.Term Lean.Elab.Command
-open Morew.Conic MorewTest.Affine
+open Morew Morew.Conic MorewTest.Affine
 
 private meta def checkUnchanged (before : MetavarContext) : MetaM Unit := do
   let after ← getMCtx
@@ -87,7 +87,7 @@ run_cmd liftTermElabM do
       ((F point.1.1).PosDef, (#[] : Array Prop)))) 3
   assertDomain (← `(fun (n : Nat) (F : ℝ → Matrix (Fin n) (Fin n) ℝ)
       (_h : ∀ x, True ∧ (F x).PosDef) =>
-    fun point : ((ℝ × (Fin n → ℝ)) × ℝ) × (SymmetricMatrix n × SymmetricMatrix n) =>
+    fun point : ((ℝ × (Fin n → ℝ)) × ℝ) × (SymmMatrix n × SymmMatrix n) =>
       ((F point.1.1.1).PosDef, (#[] : Array Prop)))) 3
   assertDomain (← `(fun (n : Nat) (F : ℝ → Matrix (Fin n) (Fin n) ℝ)
       (_h : ∀ x, (F 0).PosDef ∧ (F x).PosDef) =>
@@ -113,14 +113,14 @@ run_cmd liftTermElabM do
   assertDomain (← `(fun (n : Nat) (epsilon : ℝ) (_h : 0 < epsilon) =>
     fun P : Matrix (Fin n) (Fin n) ℝ =>
       (P.PosDef, #[(P - epsilon • 1).PosSemidef]))) 3
-  assertDomain (← `(fun n : Nat => fun P : SymmetricMatrix n =>
+  assertDomain (← `(fun n : Nat => fun P : SymmMatrix n =>
     (P.toMatrix.PosDef, #[(P.toMatrix - (1 / 2 : ℝ) • 1).PosSemidef]))) 1
-  assertDomain (← `(fun n : Nat => fun P : SymmetricMatrix n =>
-    (P.toMatrix.PosDef, #[SymmetricMatrix.ofMatrix (P.toMatrix - (2 : ℝ) • 1)
+  assertDomain (← `(fun n : Nat => fun P : SymmMatrix n =>
+    (P.toMatrix.PosDef, #[SymmMatrix.ofMatrix (P.toMatrix - (2 : ℝ) • 1)
       (P.toMatrix_isSymm.sub (Matrix.isSymm_one.smul 2)) ∈ PSD n]))) 1
-  assertDomain (← `(fun n : Nat => fun P : SymmetricMatrix n =>
+  assertDomain (← `(fun n : Nat => fun P : SymmMatrix n =>
     (P.toMatrix.PosDef, #[let epsilon : ℝ := 2;
-      True ∧ (P - epsilon • SymmetricMatrix.ofMatrix 1 Matrix.isSymm_one) ∈ PSD n]))) 1
+      True ∧ (P - epsilon • SymmMatrix.ofMatrix 1 Matrix.isSymm_one) ∈ PSD n]))) 1
   assertDomain (← `(fun n : Nat => fun P : Matrix (Fin n) (Fin n) ℝ =>
     (P.PosDef, #[(P - (0 : ℝ) • 1).PosSemidef]))) 1 false
   assertDomain (← `(fun n : Nat => fun P : Matrix (Fin n) (Fin n) ℝ =>
@@ -134,21 +134,21 @@ identity blocks. Native predicates and cone membership give the same condition. 
 run_cmd liftTermElabM do
   assertDomain (← `(fun n : Nat =>
     fun p : Matrix (Fin n) (Fin n) ℝ × Matrix (Fin n) (Fin n) ℝ =>
-      (p.1.PosDef, #[(fromBlocksFin p.1 1 1 p.2).PosSemidef]))) 1
-  assertDomain (← `(fun n : Nat => fun p : SymmetricMatrix n × SymmetricMatrix n =>
-    (p.1.toMatrix.PosDef, #[SymmetricMatrix.fromBlocks p.1 1 p.2 ∈ PSD (n + n)]))) 1
-  assertDomain (← `(fun n : Nat => fun p : SymmetricMatrix n × SymmetricMatrix n =>
+      (p.1.PosDef, #[(Matrix.fromBlocksFin p.1 1 1 p.2).PosSemidef]))) 1
+  assertDomain (← `(fun n : Nat => fun p : SymmMatrix n × SymmMatrix n =>
+    (p.1.toMatrix.PosDef, #[SymmMatrix.fromBlocks p.1 1 p.2 ∈ PSD (n + n)]))) 1
+  assertDomain (← `(fun n : Nat => fun p : SymmMatrix n × SymmMatrix n =>
     (p.1.toMatrix.PosDef, #[let W := p.2;
-      True ∧ SymmetricMatrix.fromBlocks p.1 1 W ∈ PSD (n + n)]))) 1
+      True ∧ SymmMatrix.fromBlocks p.1 1 W ∈ PSD (n + n)]))) 1
   assertDomain (← `(fun n : Nat =>
     fun p : Matrix (Fin n) (Fin n) ℝ × Matrix (Fin n) (Fin n) ℝ =>
-      (p.1.PosDef, #[(fromBlocksFin p.2 1 1 p.2).PosSemidef]))) 1 false
+      (p.1.PosDef, #[(Matrix.fromBlocksFin p.2 1 1 p.2).PosSemidef]))) 1 false
   assertDomain (← `(fun n : Nat =>
     fun p : Matrix (Fin n) (Fin n) ℝ × Matrix (Fin n) (Fin n) ℝ =>
-      (p.1.PosDef, #[(fromBlocksFin p.1 0 1 p.2).PosSemidef]))) 1 false
+      (p.1.PosDef, #[(Matrix.fromBlocksFin p.1 0 1 p.2).PosSemidef]))) 1 false
   assertDomain (← `(fun n : Nat =>
     fun p : Matrix (Fin n) (Fin n) ℝ × Matrix (Fin n) (Fin n) ℝ =>
-      (p.1.PosDef, #[(fromBlocksFin p.1 1 0 p.2).PosSemidef]))) 1 false
+      (p.1.PosDef, #[(Matrix.fromBlocksFin p.1 1 0 p.2).PosSemidef]))) 1 false
 
 /-! Missing domains and merely semidefinite or singular pivots remain rejected. -/
 
@@ -166,11 +166,11 @@ run_cmd liftTermElabM do
 /-! Domain recognition requires canonical relations and operations. -/
 
 run_cmd liftTermElabM do
-  assertDomain (← `(fun n : Nat => fun p : SymmetricMatrix n × SymmetricMatrix n =>
+  assertDomain (← `(fun n : Nat => fun p : SymmMatrix n × SymmMatrix n =>
     (p.1.toMatrix.PosDef,
-      #[@Membership.mem (SymmetricMatrix (n + n))
-        (ConvexCone ℝ (SymmetricMatrix (n + n))) ⟨fun _ _ => True⟩
-        (PSD (n + n)) (SymmetricMatrix.fromBlocks p.1 1 p.2)]))) 1 false
+      #[@Membership.mem (SymmMatrix (n + n))
+        (ConvexCone ℝ (SymmMatrix (n + n))) ⟨fun _ _ => True⟩
+        (PSD (n + n)) (SymmMatrix.fromBlocks p.1 1 p.2)]))) 1 false
   assertDomain (← `(fun [PartialOrder ℝ] => fun P : Matrix (Fin 2) (Fin 2) ℝ =>
     (P.PosDef, #[P.PosDef]))) 1 false
   assertDomain (← `(fun n : Nat => fun P : Matrix (Fin n) (Fin n) ℝ =>
@@ -183,41 +183,41 @@ run_cmd liftTermElabM do
   assertDomain (← `(fun n : Nat => fun P : Matrix (Fin n) (Fin n) ℝ =>
     (P.PosDef, #[(P - @HSMul.hSMul ℝ (Matrix (Fin n) (Fin n) ℝ)
       (Matrix (Fin n) (Fin n) ℝ) ⟨fun _ A => A⟩ 1 1).PosSemidef]))) 1 false
-  assertDomain (← `(fun n : Nat => fun P : SymmetricMatrix n =>
+  assertDomain (← `(fun n : Nat => fun P : SymmMatrix n =>
     (P.toMatrix.PosDef,
-      #[(@HSub.hSub (SymmetricMatrix n) (SymmetricMatrix n) (SymmetricMatrix n)
-        ⟨fun _ _ => 0⟩ P (2 • SymmetricMatrix.ofMatrix 1 Matrix.isSymm_one)) ∈ PSD n])))
+      #[(@HSub.hSub (SymmMatrix n) (SymmMatrix n) (SymmMatrix n)
+        ⟨fun _ _ => 0⟩ P (2 • SymmMatrix.ofMatrix 1 Matrix.isSymm_one)) ∈ PSD n])))
     1 false
-  assertDomain (← `(fun n : Nat => fun P : SymmetricMatrix n =>
+  assertDomain (← `(fun n : Nat => fun P : SymmMatrix n =>
     (P.toMatrix.PosDef,
-      #[(P - @HSMul.hSMul ℝ (SymmetricMatrix n) (SymmetricMatrix n)
-        ⟨fun _ _ => 0⟩ 2 (SymmetricMatrix.ofMatrix 1 Matrix.isSymm_one)) ∈ PSD n])))
+      #[(P - @HSMul.hSMul ℝ (SymmMatrix n) (SymmMatrix n)
+        ⟨fun _ _ => 0⟩ 2 (SymmMatrix.ofMatrix 1 Matrix.isSymm_one)) ∈ PSD n])))
     1 false
-  assertDomain (← `(fun n : Nat => fun P : SymmetricMatrix n =>
+  assertDomain (← `(fun n : Nat => fun P : SymmMatrix n =>
     (P.toMatrix.PosDef,
-      #[(@HSub.hSub (SymmetricMatrix n) (SymmetricMatrix n) (SymmetricMatrix n)
-        ⟨fun Q _ => Q - (2 : ℝ) • SymmetricMatrix.ofMatrix 1 Matrix.isSymm_one⟩
-        P (SymmetricMatrix.ofMatrix 1 Matrix.isSymm_one)) ∈ PSD n]))) 1 false
-  assertDomain (← `(fun n : Nat => fun P : SymmetricMatrix n =>
+      #[(@HSub.hSub (SymmMatrix n) (SymmMatrix n) (SymmMatrix n)
+        ⟨fun Q _ => Q - (2 : ℝ) • SymmMatrix.ofMatrix 1 Matrix.isSymm_one⟩
+        P (SymmMatrix.ofMatrix 1 Matrix.isSymm_one)) ∈ PSD n]))) 1 false
+  assertDomain (← `(fun n : Nat => fun P : SymmMatrix n =>
     (P.toMatrix.PosDef,
-      #[(P - @HSMul.hSMul ℝ (SymmetricMatrix n) (SymmetricMatrix n)
+      #[(P - @HSMul.hSMul ℝ (SymmMatrix n) (SymmMatrix n)
         ⟨fun _ Q => (2 : ℝ) • Q⟩ 1
-        (SymmetricMatrix.ofMatrix 1 Matrix.isSymm_one)) ∈ PSD n]))) 1 false
-  assertDomain (← `(fun n : Nat => fun P : SymmetricMatrix n =>
+        (SymmMatrix.ofMatrix 1 Matrix.isSymm_one)) ∈ PSD n]))) 1 false
+  assertDomain (← `(fun n : Nat => fun P : SymmMatrix n =>
     (P.toMatrix.PosDef,
-      #[(@HSub.hSub ℝ ℝ (SymmetricMatrix n) ⟨fun _ _ => 0⟩ 0 0) ∈ PSD n]))) 1 false
-  assertDomain (← `(fun n : Nat => fun P : SymmetricMatrix n =>
+      #[(@HSub.hSub ℝ ℝ (SymmMatrix n) ⟨fun _ _ => 0⟩ 0 0) ∈ PSD n]))) 1 false
+  assertDomain (← `(fun n : Nat => fun P : SymmMatrix n =>
     (P.toMatrix.PosDef,
-      #[(P - @HSMul.hSMul Nat (SymmetricMatrix n) (SymmetricMatrix n)
-        ⟨fun _ Q => Q⟩ 2 (SymmetricMatrix.ofMatrix 1 Matrix.isSymm_one)) ∈ PSD n]))) 1 false
-  assertDomain (← `(fun n : Nat => fun P : SymmetricMatrix n =>
+      #[(P - @HSMul.hSMul Nat (SymmMatrix n) (SymmMatrix n)
+        ⟨fun _ Q => Q⟩ 2 (SymmMatrix.ofMatrix 1 Matrix.isSymm_one)) ∈ PSD n]))) 1 false
+  assertDomain (← `(fun n : Nat => fun P : SymmMatrix n =>
     (P.toMatrix.PosDef,
-      #[(@HSub.hSub ℝ ℝ (SymmetricMatrix n) ⟨fun _ _ => 0⟩ 0 0) ∈ PSD n,
+      #[(@HSub.hSub ℝ ℝ (SymmMatrix n) ⟨fun _ _ => 0⟩ 0 0) ∈ PSD n,
         P.toMatrix.PosDef]))) 1
-  assertDomain (← `(fun n : Nat => fun P : SymmetricMatrix n =>
+  assertDomain (← `(fun n : Nat => fun P : SymmMatrix n =>
     (P.toMatrix.PosDef,
-      #[(P - @HSMul.hSMul Nat (SymmetricMatrix n) (SymmetricMatrix n)
-        ⟨fun _ Q => Q⟩ 2 (SymmetricMatrix.ofMatrix 1 Matrix.isSymm_one)) ∈ PSD n,
+      #[(P - @HSMul.hSMul Nat (SymmMatrix n) (SymmMatrix n)
+        ⟨fun _ Q => Q⟩ 2 (SymmMatrix.ofMatrix 1 Matrix.isSymm_one)) ∈ PSD n,
         P.toMatrix.PosDef]))) 1
 
 /-! Incomplete proofs cannot establish domain conditions. Assumptions about the

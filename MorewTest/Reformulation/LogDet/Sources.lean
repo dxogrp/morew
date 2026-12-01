@@ -20,14 +20,14 @@ open Morew Morew.Conic
 noncomputable section
 
 def source (n : Nat) :=
-  problem (X : SymmetricMatrix n) (t : ℝ)
+  problem (X : SymmMatrix n) (t : ℝ)
     maximize t
     subject to
       domain : X.toMatrix.PosDef
       bound : t ≤ Fn.logDet X.toMatrix
 
 def reverseSource (n : Nat) :=
-  problem (X : SymmetricMatrix n) (t : ℝ)
+  problem (X : SymmMatrix n) (t : ℝ)
     minimize -t
     subject to
       bound : Real.log X.toMatrix.det ≥ t

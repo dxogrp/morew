@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 import Morew.Conic.PSD.LogDet
-import Morew.Conic.PSD.LDL
+import Morew.Matrix.LDL
 import Mathlib.Tactic.FinCases
 import Mathlib.Tactic.NormNum
 
@@ -26,9 +26,9 @@ open Matrix Morew Morew.Conic Morew.Conic.LogDet
 
 private def HasLift {n : Nat} (X : Matrix (Fin n) (Fin n) ℝ) (t : ℝ) : Prop :=
   ∃ z : LowerTriangularEntries n, ∃ u : Fin n → ℝ,
-    (fromBlocksFin X (lowerTriangularMatrix z) (lowerTriangularMatrix z).transpose
-      (Matrix.diagonal (fun i => lowerTriangularMatrix z i i))).PosSemidef ∧
-    (∀ i, (u i, 1, lowerTriangularMatrix z i i) ∈ EXP) ∧ t ≤ ∑ i, u i
+    (Matrix.fromBlocksFin X (z.toMatrix) (z.toMatrix).transpose
+      (Matrix.diagonal (fun i => z.toMatrix i i))).PosSemidef ∧
+    (∀ i, (u i, 1, z.toMatrix i i) ∈ EXP) ∧ t ≤ ∑ i, u i
 
 private theorem hasLift_iff {n : Nat} (X : Matrix (Fin n) (Fin n) ℝ) (t : ℝ)
     (hn : 0 < n) : HasLift X t ↔ X.PosDef ∧ t ≤ Fn.logDet X :=
@@ -54,12 +54,12 @@ example (X : Matrix (Fin 0) (Fin 0) ℝ) :
         L * Matrix.diagonal d * L.transpose = X := by
   have hX : X = 1 := Subsingleton.elim _ _
   subst X
-  exact exists_lower_diagonal_factor Matrix.PosDef.one
+  exact Matrix.PosDef.exists_ldl Matrix.PosDef.one
 
 example (n : Nat) (X : Matrix (Fin n) (Fin n) ℝ) (hX : X.PosDef) :
     ∃ d : Fin n → ℝ, (∀ i, 0 < d i) ∧ X.det = ∏ i, d i := by
-  obtain ⟨L, d, hL, hdiag, hd, hfactor⟩ := exists_lower_diagonal_factor hX
-  exact ⟨d, hd, det_eq_prod_of_lower_diagonal_factor hL hdiag hfactor⟩
+  obtain ⟨L, d, hL, hdiag, hd, hfactor⟩ := Matrix.PosDef.exists_ldl hX
+  exact ⟨d, hd, Matrix.det_eq_prod_of_ldl hL hdiag hfactor⟩
 
 -- A determinant strictly between zero and one gives a negative log determinant.
 example : Fn.logDet (Matrix.diagonal ![(1 / 2 : ℝ), 1 / 2]) < 0 := by
@@ -105,7 +105,7 @@ example (p t : ℝ) :
 example (p : ℝ) (hp : 0 < p) :
     HasLift (Matrix.diagonal (fun _ : Fin 1 => p)) (Real.log p) := by
   refine ⟨fun _ => p, fun _ => Real.log p, ?_, ?_, by simp⟩
-  · rw [psd_fromBlocksFin_iff]
+  · rw [Matrix.posSemidef_fromBlocksFin_iff]
     let v : Fin 1 ⊕ Fin 1 → ℝ := fun _ => 1
     have h : (Matrix.vecMulVec v v).PosSemidef := by
       simpa using Matrix.posSemidef_vecMulVec_self_star v
@@ -113,9 +113,9 @@ example (p : ℝ) (hp : 0 < p) :
     ext i j
     rcases i with i | i <;> rcases j with j | j <;>
       fin_cases i <;> fin_cases j <;>
-      simp [lowerTriangularMatrix, Matrix.vecMulVec, v]
+      simp [LowerTriangularEntries.toMatrix, Matrix.vecMulVec, v]
   · intro i
-    simpa [lowerTriangularMatrix] using
+    simpa [LowerTriangularEntries.toMatrix] using
       (Morew.Conic.Exponential.le_log_iff p (Real.log p) hp).mp le_rfl
 
 example (n : Nat) (hn : 0 < n) (t : ℝ) :

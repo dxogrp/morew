@@ -27,7 +27,7 @@ elab "assert_fraction_atomic% " nested:command : command =>
   MorewTest.elabNoNewDeclarations nested fun name => m!"failed matrix-fraction rewrite leaked declaration {name}"
 
 def missingDomain :=
-  problem (x : Fin 2 → ℝ) (P : SymmetricMatrix 2) (t : ℝ)
+  problem (x : Fin 2 → ℝ) (P : SymmMatrix 2) (t : ℝ)
     minimize t
     subject to
       bound : Fn.matFrac x P.toMatrix ≤ t
@@ -41,7 +41,7 @@ assert_fraction_atomic%
 reformulation rejectedMissingTerminal : missingDomain := by conic
 
 def semidefiniteDomain :=
-  problem (x : Fin 2 → ℝ) (P : SymmetricMatrix 2) (t : ℝ)
+  problem (x : Fin 2 → ℝ) (P : SymmMatrix 2) (t : ℝ)
     minimize t
     subject to
       domain : P.toMatrix.PosSemidef
@@ -62,7 +62,7 @@ assert_fraction_atomic%
 reformulation rejectedSingular : singularPivot := by conic at bound
 
 def wrongPivot :=
-  problem (x : Fin 2 → ℝ) (P Q : SymmetricMatrix 2) (t : ℝ)
+  problem (x : Fin 2 → ℝ) (P Q : SymmMatrix 2) (t : ℝ)
     minimize t
     subject to
       domain : Q.toMatrix.PosDef
@@ -73,7 +73,7 @@ assert_fraction_atomic%
 reformulation rejectedWrongPivot : wrongPivot := by conic at bound
 
 def zeroMargin :=
-  problem (x : Fin 2 → ℝ) (P : SymmetricMatrix 2) (t : ℝ)
+  problem (x : Fin 2 → ℝ) (P : SymmMatrix 2) (t : ℝ)
     minimize t
     subject to
       margin : (P.toMatrix - (0 : ℝ) • 1).PosSemidef
@@ -84,7 +84,7 @@ assert_fraction_atomic%
 reformulation rejectedZeroMargin : zeroMargin := by conic at bound
 
 def nonlinearVector :=
-  problem (z : ℝ) (P : SymmetricMatrix 1) (t : ℝ)
+  problem (z : ℝ) (P : SymmMatrix 1) (t : ℝ)
     minimize t
     subject to
       domain : P.toMatrix.PosDef
@@ -110,7 +110,7 @@ assert_fraction_atomic%
 reformulation rejectedNonlinearDomain : nonlinearPivot := by conic at domain
 
 def reversed :=
-  problem (x : Fin 2 → ℝ) (P : SymmetricMatrix 2) (t : ℝ)
+  problem (x : Fin 2 → ℝ) (P : SymmMatrix 2) (t : ℝ)
     minimize t
     subject to
       domain : P.toMatrix.PosDef
@@ -121,7 +121,7 @@ assert_fraction_atomic%
 reformulation rejectedReverse : reversed := by conic at bound
 
 def equality :=
-  problem (x : Fin 2 → ℝ) (P : SymmetricMatrix 2) (t : ℝ)
+  problem (x : Fin 2 → ℝ) (P : SymmMatrix 2) (t : ℝ)
     minimize t
     subject to
       domain : P.toMatrix.PosDef
@@ -145,7 +145,7 @@ assert_fraction_atomic%
 reformulation rejectedMissingSymmetry : missingGlobalSymmetry := by conic at bound
 
 def validSource :=
-  problem (x : Fin 2 → ℝ) (P : SymmetricMatrix 2) (t : ℝ)
+  problem (x : Fin 2 → ℝ) (P : SymmMatrix 2) (t : ℝ)
     minimize t
     subject to
       domain : P.toMatrix.PosDef

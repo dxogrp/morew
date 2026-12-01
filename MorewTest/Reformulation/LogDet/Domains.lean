@@ -22,7 +22,7 @@ noncomputable section
 variable (n : Nat) (hn : 0 < n)
 
 def groupedSource (n : Nat) :=
-  problem (X : SymmetricMatrix n) (t : ℝ)
+  problem (X : SymmMatrix n) (t : ℝ)
     maximize t
     subject to
       group : (let matrix := X.toMatrix; matrix.PosDef ∧ t ≤ Fn.logDet matrix)
@@ -34,7 +34,7 @@ example : GlobalEquiv (groupedSource n) (groupedTarget n) :=
   groupedTarget.equiv n hn
 
 def marginSource (n : Nat) (epsilon : ℝ) :=
-  problem (X : SymmetricMatrix n) (t : ℝ)
+  problem (X : SymmMatrix n) (t : ℝ)
     maximize t
     subject to
       margin : (X.toMatrix - epsilon • 1).PosSemidef
@@ -47,10 +47,10 @@ example : GlobalEquiv (marginSource n epsilon) (marginTarget n epsilon) :=
   marginTarget.equiv n hn epsilon hε
 
 def bundledMarginSource (n : Nat) :=
-  problem (X : SymmetricMatrix n) (t : ℝ)
+  problem (X : SymmMatrix n) (t : ℝ)
     maximize t
     subject to
-      margin : X - (2 : ℝ) • SymmetricMatrix.ofMatrix 1 Matrix.isSymm_one ∈ PSD n
+      margin : X - (2 : ℝ) • SymmMatrix.ofMatrix 1 Matrix.isSymm_one ∈ PSD n
       bound : t ≤ Fn.logDet X.toMatrix
 
 reformulation bundledMarginTarget : (bundledMarginSource n) := by conic
@@ -58,21 +58,21 @@ example : GlobalEquiv (bundledMarginSource n) (bundledMarginTarget n) :=
   bundledMarginTarget.equiv n hn
 
 def witnessedSource (n : Nat) :=
-  problem (X W : SymmetricMatrix n) (t : ℝ)
+  problem (X W : SymmMatrix n) (t : ℝ)
     maximize t
     subject to
-      witness : SymmetricMatrix.fromBlocks X 1 W ∈ PSD (n + n)
+      witness : SymmMatrix.fromBlocks X 1 W ∈ PSD (n + n)
       bound : t ≤ Fn.logDet X.toMatrix
 
 reformulation witnessedTarget : (witnessedSource n) := by conic
 example : (witnessedTarget.conicForm n).data.rowCount = 4 := rfl
 
 def nativeWitnessedSource (n : Nat) :=
-  problem (X W : SymmetricMatrix n) (t : ℝ)
+  problem (X W : SymmMatrix n) (t : ℝ)
     maximize t
     subject to
       group : (let matrix := X.toMatrix;
-        (fromBlocksFin matrix 1 1 W.toMatrix).PosSemidef ∧ t ≤ Fn.logDet matrix)
+        (Matrix.fromBlocksFin matrix 1 1 W.toMatrix).PosSemidef ∧ t ≤ Fn.logDet matrix)
 
 reformulation nativeWitnessedTarget : (nativeWitnessedSource n) := by conic
 example : GlobalEquiv (nativeWitnessedSource n) (nativeWitnessedTarget n) :=
@@ -107,7 +107,7 @@ example : GlobalEquiv (fixedSource n (family 0))
 end ConjoinedDomain
 
 def affineSource (n : Nat) :=
-  problem (X : SymmetricMatrix n) (t : ℝ)
+  problem (X : SymmMatrix n) (t : ℝ)
     maximize t
     subject to
       domain : ((2 : ℝ) • X.toMatrix + 1).PosDef

@@ -20,7 +20,7 @@ namespace MorewTest.Conic.QuadForm
 
 open Lean Lean.Meta Lean.Elab.Term Lean.Elab.Command
 open Morew Morew.Conic MorewTest.Affine
-open scoped Matrix
+open scoped Matrix MatrixOrder Matrix.Norms.L2Operator
 
 noncomputable section
 
@@ -35,7 +35,7 @@ example (Q : Matrix (Fin n) (Fin n) ℝ) (hQ hQ' : Q.PosSemidef)
 example (Q : Matrix (Fin n) (Fin n) ℝ) (hQ : Q.PosSemidef)
     (v : Fin n → ℝ) (t : ℝ) :
     (Conic.QuadForm.epigraph Q hQ).target v t () ↔
-      (t, 1 / 2, Conic.QuadForm.factor Q *ᵥ v) ∈ RSOC n := Iff.rfl
+      (t, 1 / 2, CFC.sqrt Q *ᵥ v) ∈ RSOC n := Iff.rfl
 
 example (v : Fin n → ℝ) (t : ℝ) :
     (∃ u, (Conic.QuadForm.epigraph 0 Matrix.PosSemidef.zero).target v t u) ↔
@@ -115,7 +115,7 @@ private meta def checkFamily (native : Bool) (rule? : Option Name := none)
      (fun p : (Fin n → ℝ) × ℝ =>
        p.2 ≥ (A *ᵥ p.1 + b) ⬝ᵥ (Q *ᵥ (A *ᵥ p.1 + b))),
      (fun p : (Fin n → ℝ) × ℝ =>
-       (p.2, 1 / 2, Conic.QuadForm.factor Q *ᵥ (A *ᵥ p.1 + b)) ∈ RSOC m))))
+       (p.2, 1 / 2, CFC.sqrt Q *ᵥ (A *ᵥ p.1 + b)) ∈ RSOC m))))
   lambdaBoundedTelescope expression 6 fun _ bodies => do
     let source ← whnf <| .proj ``Prod 0
       (if native then .proj ``Prod 1 bodies else bodies)
@@ -159,14 +159,14 @@ run_cmd liftTermElabM do
     (_hQ : (0 : Matrix (Fin 2) (Fin 2) ℝ).PosSemidef) =>
     ((fun p : (Fin 2 → ℝ) × ℝ => Fn.quadForm p.1 0 ≤ p.2),
      (fun p : (Fin 2 → ℝ) × ℝ =>
-       (p.2, 1 / 2, Conic.QuadForm.factor 0 *ᵥ p.1) ∈ RSOC 2))))
+       (p.2, 1 / 2, CFC.sqrt 0 *ᵥ p.1) ∈ RSOC 2))))
   lambdaBoundedTelescope expression 1 fun _ bodies => do
     check (← whnf <| .proj ``Prod 0 bodies) (← whnf <| .proj ``Prod 1 bodies)
   let expression ← elaborate (← `(fun
     (_hQ : (0 : Matrix (Fin 0) (Fin 0) ℝ).PosSemidef) =>
     ((fun p : (Fin 0 → ℝ) × ℝ => p.1 ⬝ᵥ ((0 : Matrix (Fin 0) (Fin 0) ℝ) *ᵥ p.1) ≤ p.2),
      (fun p : (Fin 0 → ℝ) × ℝ =>
-       (p.2, 1 / 2, Conic.QuadForm.factor 0 *ᵥ p.1) ∈ RSOC 0))))
+       (p.2, 1 / 2, CFC.sqrt 0 *ᵥ p.1) ∈ RSOC 0))))
   lambdaBoundedTelescope expression 1 fun _ bodies => do
     check (← whnf <| .proj ``Prod 0 bodies) (← whnf <| .proj ``Prod 1 bodies)
 

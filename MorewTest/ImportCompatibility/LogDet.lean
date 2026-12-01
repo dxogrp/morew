@@ -49,7 +49,7 @@ example : IsConic (nativeContinued n) := nativeContinued.isConic n
 namespace Shadow
 
 def Fn.logDet (x : ℝ) : ℝ := x + 100
-def lowerTriangularMatrix (x : ℝ) : ℝ := x + 200
+def LowerTriangularEntries.toMatrix (x : ℝ) : ℝ := x + 200
 def Real.log (x : ℝ) : ℝ := x + 300
 def Matrix.det (x : ℝ) : ℝ := x + 400
 
