@@ -111,6 +111,10 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     fun x : Fin n → ℝ => A + Matrix.diagonal x)) 3
   assertSymmetry (← `(fun (n : Nat) (A : Matrix (Fin n) (Fin n) ℝ) (_h : A.IsSymm) =>
     fun x : Fin n → ℝ => A - Matrix.diagonal x)) 3
+  assertSymmetry (← `(fun (n : Nat) (A : Matrix (Fin n) (Fin n) ℝ) (_h : A.PosDef) =>
+    fun x : Fin n → ℝ => A + Matrix.diagonal x)) 3
+  assertSymmetry (← `(fun (n : Nat) (A : Matrix (Fin n) (Fin n) ℝ) (_h : A.PosSemidef) =>
+    fun x : Fin n → ℝ => A + Matrix.diagonal x)) 3
   assertSymmetry (← `(fun n : Nat => fun x : Fin n → ℝ => -Matrix.diagonal x)) 1
   assertSymmetry (← `(fun (n : Nat) (c : ℝ) =>
     fun x : Fin n → ℝ => c • Matrix.diagonal x)) 2

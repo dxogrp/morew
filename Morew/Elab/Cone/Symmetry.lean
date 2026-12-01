@@ -4,7 +4,7 @@ SPDX-License-Identifier: Apache-2.0
 -/
 module
 
-public import Morew.Conic.PSD
+public import Morew.Matrix.SymmMatrix
 public import Morew.Elab.Affine.Expansion
 public import Morew.Elab.Evidence
 public import Mathlib.Tactic.FinCases
@@ -35,12 +35,6 @@ theorem sumSymmetric {ι n : Type*} (s : Finset ι)
     (f : ι → Matrix n n ℝ) (h : ∀ i, (f i).IsSymm) :
     (∑ i ∈ s, f i).IsSymm := by
   simp only [Matrix.IsSymm, Matrix.transpose_sum, fun i => (h i).eq]
-
-theorem posDefSymmetric {n : Type*} (M : Matrix n n ℝ)
-    (h : M.PosDef) : M.IsSymm := Matrix.isHermitian_iff_isSymm.mp h.isHermitian
-
-theorem psdSymmetric {n : Type*} (M : Matrix n n ℝ)
-    (h : M.PosSemidef) : M.IsSymm := Matrix.isHermitian_iff_isSymm.mp h.isHermitian
 
 private meta def structuralRules (matrix : Expr) : Array Name := Id.run do
   let head := matrix.getAppFn.constName?
@@ -140,7 +134,7 @@ private meta partial def solve (goal : MVarId) (hypotheses : Array Expr) (fuel :
         for subgoal in goals do solve subgoal hypotheses (fuel - 1)
         return
       catch _ => saved.restore
-    for name in #[``posDefSymmetric, ``psdSymmetric] do
+    for name in #[``Matrix.PosDef.isHermitian, ``Matrix.PosSemidef.isHermitian] do
       try
         let goals ← goal.apply (← mkConstWithFreshMVarLevels name)
         for subgoal in goals do solve subgoal hypotheses (fuel - 1)
