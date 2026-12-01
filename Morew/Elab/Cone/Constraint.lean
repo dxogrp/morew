@@ -288,11 +288,7 @@ meta def psdValue? (point body : Expr) : MetaM (Option Expr) := do
     if ← Expr.depends point n then return .error ()
     let canonical := (mkAppN canonicalPSD
       #[n, value]).headBeta
-    let arguments := body.getAppArgs
-    let expected := canonical.getAppArgs
-    unless arguments.size == expected.size do return .error ()
-    for index in [:arguments.size - 1] do
-      unless ← isDefEq arguments[index]! expected[index]! do return .error ()
+    unless (← Expr.operationPrefixMismatch? body canonical 1).isNone do return .error ()
     unless ← isDefEq body canonical do return .error ()
     return .ok value
   return result.toOption
@@ -395,13 +391,12 @@ private meta def normalizePSDRow (predicate domain point body : Expr)
     return .error (← rowError body "PSD matrix dimension depends on the decision point" label?)
   let canonical := (mkAppN canonicalPSD
     #[n, value]).headBeta
-  let arguments := body.getAppArgs
-  let canonicalArguments := canonical.getAppArgs
-  unless arguments.size == canonicalArguments.size do
+  match ← Expr.operationPrefixMismatch? body canonical 1 with
+  | some .shape =>
     return .error (← rowError body "PSD predicate has an unsupported instance signature" label?)
-  for index in [:arguments.size - 1] do
-    unless ← isDefEq arguments[index]! canonicalArguments[index]! do
-      return .error (← rowError body "PSD predicate uses unsupported scalar or matrix instances" label?)
+  | some .argument =>
+    return .error (← rowError body "PSD predicate uses unsupported scalar or matrix instances" label?)
+  | none => pure ()
   unless ← isDefEq body canonical do
     return .error (← rowError body "PSD predicate uses unsupported scalar or matrix instances" label?)
   let source ← mkLambdaFVars #[point] value

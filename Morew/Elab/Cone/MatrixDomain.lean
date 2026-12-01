@@ -36,13 +36,7 @@ theorem posDefOfMargin {n : Nat} (P : Matrix (Fin n) (Fin n) ℝ)
   simpa only [add_sub_cancel] using identity.add_posSemidef bound
 
 private meta def samePrefix (actual expected : Expr) (operands : Nat) : MetaM Bool := do
-  unless actual.getAppFn == expected.getAppFn &&
-      actual.getAppNumArgs == expected.getAppNumArgs do return false
-  let actualArgs := actual.getAppArgs
-  let expectedArgs := expected.getAppArgs
-  for i in [:actualArgs.size - operands] do
-    unless ← isDefEq actualArgs[i]! expectedArgs[i]! do return false
-  return true
+  return (← Expr.operationPrefixMismatch? actual expected operands).isNone
 
 private meta def posDefGoal (n matrix : Expr) : MetaM Expr := do
   return (mkAppN canonicalPosDef #[n, matrix]).headBeta
