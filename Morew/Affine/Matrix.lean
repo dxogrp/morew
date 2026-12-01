@@ -9,6 +9,7 @@ public import Morew.Affine
 public import Morew.Matrix.Blocks
 public import Morew.Matrix.Triangular
 public import Mathlib.Data.Matrix.Block
+public import Mathlib.LinearAlgebra.Matrix.Bilinear
 public import Mathlib.LinearAlgebra.Matrix.Trace
 
 /-! Certified affine constructions for ordinary real matrices. -/
@@ -96,19 +97,13 @@ def fromBlocksFin {m n : Nat}
 /-- Left multiplication by a fixed, possibly rectangular matrix. -/
 def matrixMulConstLeft [Fintype m] {f : X → Matrix m n ℝ}
     (A : Matrix l m ℝ) (a : Certified f) : Certified (fun x => A * f x) where
-  map := (show Matrix m n ℝ →ₗ[ℝ] Matrix l n ℝ from
-    { toFun := (A * ·)
-      map_add' := Matrix.mul_add A
-      map_smul' := Matrix.mul_smul A }).toAffineMap.comp a.map
+  map := (mulLeftLinearMap n ℝ A).toAffineMap.comp a.map
   correct x := congrArg (A * ·) (a.correct x)
 
 /-- Right multiplication by a fixed, possibly rectangular matrix. -/
 def matrixMulConstRight [Fintype m] {f : X → Matrix l m ℝ}
     (a : Certified f) (A : Matrix m n ℝ) : Certified (fun x => f x * A) where
-  map := (show Matrix l m ℝ →ₗ[ℝ] Matrix l n ℝ from
-    { toFun := (· * A)
-      map_add' := fun _ _ => Matrix.add_mul _ _ A
-      map_smul' := fun _ _ => Matrix.smul_mul _ _ A }).toAffineMap.comp a.map
+  map := (mulRightLinearMap l ℝ A).toAffineMap.comp a.map
   correct x := congrArg (· * A) (a.correct x)
 
 end Morew.Affine.Certified
