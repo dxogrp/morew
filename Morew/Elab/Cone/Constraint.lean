@@ -284,13 +284,7 @@ meta def psdValue? (point body : Expr) : MetaM (Option Expr) := do
       return .ok (← mkAppM ``Morew.SymmMatrix.toMatrix #[value])
     unless body.isAppOf ``Matrix.PosSemidef do return .error ()
     let value := body.getAppArgs.back!
-    let .forallE _ row columnType _ ← whnf (← inferType value) | return .error ()
-    let .forallE _ column scalar _ ← whnf columnType | return .error ()
-    let row ← whnf row
-    let column ← whnf column
-    unless row.isAppOfArity ``Fin 1 && column.isAppOfArity ``Fin 1 &&
-        (← isDefEq row column) && (← whnf scalar).isConstOf ``Real do return .error ()
-    let n := row.getAppArgs[0]!
+    let some n ← Expr.squareRealMatrixDimension? (← inferType value) | return .error ()
     if ← Expr.depends point n then return .error ()
     let canonical := (mkAppN canonicalPSD
       #[n, value]).headBeta
@@ -390,16 +384,13 @@ private meta def normalizePSDRow (predicate domain point body : Expr)
     (provider : Affine.EvidenceProvider) (label? : Option Name) :
     MetaM (Except Expr.Error RowResult) := do
   let value := body.getAppArgs.back!
-  let .forallE _ row columnType _ ← whnf (← inferType value)
+  let type ← inferType value
+  let .forallE _ _ columnType _ ← whnf type
     | return .error (← rowError body "PSD coordinates require a square real matrix indexed by Fin n" label?)
-  let .forallE _ column scalar _ ← whnf columnType
+  let .forallE .. ← whnf columnType
     | return .error (← rowError body "PSD coordinates require a square real matrix indexed by Fin n" label?)
-  let row ← whnf row
-  let column ← whnf column
-  unless row.isAppOfArity ``Fin 1 && column.isAppOfArity ``Fin 1 &&
-      (← isDefEq row column) && (← whnf scalar).isConstOf ``Real do
-    return .error (← rowError body "PSD coordinates require a square real matrix indexed by Fin n; use fromBlocksFin for block indexing" label?)
-  let n := row.getAppArgs[0]!
+  let some n ← Expr.squareRealMatrixDimension? type
+    | return .error (← rowError body "PSD coordinates require a square real matrix indexed by Fin n; use fromBlocksFin for block indexing" label?)
   if ← Expr.depends point n then
     return .error (← rowError body "PSD matrix dimension depends on the decision point" label?)
   let canonical := (mkAppN canonicalPSD

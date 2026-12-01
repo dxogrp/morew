@@ -21,6 +21,29 @@ namespace MorewTest.Conic.MatrixDomain
 open Lean Lean.Meta Lean.Elab.Term Lean.Elab.Command
 open Morew Morew.Conic MorewTest.Affine
 
+private abbrev SquareMatrixAlias (n : Nat) := Matrix (Fin n) (Fin n) ℝ
+
+/-! Shared matrix shape recognition accepts aliases and equal dimensions,
+and rejects rectangular, non-real, and non-`Fin` coordinates. -/
+
+run_cmd liftTermElabM do
+  let cases : Array (TSyntax `term × Option Nat) := #[
+    (← `(SquareMatrixAlias 3), some 3),
+    (← `(Matrix (Fin (1 + 2)) (Fin 3) ℝ), some 3),
+    (← `(Matrix (Fin 0) (Fin 0) ℝ), some 0),
+    (← `(Matrix (Fin 2) (Fin 3) ℝ), none),
+    (← `(Matrix (Fin 2) (Fin 2) ℤ), none),
+    (← `(Matrix Bool Bool ℝ), none),
+    (← `(Fin 2 → ℝ), none)]
+  for (stx, expected) in cases do
+    let type ← elaborate stx
+    match ← Morew.Elab.Expr.squareRealMatrixDimension? type, expected with
+    | some dimension, some expected =>
+      unless ← isDefEq dimension (mkNatLit expected) do
+        throwError "matrix shape recognition returned the wrong dimension for {type}"
+    | none, none => pure ()
+    | _, _ => throwError "unexpected matrix shape recognition result for {type}"
+
 private meta def checkUnchanged (before : MetavarContext) : MetaM Unit := do
   let after ← getMCtx
   assertExprMVarStateUnchanged before "matrix domain recognition"
@@ -110,6 +133,8 @@ run_cmd liftTermElabM do
 PSD memberships; zero, negative, and decision-dependent margins do not. -/
 
 run_cmd liftTermElabM do
+  assertDomain (← `(fun n : Nat => fun P : SquareMatrixAlias n =>
+    (P.PosDef, #[(P - (1 : ℝ) • 1).PosSemidef]))) 1
   assertDomain (← `(fun (n : Nat) (epsilon : ℝ) (_h : 0 < epsilon) =>
     fun P : Matrix (Fin n) (Fin n) ℝ =>
       (P.PosDef, #[(P - epsilon • 1).PosSemidef]))) 3

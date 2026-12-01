@@ -44,17 +44,6 @@ private meta def samePrefix (actual expected : Expr) (operands : Nat) : MetaM Bo
     unless ← isDefEq actualArgs[i]! expectedArgs[i]! do return false
   return true
 
-private meta def squareDimension? (point matrix : Expr) : MetaM (Option Expr) := do
-  let .forallE _ row columnType _ ← whnf (← inferType matrix) | return none
-  let .forallE _ column scalar _ ← whnf columnType | return none
-  let row ← whnf row
-  let column ← whnf column
-  unless row.isAppOfArity ``Fin 1 && column.isAppOfArity ``Fin 1 &&
-      (← isDefEq row column) && (← whnf scalar).isConstOf ``Real do return none
-  let n := row.getAppArgs[0]!
-  if (← Expr.depends point n) || (← Expr.hasUnresolved n) then return none
-  return some n
-
 private meta def posDefGoal (n matrix : Expr) : MetaM Expr := do
   return (mkAppN canonicalPosDef #[n, matrix]).headBeta
 
@@ -194,7 +183,8 @@ meta def prove? (point goal : Expr) (retained : Array Expr) (remainderProof : Ex
     unless ← Evidence.complete goal do return .error ()
     unless goal.isAppOf ``Matrix.PosDef do return .error ()
     let matrix := goal.getAppArgs.back!
-    let some n ← squareDimension? point matrix | return .error ()
+    let some n ← Expr.squareRealMatrixDimension? (← inferType matrix) | return .error ()
+    if (← Expr.depends point n) || (← Expr.hasUnresolved n) then return .error ()
     let canonical ← posDefGoal n matrix
     unless (← samePrefix goal canonical 1) && (← isDefEq goal canonical) do return .error ()
     let mut result ← independentEvidence? point canonical

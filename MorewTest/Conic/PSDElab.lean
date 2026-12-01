@@ -22,6 +22,8 @@ namespace MorewTest.Conic.PSDElab
 open Lean Lean.Meta Lean.Elab.Term
 open Morew Morew.Conic MorewTest.Affine
 
+private abbrev SquareMatrixAlias (n : Nat) := Matrix (Fin n) (Fin n) ℝ
+
 private meta def assertSymmetry (term : TSyntax `term) (parameters : Nat := 0)
     (accepted : Bool := true) : TermElabM Unit := do
   let expression ← elaborate term
@@ -56,6 +58,8 @@ private def constantMatrix (n : Nat) : Matrix (Fin n) (Fin n) ℝ := 0
 certification, including helpers below native operations. -/
 
 run_cmd Lean.Elab.Command.liftTermElabM do
+  assertRow (← `(fun n : Nat => fun A : SquareMatrixAlias n =>
+    (A + A.transpose).PosSemidef)) 1
   assertSymmetry (← `(fun n : Nat => fun x : Fin n → ℝ =>
     Matrix.diagonal x + (Matrix.diagonal (-x)).transpose)) 1
   assertRow (← `(fun n : Nat => fun x : Fin n → ℝ =>
