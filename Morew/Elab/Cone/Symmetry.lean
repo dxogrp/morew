@@ -55,15 +55,15 @@ private meta def structuralRules (matrix : Expr) : Array Name := Id.run do
   if head == some ``Matrix.diagonal then return #[``Matrix.isSymm_diagonal]
   if head == some ``Finset.sum then return #[``sumSymmetric]
   if head == some ``Matrix.fromBlocks then return #[``Matrix.IsSymm.fromBlocks]
-  if head == some ``Morew.Conic.fromBlocksFin then
-    return #[``Morew.Conic.isSymm_fromBlocksFin]
+  if head == some ``Matrix.fromBlocksFin then
+    return #[``Matrix.IsSymm.fromBlocksFin]
   if head == some ``Matrix.reindex then return #[``Matrix.IsSymm.reindex]
   if head == some ``DFunLike.coe && matrix.getAppNumArgs == 6 then
     let operation := matrix.getAppArgs[4]!
     if operation.isAppOf ``Matrix.reindex then return #[``Matrix.IsSymm.reindex]
   if head == some ``Matrix.submatrix then return #[``Matrix.IsSymm.submatrix]
-  if head == some ``Morew.Conic.SymmetricMatrix.toMatrix then
-    return #[``Morew.Conic.SymmetricMatrix.toMatrix_isSymm]
+  if head == some ``Morew.SymmMatrix.toMatrix then
+    return #[``Morew.SymmMatrix.toMatrix_isSymm]
   if head == some ``OfNat.ofNat then return #[``Matrix.isSymm_zero, ``Matrix.isSymm_one]
   if head == some ``Zero.zero then return #[``Matrix.isSymm_zero]
   return #[]

@@ -111,7 +111,7 @@ private meta def canonicalPSD : Expr :=
 
 theorem psdMembership {n : Nat}
     (value : Matrix (Fin n) (Fin n) ℝ) (symmetric : value.IsSymm) :
-    value.PosSemidef ↔ Morew.Conic.SymmetricMatrix.ofMatrix value symmetric ∈
+    value.PosSemidef ↔ Morew.SymmMatrix.ofMatrix value symmetric ∈
       (Morew.Conic.Cone.psd n).carrier := Iff.rfl
 
 private meta def canonicalScalarZeroMembership : Expr :=
@@ -279,9 +279,9 @@ meta def psdValue? (point body : Expr) : MetaM (Option Expr) := do
       let .ok (cone, value) ← membershipData point body none | return .error ()
       unless cone.isAppOfArity ``Morew.Conic.Cone.psd 1 do return .error ()
       let value ← Expr.reduceStructure value
-      if value.isAppOfArity ``Morew.Conic.SymmetricMatrix.ofMatrix 3 then
+      if value.isAppOfArity ``Morew.SymmMatrix.ofMatrix 3 then
         return .ok value.getAppArgs[1]!
-      return .ok (← mkAppM ``Morew.Conic.SymmetricMatrix.toMatrix #[value])
+      return .ok (← mkAppM ``Morew.SymmMatrix.toMatrix #[value])
     unless body.isAppOf ``Matrix.PosSemidef do return .error ()
     let value := body.getAppArgs.back!
     let .forallE _ row columnType _ ← whnf (← inferType value) | return .error ()
@@ -423,17 +423,17 @@ private meta def normalizePSDRow (predicate domain point body : Expr)
     | return .error (← rowError value
         m!"missing global matrix symmetry: required ∀ point, ({source} point).IsSymm; supply an all-point symmetry proof or a structurally symmetric expression" label?)
   let cone ← mkAppM ``Morew.Conic.Cone.psd #[n]
-  let target ← mkAppM ``Morew.Conic.SymmetricMatrix #[n]
+  let target ← mkAppM ``Morew.SymmMatrix #[n]
   let (constraint, membershipIff) ← Space.withCanonicalConeSpaces domain target do
     let certificate ← Affine.Space.withCanonicalSpaces #[domain, ← inferType value, target] do
       let ordinary ← mkAppM ``Morew.Affine.Certified.mk
         #[affine.map, affine.pointwiseEquality]
-      instantiateMVars (← mkAppM ``Morew.Affine.Certified.toSymmetricMatrix
+      instantiateMVars (← mkAppM ``Morew.Affine.Certified.toSymmMatrix
         #[ordinary, symmetric])
     let map ← mkProjection certificate `map
     let correct ← mkProjection certificate `correct
     let lifted ← mkLambdaFVars #[point]
-      (← mkAppM ``Morew.Conic.SymmetricMatrix.ofMatrix #[value, mkApp symmetric point])
+      (← mkAppM ``Morew.SymmMatrix.ofMatrix #[value, mkApp symmetric point])
     return (← instantiateMVars (← mkAppM ``Morew.Conic.Constraint.mk #[cone, map]),
       ← instantiateMVars (← mkAppM ``normalizeMembership #[cone, map, lifted, correct]))
   let conversion ← mkAppM ``psdMembership #[value, mkApp symmetric point]

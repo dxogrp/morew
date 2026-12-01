@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.Core
-public import Morew.Conic.PSD
+public import Morew.Matrix.SymmMatrix
 public import Mathlib.Analysis.InnerProductSpace.PiL2
 public import Lean.Meta.Basic
 public import Lean.Meta.Transform
@@ -204,7 +204,7 @@ def symmetricMatrixDimension? (type : Expr) : MetaM (Option Expr) := do
   let row ← whnf row
   unless row.isAppOfArity ``Fin 1 do return none
   let n := row.getAppArgs[0]!
-  let expected ← mkAppM ``Morew.Conic.SymmetricMatrix #[n]
+  let expected ← mkAppM ``Morew.SymmMatrix #[n]
   unless ← isDefEq type expected do return none
   return some n
 

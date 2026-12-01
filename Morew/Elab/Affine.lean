@@ -6,7 +6,7 @@ module
 
 public import Morew.Affine
 public import Morew.Affine.Matrix
-public import Morew.Affine.SymmetricMatrix
+public import Morew.Affine.SymmMatrix
 public meta import Morew.Elab.Expr
 public import Morew.Elab.Evidence
 public import Morew.Elab.Affine.Space
@@ -196,7 +196,7 @@ private partial def reifyBody (point expression : Expr) (provider : EvidenceProv
   if let .proj ``Subtype 0 value := expression then
     if (← Expr.symmetricMatrixDimension? (← inferType value)).isSome then
       let value ← reifyBody point value provider
-      return ← construct point expression ``Morew.Affine.Certified.fromSymmetricMatrix #[value]
+      return ← construct point expression ``Morew.Affine.Certified.ofSymmMatrix #[value]
   if let .proj ``WithLp 0 value := expression then
     if (← Expr.euclideanDimension? (← inferType value)).isSome then
       let value ← reifyBody point value provider
@@ -214,20 +214,20 @@ private partial def reifyBody (point expression : Expr) (provider : EvidenceProv
   let head := expression.getAppFn
   let args := expression.getAppArgs
   let name := head.constName?
-  if name == some ``Morew.Conic.SymmetricMatrix.toMatrix && args.size == 2 then
+  if name == some ``Morew.SymmMatrix.toMatrix && args.size == 2 then
     let value ← reifyBody point args[1]! provider
-    return ← construct point expression ``Morew.Affine.Certified.fromSymmetricMatrix #[value] (some 1)
+    return ← construct point expression ``Morew.Affine.Certified.ofSymmMatrix #[value] (some 1)
   if name == some ``Subtype.val && args.size == 3 then
     if (← Expr.symmetricMatrixDimension? (← inferType args[2]!)).isSome then
       let value ← reifyBody point args[2]! provider
-      return ← construct point expression ``Morew.Affine.Certified.fromSymmetricMatrix #[value]
-  if name == some ``Morew.Conic.SymmetricMatrix.ofMatrix && args.size == 3 then
+      return ← construct point expression ``Morew.Affine.Certified.ofSymmMatrix #[value]
+  if name == some ``Morew.SymmMatrix.ofMatrix && args.size == 3 then
     let value ← reifyBody point args[1]! provider
     let proof ← mkLambdaFVars #[point] args[2]!
     unless ← Evidence.complete proof do
       reject args[2]! "the symmetry proof contains unresolved metavariables or placeholders"
-    return ← construct point expression ``Morew.Affine.Certified.toSymmetricMatrix #[value, proof]
-  if name == some ``Morew.Conic.fromBlocksFin && args.size == 6 then
+    return ← construct point expression ``Morew.Affine.Certified.toSymmMatrix #[value, proof]
+  if name == some ``Matrix.fromBlocksFin && args.size == 6 then
     let mut blocks := #[]
     for block in args[2:] do
       blocks := blocks.push (← reifyBody point block provider)
@@ -256,7 +256,7 @@ private partial def reifyBody (point expression : Expr) (provider : EvidenceProv
     return ← withIndexInstance point args[2]! do
       let value ← reifyBody point args[4]! provider
       return ← construct point expression ``Morew.Affine.Certified.trace #[value] (some 1)
-  if name == some ``Morew.Conic.lowerTriangularMatrix && args.size == 2 then
+  if name == some ``Morew.LowerTriangularEntries.toMatrix && args.size == 2 then
     let value ← reifyBody point args[1]! provider
     return ← construct point expression ``Morew.Affine.Certified.lowerTriangularMatrix
       #[value] (some 1)

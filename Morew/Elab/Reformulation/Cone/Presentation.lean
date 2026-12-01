@@ -30,7 +30,7 @@ meta section
 private def psdMembership (n : Q(ℕ))
     (matrix : Q(Matrix (Fin $n) (Fin $n) ℝ)) (symmetric : Q(Matrix.IsSymm $matrix)) :
     Q(Prop) :=
-  q(Morew.Conic.SymmetricMatrix.ofMatrix $matrix $symmetric ∈
+  q(Morew.SymmMatrix.ofMatrix $matrix $symmetric ∈
     (Morew.Conic.Cone.psd $n).carrier)
 
 -- Recover semantic symmetry evidence and transport it along checked matrix equalities.
@@ -40,7 +40,7 @@ private def normalizeRetainedPSD (normalizationProof : Term)
       target.isAppOfArity ``Membership.mem 5 do
     throwError "retained PSD predicate does not match the checked membership target"
   let value := target.getAppArgs[4]!
-  unless value.isAppOfArity ``Morew.Conic.SymmetricMatrix.ofMatrix 3 do
+  unless value.isAppOfArity ``Morew.SymmMatrix.ofMatrix 3 do
     throwError "checked PSD membership is missing its symmetric matrix conversion"
   let matrix := original.getAppArgs.back!
   let checkedMatrix := value.getAppArgs[1]!
@@ -52,7 +52,7 @@ private def normalizeRetainedPSD (normalizationProof : Term)
     let equality ← instantiateMVars equality
     checkWithKernel equality
     symmetry ← mkAppM ``retainedMatrixIsSymm #[equality, symmetry]
-  let converted ← mkAppM ``Morew.Conic.SymmetricMatrix.ofMatrix #[matrix, symmetry]
+  let converted ← mkAppM ``Morew.SymmMatrix.ofMatrix #[matrix, symmetry]
   let body := psdMembership value.getAppArgs[0]! matrix symmetry
   let iff ← mkAppM ``Iff.symm
     #[← mkAppM ``Morew.Conic.Cone.mem_psd #[converted]]

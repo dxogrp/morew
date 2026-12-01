@@ -35,7 +35,7 @@ abbrev euclidean (n : ℕ) : Domain (EuclideanSpace ℝ (Fin n)) :=
   ⟨Affine.Space.Structure.euclidean n, inferInstance⟩
 
 /-- Algebra on the named symmetric-matrix submodule. -/
-abbrev symmetricMatrix (n : ℕ) : Domain (Morew.Conic.SymmetricMatrix n) :=
+abbrev symmetricMatrix (n : ℕ) : Domain (Morew.SymmMatrix n) :=
   ⟨Affine.Space.Structure.symmetricMatrix n, inferInstance⟩
 
 /-- Product algebra with finiteness proved for the supplied component structures. -/
@@ -109,7 +109,7 @@ noncomputable abbrev euclidean (n : ℕ) : Structure (EuclideanSpace ℝ (Fin n)
   ⟨inferInstance, inferInstance, inferInstance⟩
 
 /-- The symmetric submodule inherits the fixed nested-function matrix norm. -/
-noncomputable abbrev symmetricMatrix (n : ℕ) : Structure (Morew.Conic.SymmetricMatrix n) :=
+noncomputable abbrev symmetricMatrix (n : ℕ) : Structure (Morew.SymmMatrix n) :=
   ⟨inferInstance, inferInstance, inferInstance⟩
 
 /-- Product normed structures from two explicitly supplied factors. -/
@@ -168,7 +168,7 @@ private meta partial def buildSpace (type : Expr) : MetaM Expr := do
 /-- Expose decision-space aliases in persisted instance types for typeclass synthesis. -/
 meta partial def structuralDomain (type : Expr) : MetaM Expr := do
   if let some n ← Expr.symmetricMatrixDimension? type then
-    return ← mkAppM ``Morew.Conic.SymmetricMatrix #[n]
+    return ← mkAppM ``Morew.SymmMatrix #[n]
   let shape ← whnf type
   if shape.isConstOf ``Real then
     return shape
