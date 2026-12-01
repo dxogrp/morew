@@ -55,12 +55,8 @@ def lowerTriangularMatrix {n : Nat}
 /-- Reindex an affine matrix by fixed row and column functions. -/
 def submatrix {f : X → Matrix m n ℝ} (a : Certified f)
     (rows : l → m) (cols : o → n) :
-    Certified (fun x => (f x).submatrix rows cols) where
-  map := (show Matrix m n ℝ →ₗ[ℝ] Matrix l o ℝ from
-    { toFun := fun M => M.submatrix rows cols
-      map_add' := fun _ _ => rfl
-      map_smul' := fun _ _ => rfl }).toAffineMap.comp a.map
-  correct x := congrArg (fun M => M.submatrix rows cols) (a.correct x)
+    Certified (fun x => (f x).submatrix rows cols) :=
+  pi fun i => pi fun j => eval (eval a (rows i)) (cols j)
 
 /-- Reindex an affine matrix by fixed equivalences. -/
 def reindex {f : X → Matrix m n ℝ} (rows : m ≃ l) (cols : n ≃ o)
@@ -71,20 +67,13 @@ def reindex {f : X → Matrix m n ℝ} (rows : m ≃ l) (cols : n ≃ o)
 def fromBlocks {f : X → Matrix n l ℝ} {g : X → Matrix n m ℝ}
     {h : X → Matrix o l ℝ} {k : X → Matrix o m ℝ}
     (a : Certified f) (b : Certified g) (c : Certified h) (d : Certified k) :
-    Certified (fun x => Matrix.fromBlocks (f x) (g x) (h x) (k x)) where
-  map := AffineMap.pi fun i => AffineMap.pi fun j =>
-    Sum.elim
-      (fun i => Sum.elim (fun j => (eval (eval a i) j).map)
-        (fun j => (eval (eval b i) j).map) j)
-      (fun i => Sum.elim (fun j => (eval (eval c i) j).map)
-        (fun j => (eval (eval d i) j).map) j) i
-  correct x := by
-    funext i j
-    cases i <;> cases j
-    · exact congrFun (congrFun (a.correct x) _) _
-    · exact congrFun (congrFun (b.correct x) _) _
-    · exact congrFun (congrFun (c.correct x) _) _
-    · exact congrFun (congrFun (d.correct x) _) _
+    Certified (fun x => Matrix.fromBlocks (f x) (g x) (h x) (k x)) :=
+  pi fun i => pi fun j =>
+    match i, j with
+    | .inl i, .inl j => eval (eval a i) j
+    | .inl i, .inr j => eval (eval b i) j
+    | .inr i, .inl j => eval (eval c i) j
+    | .inr i, .inr j => eval (eval d i) j
 
 /-- Assemble affine matrix blocks indexed by `Fin`. -/
 def fromBlocksFin {m n : Nat}
