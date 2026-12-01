@@ -6,7 +6,8 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.Affine
-public import Morew.Conic.PSD.Triangular
+public import Morew.Matrix.Blocks
+public import Morew.Matrix.Triangular
 public import Mathlib.Data.Matrix.Block
 public import Mathlib.LinearAlgebra.Matrix.Trace
 
@@ -45,10 +46,10 @@ def trace [Fintype n] {f : X → Matrix n n ℝ} (a : Certified f) :
 
 /-- Embed affine coordinates in a lower-triangular matrix. -/
 def lowerTriangularMatrix {n : Nat}
-    {f : X → Conic.LowerTriangularEntries n} (a : Certified f) :
-    Certified (fun x => Conic.lowerTriangularMatrix (f x)) where
-  map := (Conic.lowerTriangularMatrixLinearMap n).toAffineMap.comp a.map
-  correct x := congrArg Conic.lowerTriangularMatrix (a.correct x)
+    {f : X → LowerTriangularEntries n} (a : Certified f) :
+    Certified (fun x => LowerTriangularEntries.toMatrix (f x)) where
+  map := (LowerTriangularEntries.toMatrixLinearMap n).toAffineMap.comp a.map
+  correct x := congrArg LowerTriangularEntries.toMatrix (a.correct x)
 
 /-- Reindex an affine matrix by fixed row and column functions. -/
 def submatrix {f : X → Matrix m n ℝ} (a : Certified f)
@@ -83,6 +84,14 @@ def fromBlocks {f : X → Matrix n l ℝ} {g : X → Matrix n m ℝ}
     · exact congrFun (congrFun (b.correct x) _) _
     · exact congrFun (congrFun (c.correct x) _) _
     · exact congrFun (congrFun (d.correct x) _) _
+
+/-- Assemble affine matrix blocks indexed by `Fin`. -/
+def fromBlocksFin {m n : Nat}
+    {f : X → Matrix (Fin m) (Fin m) ℝ} {g : X → Matrix (Fin m) (Fin n) ℝ}
+    {h : X → Matrix (Fin n) (Fin m) ℝ} {k : X → Matrix (Fin n) (Fin n) ℝ}
+    (a : Certified f) (b : Certified g) (c : Certified h) (d : Certified k) :
+    Certified (fun x => Matrix.fromBlocksFin (f x) (g x) (h x) (k x)) :=
+  reindex finSumFinEquiv finSumFinEquiv (fromBlocks a b c d)
 
 /-- Left multiplication by a fixed, possibly rectangular matrix. -/
 def matrixMulConstLeft [Fintype m] {f : X → Matrix m n ℝ}

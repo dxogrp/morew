@@ -30,8 +30,8 @@ namespace Morew.Conic
 /-- Exact closed-cone representation of the open positive-definite domain. -/
 def posDefRepr {n : Nat} :
     ConstraintRepr (fun P : Matrix (Fin n) (Fin n) ℝ => P.PosDef) where
-  Auxiliary := SymmetricMatrix n
-  target P W := (fromBlocksFin P 1 1 W.toMatrix).PosSemidef
+  Auxiliary := SymmMatrix n
+  target P W := (Matrix.fromBlocksFin P 1 1 W.toMatrix).PosSemidef
   source_iff_exists := posDef_iff_exists_identity_block
 
 end Morew.Conic
@@ -44,7 +44,7 @@ def epigraph {n : Nat} :
       {P : Matrix (Fin n) (Fin n) ℝ // P.PosDef} => Fn.matFrac p.1 p.2.1) where
   Auxiliary := Unit
   target p t _ :=
-    (fromBlocksFin p.2.1 (fun (i : Fin n) (_ : Fin 1) => p.1 i) (fun _ : Fin 1 => p.1)
+    (Matrix.fromBlocksFin p.2.1 (fun (i : Fin n) (_ : Fin 1) => p.1 i) (fun _ : Fin 1 => p.1)
       (Matrix.diagonal (fun _ : Fin 1 => t))).PosSemidef
   source_iff_exists p t := by
     simpa only [exists_const] using matFrac_le_iff p.1 p.2.1 p.2.2 t
@@ -82,15 +82,15 @@ def spectralNormEpigraph {m n : Nat} :
     EpigraphRepr (fun A : Matrix (Fin m) (Fin n) ℝ => ‖A‖) where
   Auxiliary := Unit
   target A t _ := 0 ≤ t ∧
-    (fromBlocksFin (t • 1) A A.transpose (t • 1)).PosSemidef
+    (Matrix.fromBlocksFin (t • 1) A A.transpose (t • 1)).PosSemidef
   source_iff_exists A t := by
     simpa only [exists_const] using spectralNorm_le_iff A t
 
 /-- A semidefinite representation of the nuclear-norm epigraph. -/
 def normNucEpigraph {m n : Nat} :
     EpigraphRepr (Fn.normNuc (m := m) (n := n)) where
-  Auxiliary := SymmetricMatrix m × SymmetricMatrix n
-  target A t aux := SymmetricMatrix.fromBlocks aux.1 A aux.2 ∈ PSD (m + n) ∧
+  Auxiliary := SymmMatrix m × SymmMatrix n
+  target A t aux := SymmMatrix.fromBlocks aux.1 A aux.2 ∈ PSD (m + n) ∧
     (aux.1.toMatrix.trace + aux.2.toMatrix.trace) / 2 ≤ t
   source_iff_exists A t := by
     simpa only [Prod.exists] using normNuc_le_iff A t
@@ -106,9 +106,9 @@ def hypograph {n : Nat} (hn : 0 < n) :
       Fn.logDet X.1) where
   Auxiliary := LowerTriangularEntries n × (Fin n → ℝ)
   target X t aux :=
-    (fromBlocksFin X.1 (lowerTriangularMatrix aux.1) (lowerTriangularMatrix aux.1).transpose
-      (Matrix.diagonal (fun i => lowerTriangularMatrix aux.1 i i))).PosSemidef ∧
-    (∀ i, (aux.2 i, 1, lowerTriangularMatrix aux.1 i i) ∈ EXP) ∧ t ≤ ∑ i, aux.2 i
+    (Matrix.fromBlocksFin X.1 (aux.1.toMatrix) (aux.1.toMatrix).transpose
+      (Matrix.diagonal (fun i => aux.1.toMatrix i i))).PosSemidef ∧
+    (∀ i, (aux.2 i, 1, aux.1.toMatrix i i) ∈ EXP) ∧ t ≤ ∑ i, aux.2 i
   source_iff_exists X t := by
     simpa only [Prod.exists] using le_logDet_iff X.1 X.2 t hn
 

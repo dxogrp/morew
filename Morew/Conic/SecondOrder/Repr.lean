@@ -114,15 +114,16 @@ end Morew.Conic.SecondOrder
 namespace Morew.Conic.QuadForm
 
 open Matrix
+open scoped MatrixOrder Matrix.Norms.L2Operator
 
 /-- A fixed positive-semidefinite quadratic form represented by one rotated cone row. -/
 def epigraph {n : Nat} (Q : Matrix (Fin n) (Fin n) ℝ) (hQ : Q.PosSemidef) :
     EpigraphRepr (fun x : Fin n → ℝ => Fn.quadForm x Q) where
   Auxiliary := (SecondOrder.fnNorm2SquareEpigraph (n := n)).Auxiliary
-  target x t u := SecondOrder.fnNorm2SquareEpigraph.target (factor Q *ᵥ x) t u
+  target x t u := SecondOrder.fnNorm2SquareEpigraph.target (CFC.sqrt Q *ᵥ x) t u
   source_iff_exists x t := by
-    rw [quadForm_eq_norm2_sq x Q hQ]
-    exact SecondOrder.fnNorm2SquareEpigraph.source_iff_exists (factor Q *ᵥ x) t
+    rw [Fn.quadForm_eq_norm2_sq x Q hQ]
+    exact SecondOrder.fnNorm2SquareEpigraph.source_iff_exists (CFC.sqrt Q *ᵥ x) t
 
 /-- The native matrix quadratic epigraph has the same domain and representation. -/
 def nativeEpigraph {n : Nat} (Q : Matrix (Fin n) (Fin n) ℝ) (hQ : Q.PosSemidef) :

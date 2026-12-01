@@ -2,7 +2,7 @@ module  -- shake: keep-all --deprecated_module: ignore
 
 public import Morew.Affine
 public import Morew.Affine.Matrix
-public import Morew.Affine.SymmetricMatrix
+public import Morew.Affine.SymmMatrix
 public import Morew.Conic
 public import Morew.Conic.Basic
 public import Morew.Conic.Cone
@@ -11,17 +11,13 @@ public import Morew.Conic.Exponential.Basic
 public import Morew.Conic.Exponential.Cone
 public import Morew.Conic.Exponential.Repr
 public import Morew.Conic.PSD
-public import Morew.Conic.PSD.Determinant
-public import Morew.Conic.PSD.LDL
 public import Morew.Conic.PSD.LambdaMax
 public import Morew.Conic.PSD.LogDet
 public import Morew.Conic.PSD.MatrixFraction
 public import Morew.Conic.PSD.NuclearNorm
 public import Morew.Conic.PSD.PosDef
 public import Morew.Conic.PSD.Repr
-public import Morew.Conic.PSD.SingularVectors
 public import Morew.Conic.PSD.SpectralNorm
-public import Morew.Conic.PSD.Triangular
 public import Morew.Conic.Power
 public import Morew.Conic.Power.Basic
 public import Morew.Conic.Power.Cone
@@ -118,6 +114,14 @@ public import Morew.Fn.Matrix
 public import Morew.Fn.Norm
 public import Morew.Fn.Power
 public import Morew.Fn.SumLargest
+public import Morew.Matrix.Blocks
+public import Morew.Matrix.Determinant
+public import Morew.Matrix.LDL
+public import Morew.Matrix.QuadForm
+public import Morew.Matrix.SingularVectors
+public import Morew.Matrix.SymmMatrix
+public import Morew.Matrix.Trace
+public import Morew.Matrix.Triangular
 public import Morew.NLP
 public import Morew.NLP.Basic
 public import Morew.NLP.Domain
