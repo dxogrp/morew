@@ -34,11 +34,4 @@ theorem quadForm_le_iff {n : Nat} (x : Fin n → ℝ)
   rw [Fn.quadForm_eq_norm2_sq x Q hQ]
   exact SecondOrder.norm_toLp_sq_le_iff _ _
 
-/-- The native matrix quadratic bound uses the same rotated cone coordinates. -/
-theorem dotProduct_mulVec_le_iff {n : Nat} (x : Fin n → ℝ)
-    (Q : Matrix (Fin n) (Fin n) ℝ) (hQ : Q.PosSemidef) (t : ℝ) :
-    x ⬝ᵥ (Q *ᵥ x) ≤ t ↔
-      (t, 1 / 2, CFC.sqrt Q *ᵥ x) ∈ (Cone.rotatedSecondOrder n).carrier :=
-  quadForm_le_iff x Q hQ t
-
 end Morew.Conic.QuadForm
