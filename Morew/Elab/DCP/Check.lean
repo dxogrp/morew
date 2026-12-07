@@ -537,10 +537,17 @@ where
       let scalar : Q(ℝ) := if division then q($coefficient⁻¹) else coefficient
       let positive ← prove ctx q(0 ≤ $scalar)
       let negative ← if positive.isSome then pure none else prove ctx q($scalar ≤ 0)
-      let some sign := positive.or negative | reject coefficient "missing sign evidence for the scalar coefficient"
-      let child ← reify ctx point value (if positive.isSome then required else required.neg) depth
-      let result ← mkAppM (if positive.isSome then ``Morew.DCP.Derivation.smulNonneg
-        else ``Morew.DCP.Derivation.smulNonpos) #[child.derivation, scalar, sign]
+      let (child, result) ← if let some sign := positive.or negative then do
+          let child ← reify ctx point value (if positive.isSome then required else required.neg) depth
+          let result ← mkAppM (if positive.isSome then ``Morew.DCP.Derivation.smulNonneg
+            else ``Morew.DCP.Derivation.smulNonpos) #[child.derivation, scalar, sign]
+          pure (child, result)
+        else do
+          let curvature := if required == .constant then Curvature.constant else .affine
+          let child ← reify ctx point value curvature depth
+          let result ← mkAppM (if required == .constant then ``Morew.DCP.Derivation.smulConstant
+            else ``Morew.DCP.Derivation.smulAffine) #[child.derivation, scalar]
+          pure (child, result)
       -- Transport multiplication orientation and total division by a fixed scalar.
       let sourceFunction := (← inferType result).getAppArgs.back!
       let equality ← withLocalDeclD `x (← inferType point) fun x => do

@@ -102,6 +102,60 @@ run_elab do
   onWithoutExpansion (← `(fun x : ℝ => clipped (clipped x))) domain convexity .affine
   withoutExpansion (← `(fun x : ℝ => clipped (clipped x))) .affine false
 
+private meta def withScalarParameter (term : TSyntax `term) (required : Curvature)
+    (success : Bool := true) : TermElabM Unit := do
+  let expression ← MorewTest.Affine.elaborate term
+  lambdaBoundedTelescope expression 1 fun _ source => do
+    let domain ← univDomain source
+    check source domain required success
+    check source domain required success (some { maxExpansionDepth := 0 })
+
+-- Fixed scalars of unknown sign preserve registered affine and constant operands.
+run_elab do
+  for term in #[
+      ← `(fun (a : ℝ) (x : ℝ) => a * twice x),
+      ← `(fun (a : ℝ) (x : ℝ) => twice x * a),
+      ← `(fun (a : ℝ) (x : ℝ) => a • twice x),
+      ← `(fun (a : ℝ) (x : ℝ) => twice x • a),
+      ← `(fun (a : ℝ) (x : ℝ) => twice x / a)] do
+    for required in #[Curvature.affine, .convex, .concave] do
+      withScalarParameter term required
+  for term in #[
+      ← `(fun (a : ℝ) (x : ℝ) => a * one x),
+      ← `(fun (a : ℝ) (x : ℝ) => one x * a),
+      ← `(fun (a : ℝ) (x : ℝ) => a • one x),
+      ← `(fun (a : ℝ) (x : ℝ) => one x • a),
+      ← `(fun (a : ℝ) (x : ℝ) => one x / a)] do
+    withScalarParameter term .constant
+  withScalarParameter (← `(fun (a : ℝ) (x : ℝ) => (a * twice x) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => twice x / 0)) .affine
+  assertDCP (← `(fun x : ℝ => one x / 0)) .constant
+  withoutExpansion (← `(fun x : ℝ => twice x / 0)) .affine
+  withoutExpansion (← `(fun x : ℝ => one x / 0)) .constant
+  for term in #[
+      ← `(fun (a : ℝ) (x : ℝ) => a * rise x),
+      ← `(fun (a : ℝ) (x : ℝ) => rise x * a),
+      ← `(fun (a : ℝ) (x : ℝ) => a • rise x),
+      ← `(fun (a : ℝ) (x : ℝ) => rise x / a)] do
+    withScalarParameter term .convex false
+
+-- Scaling preserves domain-relative affine certificates and actual operations.
+run_elab do
+  let expression ← MorewTest.Affine.elaborate (← `(fun (a : ℝ) (x : ℝ) => a * clipped x))
+  lambdaBoundedTelescope expression 1 fun _ source => do
+    let domain ← MorewTest.Affine.elaborate (← `(Set.Ici (0 : ℝ)))
+    let convexity ← MorewTest.Affine.elaborate (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ)))
+    check source { domain, convexity } .affine true (some { maxExpansionDepth := 0 })
+  withScalarParameter (← `(fun (a : ℝ) (x : ℝ) =>
+    letI : HMul ℝ ℝ ℝ := ⟨fun _ b => b ^ 2⟩
+    a * twice x)) .affine false
+  withScalarParameter (← `(fun (a : ℝ) (x : ℝ) =>
+    letI : HSMul ℝ ℝ ℝ := ⟨fun _ b => b ^ 2⟩
+    a • twice x)) .affine false
+  withScalarParameter (← `(fun (a : ℝ) (x : ℝ) =>
+    letI : HDiv ℝ ℝ ℝ := ⟨fun b _ => b ^ 2⟩
+    twice x / a)) .affine false
+
 private def mixed (x : Fin 3 → ℝ) : ℝ := x 0 - x 1 + (x 2) ^ 2
 
 private def directions : Fin 3 → Monotonicity := ![.increasing, .decreasing, .unspecified]

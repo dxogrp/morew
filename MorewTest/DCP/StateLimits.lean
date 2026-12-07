@@ -72,6 +72,17 @@ run_elab do
   check repeated domain .convex false (some { maxExpansionSteps := 1 })
   check repeated domain .convex true (some { maxExpansionSteps := 2 })
 
+run_elab do
+  let expression ← MorewTest.Affine.elaborate (←
+    `(fun (a : ℝ) (x : ℝ) => a * affineHelper x + affineHelper x * a))
+  lambdaBoundedTelescope expression 1 fun _ source => do
+    let domain ← univDomain source
+    check source domain .affine false (some { maxExpansionDepth := 0 })
+    check source domain .affine true (some { maxExpansionDepth := 1 })
+    check source domain .affine false (some { maxExpansionSteps := 1 })
+    check source domain .affine true (some { maxExpansionSteps := 2 })
+    check source domain .affine false (some { maxSearchSteps := 1 })
+
 private theorem nonnegative {a : ℝ} (h : 0 ≤ a ∨ False) : 0 ≤ a :=
   h.elim id False.elim
 
