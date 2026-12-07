@@ -9,6 +9,7 @@ public import Morew.DCP.Basic
 public import Morew.DCP.Composition
 public import Morew.DCP.Curvature
 public import Morew.DCP.Derivation
+public import Morew.DCP.Rules
 
 /-!
 # Disciplined convex-program certificates
