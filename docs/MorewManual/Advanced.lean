@@ -69,6 +69,50 @@ The remaining constraints supply the domain proof required to apply the rule.
 
 The [representation API](api/Morew/Rewrite/Basic.html) lists the definitions.
 
+# DCP atom registration
+%%%
+tag := "dcp-atom-registration"
+%%%
+
+A `DCP.Atom domain curvature f` records the curvature of $`f` on a convex
+evaluation domain, together with optional monotonicity and output ranges.
+Register a definition with `@[morew_dcp]`:
+
+```
+import Morew.DCP.Atoms
+meta import Morew.Elab.DCP.Registry
+
+open Morew.DCP
+
+@[morew_dcp]
+noncomputable def expAtom : Atom Set.univ .convex Real.exp where
+  sound := convexOn_exp
+  monotonicity := .increasing (Real.exp_monotone.monotoneOn Set.univ)
+  ranges := [{ target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }]
+```
+
+The `sound` field proves the stated curvature. Use `.increasing proof` or
+`.decreasing proof` for scalar monotonicity, and `.args directions proof`
+for joint monotonicity of vector arguments. The latter proof has type
+`DCP.MonotoneArgsOn directions domain f`. Each range entry proves that the
+outputs on `domain` belong to its `target`. Omitting `monotonicity` requires
+affine arguments; omitting `ranges` records no output bounds.
+
+Atoms carry data in `Type`, so define them with `def`, rather than `theorem`.
+Use `noncomputable def` when the definition depends on noncomputable real
+functions. Parameters and their hypotheses remain ordinary definition parameters.
+
+The expression checker takes a supplied convex evaluation domain. Applying an
+atom requires proof that its arguments map this domain into the atom's domain;
+parameter hypotheses and certified output ranges can supply these proofs.
+For example, logarithms require positive arguments, while square roots allow
+zero. Registered atoms are matched before helper expansion, preserving their
+stated domains and the original total functions.
+
+The checker is available through the
+[DCP expression API](api/Morew/Elab/DCP/Check.html). It produces
+`DCP.Derivation` certificates; there is no `dcp` terminal command yet.
+
 # Custom substitutions
 %%%
 tag := "custom-substitutions"
@@ -132,9 +176,10 @@ The [affine API](api/Morew/Affine.html) and
 tag := "options"
 %%%
 
-The `morew.affine`, `morew.quadConic`, and `morew.smooth` options control expansion
-of eligible transparent helpers during affine, quadratic, and smoothness
-certification, respectively. Each uses the following limits per source expression:
+The `morew.affine`, `morew.quadConic`, `morew.smooth`, and `morew.dcp` options
+control expansion of eligible transparent helpers during affine, quadratic,
+smoothness, and DCP certification, respectively. Each uses the following limits
+per source expression:
 
 :::table +header
 *
@@ -157,7 +202,13 @@ certification, respectively. Each uses the following limits per source expressio
 
 Place `set_option morew.affine.maxExpansionDepth 64 in` immediately before a
 reformulation to change the affine expansion depth. Use
-`morew.quadConic.maxExpansionDepth` for quadratic certification and
-`morew.smooth.maxExpansionDepth` for smoothness certification.
-The other options have the same scope. Setting any limit to zero disables
-helper expansion while retaining direct recognition of supported expressions.
+`morew.quadConic.maxExpansionDepth` for quadratic certification,
+`morew.smooth.maxExpansionDepth` for smoothness certification, and
+`morew.dcp.maxExpansionDepth` for DCP certification.
+The other expansion options have the same scope. Setting any expansion limit
+to zero disables helper expansion while retaining direct recognition of
+supported expressions.
+
+The additional option `morew.dcp.maxSearchSteps`, with default `4096`, bounds
+recursive expression checks, atom attempts, and evidence search across all
+branches of one DCP analysis.
