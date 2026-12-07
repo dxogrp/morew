@@ -125,6 +125,40 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     (_ : i ∈ s) (_ : ∀ j, supported s j → P) => P)) false (maxSteps := 1)
   checkEvidence (← `(fun (s : Finset ℕ) (P : Prop) (_ : ∀ i ∈ s, P) => P)) false
   checkEvidence (← `(fun (P : Prop) (_ : ∀ i ∈ (∅ : Finset ℕ), P) => P)) false
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (P : Prop)
+    (_ : i ∈ s ∧ True) (_ : ∀ j ∈ s, P) => P))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (P : Prop)
+    (_ : True ∧ (i ∈ s ∧ True)) (_ : ∀ j, supported s j → P) => P))
+  checkEvidence (← `(fun (s : Finset ℕ) (i j : ℕ) (P : ℕ → Prop) (Q : Prop)
+    (_ : i ∈ s ∧ j ∈ s) (_ : P j) (_ : ∀ k ∈ s, P k → Q) => Q))
+  checkEvidence (← `(fun (s t : Finset ℕ) (i : ℕ) (P : Prop)
+    (_ : i ∈ t ∧ True) (_ : ∀ j ∈ s, P) => P)) false
+  checkEvidence (← `(fun (s : Finset ℕ) (P : Prop)
+    (_ : True ∧ True) (_ : ∀ j ∈ s, P) => P)) false
+  checkEvidence (← `(fun (P : Prop)
+    (_ : True ∧ True) (_ : ∀ j ∈ (∅ : Finset ℕ), P) => P)) false
+
+-- Conjunctions retain quantified facts and all of their enclosing scope premises.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (f : ℕ → ℝ) (_ : (∀ i, 0 ≤ f i) ∧ True) => 0 ≤ f 0))
+  checkEvidence (← `(fun (s t : Finset ℕ) (i j : ℕ) (P : ℕ → ℕ → Prop)
+    (_ : i ∈ s) (_ : j ∈ t) (_ : ∀ k ∈ s, True ∧ (∀ l ∈ t, P k l)) => P i j))
+  checkEvidence (← `(fun (s t : Finset ℕ) (i j : ℕ) (P : ℕ → ℕ → Prop)
+    (_ : i ∈ s) (_ : ∀ k ∈ s, True ∧ (∀ l ∈ t, P k l)) => P i j)) false
+  checkEvidence (← `(fun (s t : Finset ℕ) (i j : ℕ) (P : ℕ → ℕ → Prop)
+    (_ : j ∈ t) (_ : ∀ k ∈ s, True ∧ (∀ l ∈ t, P k l)) => P i j)) false
+  checkEvidence (← `(fun (D : Set ℝ) (f : ℝ → ℝ)
+    (_ : Set.MapsTo f D (Set.Ici 0) ∧ True) =>
+    Set.MapsTo (fun x => f x + 1) D (Set.Ioi 0)))
+  checkEvidence (← `(fun (D E : Set ℝ) (f : ℝ → ℝ)
+    (_ : Set.MapsTo f E (Set.Ici 0) ∧ True) =>
+    Set.MapsTo (fun x => f x + 1) D (Set.Ioi 0))) false
+  checkEvidence (← `(fun (n : ℕ) => Set.MapsTo (fun x : Fin n → ℝ => x)
+    ((Set.pi Set.univ (fun _ => Set.Ioi (0 : ℝ))) ∩ Set.univ)
+    (Set.pi Set.univ (fun _ => Set.Ici (0 : ℝ)))))
+  checkEvidence (← `(fun (n : ℕ) => Set.MapsTo (fun x : Fin n → ℝ => x)
+    ((Set.pi Set.univ (fun _ => Set.Ici (0 : ℝ))) ∩ Set.univ)
+    (Set.pi Set.univ (fun _ => Set.Ioi (0 : ℝ))))) false
 
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (s : Finset ℕ) (w : ℕ → ℝ)

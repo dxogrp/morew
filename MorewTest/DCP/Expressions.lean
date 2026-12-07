@@ -116,6 +116,22 @@ run_elab do
   assertRejected (← `(fun x : ℝ × ℝ => x.1 * x.2)) .convex
   assertRejected (← `(fun x : ℝ => (x ^ 2) / x)) .convex
 
+-- Intersection membership retains the coordinate evidence of a product domain.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : Fin 2 → ℝ => Real.log (x 0)))
+  let domain ← MorewTest.Affine.elaborate
+    (← `(Set.pi Set.univ (fun _ : Fin 2 => Set.Ioi (0 : ℝ)) ∩ Set.univ))
+  let convexity ← MorewTest.Affine.elaborate (← `(show Convex ℝ
+      (Set.pi Set.univ (fun _ : Fin 2 => Set.Ioi (0 : ℝ)) ∩ Set.univ) from
+    (convex_pi (fun _ _ => convex_Ioi (0 : ℝ))).inter convex_univ))
+  check source { domain, convexity } .concave
+  let domain ← MorewTest.Affine.elaborate
+    (← `(Set.pi Set.univ (fun _ : Fin 2 => Set.Ici (0 : ℝ)) ∩ Set.univ))
+  let convexity ← MorewTest.Affine.elaborate (← `(show Convex ℝ
+      (Set.pi Set.univ (fun _ : Fin 2 => Set.Ici (0 : ℝ)) ∩ Set.univ) from
+    (convex_pi (fun _ _ => convex_Ici (0 : ℝ))).inter convex_univ))
+  check source { domain, convexity } .concave false
+
 -- Typed operation instances are part of the source expression.
 run_elab do
   assertRejected (← `(fun x : ℝ =>

@@ -349,12 +349,8 @@ private partial def solveArguments (goal proof : Expr) (arguments : Array Expr)
     let type ← instantiateMVars (← inferType argument)
     unless type.hasMVar && (← isProp type) do continue
     for fact in ← availableFacts do
-      if let some result ← attempt goal do
-          unless ← spend do return none
-          unless ← withTransparency transparency (isDefEq (← inferType fact) type) do
-            return none
-          argument.mvarId!.assign fact
-          solveArguments goal proof arguments depth transparency then
+      if let some result ← solveArgumentFromFact goal proof arguments argument fact
+          depth transparency then
         return some result
   for argument in arguments do
     let argument ← instantiateMVars argument
@@ -367,6 +363,27 @@ private partial def solveArguments (goal proof : Expr) (arguments : Array Expr)
   if proof.hasMVar || !(← isDefEq (← inferType proof) goal) then return none
   return some proof
 
+private partial def solveArgumentFromFact (goal proof : Expr) (arguments : Array Expr)
+    (argument fact : Expr) (depth : Nat) (transparency : TransparencyMode) :
+    SearchM (Option Expr) := do
+  unless ← spend do return none
+  if let some result ← attempt goal do
+      unless ← withTransparency transparency
+          (isDefEq (← inferType fact) (← inferType argument)) do return none
+      argument.mvarId!.assign fact
+      solveArguments goal proof arguments depth transparency then
+    return some result
+  -- Only project already complete facts here: quantified facts still require
+  -- their own premises. Each alternative retains the shared search budget.
+  let type ← whnf (← inferType fact)
+  if type.isAppOfArity ``And 2 then
+    for name in #[``And.left, ``And.right] do
+      if let some result ← attempt goal do
+          solveArgumentFromFact goal proof arguments argument (← mkAppM name #[fact])
+            depth transparency then
+        return some result
+  return none
+
 private partial def projectFact (goal proof : Expr) (arguments : Array Expr)
     (depth : Nat) (transparency : TransparencyMode) : SearchM (Option Expr) := do
   unless ← spend do return none
@@ -376,6 +393,12 @@ private partial def projectFact (goal proof : Expr) (arguments : Array Expr)
       solveArguments goal proof arguments depth transparency then
     return some result
   let type ← whnf type
+  if type.isForall then
+    -- Conjunction projections can expose further scoped premises. Retain the
+    -- outer arguments so every premise is discharged after specialization.
+    let (moreArguments, _, _) ← forallMetaTelescopeReducing type
+    return ← projectFact goal (mkAppN proof moreArguments) (arguments ++ moreArguments)
+      depth transparency
   if type.isAppOfArity ``And 2 then
     for name in #[``And.left, ``And.right] do
       if let some result ← attempt goal do
