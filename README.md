@@ -83,3 +83,7 @@ make preview
 ## License
 
 Morew is licensed under the [Apache License, Version 2.0](LICENSE).
+
+## Citing
+
+If you find Morew useful in your research, please consider citing [our paper](https://haozhu10015.github.io/papers/morew.html).
