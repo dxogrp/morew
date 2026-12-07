@@ -1,0 +1,216 @@
+/-
+Copyright 2026 Hao Zhu
+SPDX-License-Identifier: Apache-2.0
+-/
+
+module
+
+import MorewTest.DCP.CheckSupport
+import Mathlib.Analysis.Normed.Module.Convex
+import Mathlib.Analysis.SpecialFunctions.Log.NegMulLog
+import Mathlib.Analysis.InnerProductSpace.PiL2
+import Mathlib.Analysis.Matrix.Normed
+import Mathlib.Tactic.Linarith
+
+/-! End-to-end regressions for custom typed DCP atoms. -/
+
+namespace MorewTest.DCP.Custom
+
+open Morew Morew.DCP
+open Lean Lean.Meta Lean.Elab.Term
+open MorewTest.DCP.Check
+open scoped Matrix.Norms.Frobenius
+
+noncomputable section
+
+private def rise (x : ℝ) : ℝ := Real.exp x
+
+@[morew_dcp] private def riseAtom : Atom Set.univ .convex rise where
+  sound := convexOn_exp
+  monotonicity := .increasing (Real.exp_monotone.monotoneOn Set.univ)
+  ranges := [{ target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }]
+
+private def fall (x : ℝ) : ℝ := Real.exp (-x)
+
+@[morew_dcp] private def fallAtom : Atom Set.univ .convex fall where
+  sound := convexOn_exp.comp_affineMap (-AffineMap.id ℝ ℝ)
+  monotonicity := .decreasing (fun _ _ _ _ hxy => Real.exp_le_exp.mpr (neg_le_neg hxy))
+
+private def reverse (x : ℝ) : ℝ := -x
+
+@[morew_dcp] private def reverseAtom : Atom Set.univ .affine reverse where
+  sound := ⟨(concaveOn_id convex_univ).neg, (convexOn_id convex_univ).neg⟩
+  monotonicity := .decreasing (fun _ _ _ _ hxy => neg_le_neg hxy)
+
+private def one (_ : ℝ) : ℝ := 1
+
+@[morew_dcp] private def oneAtom : Atom Set.univ .constant one where
+  sound := Curvature.Holds.const .constant convex_univ 1
+  monotonicity := .increasing (fun _ _ _ _ _ => le_rfl)
+  ranges := [{ target := Set.Ioi 0, sound := fun _ _ => zero_lt_one }]
+
+private meta def withoutExpansion (term : TSyntax `term) (required : Curvature)
+    (success : Bool := true)
+    (selection? : Option Morew.Elab.DCP.AtomSelection := none) : TermElabM Unit := do
+  let source ← MorewTest.Affine.elaborate term
+  check source (← univDomain source) required success
+    (some { maxExpansionDepth := 0 }) (selection? := selection?)
+
+private meta def onWithoutExpansion (term domain convexity : TSyntax `term)
+    (required : Curvature) (success : Bool := true)
+    (selection? : Option Morew.Elab.DCP.AtomSelection := none) : TermElabM Unit := do
+  let source ← MorewTest.Affine.elaborate term
+  let domain ← MorewTest.Affine.elaborate domain
+  let convexity ← MorewTest.Affine.elaborate convexity
+  check source { domain, convexity } required success
+    (some { maxExpansionDepth := 0 }) (selection? := selection?)
+
+run_elab do
+  withoutExpansion (← `(fun x : ℝ => rise (x ^ 2))) .convex
+  withoutExpansion (← `(fun x : ℝ => fall (-(x ^ 2)))) .convex
+  withoutExpansion (← `(fun x : ℝ => fall (x ^ 2))) .convex false
+  -- The registered affine and constant curvatures must weaken before nonlinear composition.
+  withoutExpansion (← `(fun x : ℝ => reverse (-(x ^ 2)))) .convex
+  withoutExpansion (← `(fun x : ℝ => reverse (x ^ 2))) .concave
+  withoutExpansion (← `(fun x : ℝ => one (x ^ 2))) .convex
+  withoutExpansion (← `(fun x : ℝ => one (-(x ^ 2)))) .concave
+
+private def mixed (x : Fin 3 → ℝ) : ℝ := x 0 - x 1 + (x 2) ^ 2
+
+private def directions : Fin 3 → Monotonicity := ![.increasing, .decreasing, .unspecified]
+
+@[morew_dcp] private def mixedAtom : Atom Set.univ .convex mixed where
+  sound := by
+    have affine (i : Fin 3) : Curvature.affine.Holds Set.univ (fun x : Fin 3 → ℝ => x i) :=
+      Curvature.Holds.affineMap (AffineMap.proj i : (Fin 3 → ℝ) →ᵃ[ℝ] ℝ) convex_univ
+    have square : ConvexOn ℝ Set.univ (fun x : Fin 3 → ℝ => (x 2) ^ 2) :=
+      (show ConvexOn ℝ Set.univ (fun x : ℝ => x ^ 2) from Atoms.square.sound).comp_affineMap
+        (AffineMap.proj (2 : Fin 3) : (Fin 3 → ℝ) →ᵃ[ℝ] ℝ)
+    exact ((affine 0).1.sub (affine 1).2).add square
+  monotonicity := .args directions (by
+    intro x _ y _ hxy
+    have h₀ : x 0 ≤ y 0 := hxy 0
+    have h₁ : y 1 ≤ x 1 := hxy 1
+    have h₂ : x 2 = y 2 := hxy 2
+    change x 0 - x 1 + (x 2) ^ 2 ≤ y 0 - y 1 + (y 2) ^ 2
+    rw [h₂]
+    exact add_le_add (sub_le_sub h₀ h₁) le_rfl)
+
+private def mixedCurried (x y z : ℝ) : ℝ := x - y + z ^ 2
+
+@[morew_dcp] private def mixedTemplate :
+    Atom Set.univ .convex (fun x : Fin 3 → ℝ => mixedCurried (x 0) (x 1) (x 2)) :=
+  mixedAtom
+
+run_elab do
+  withoutExpansion (← `(fun x : ℝ => mixed ![x ^ 2, -(x ^ 2), x])) .convex
+
+run_elab do
+  withoutExpansion (← `(fun x : ℝ => mixedCurried (x ^ 2) (-(x ^ 2)) x)) .convex
+
+run_elab do
+  withoutExpansion (← `(fun x : ℝ => mixed ![x ^ 2, -(x ^ 2), x ^ 2])) .convex false
+
+-- Summation retains custom child ranges under its index and membership binders.
+run_elab do
+  let family ← MorewTest.Affine.elaborate (←
+    `(fun (n : Nat) (s : Finset (Fin n)) (x : Fin n → ℝ) => (∑ i ∈ s, rise (x i)) ^ 2))
+  lambdaBoundedTelescope family 2 fun _ source => do
+    check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
+
+private def uniformSum {n : Nat} (x : Fin n → ℝ) : ℝ := ∑ i, x i
+
+@[morew_dcp] private def uniformSumAtom (n : Nat) :
+    Atom (Set.pi Set.univ (fun _ : Fin n => Set.Ici 0)) .convex (uniformSum (n := n)) where
+  sound := by
+    have domain : Convex ℝ (Set.pi Set.univ (fun _ : Fin n => Set.Ici (0 : ℝ))) :=
+      convex_pi (fun _ _ => convex_Ici 0)
+    exact Curvature.Holds.sum .convex Finset.univ domain (fun i _ =>
+      (Curvature.Holds.affineMap (AffineMap.proj i : (Fin n → ℝ) →ᵃ[ℝ] ℝ) domain).1)
+  monotonicity := .args (fun _ => .increasing) (by
+    intro x _ y _ hxy
+    exact Finset.sum_le_sum (fun i _ => hxy i))
+  ranges := [{
+    target := Set.Ici 0
+    sound := fun _ hx => Finset.sum_nonneg (fun i _ => hx i (Set.mem_univ i)) }]
+
+-- A symbolic family uses uniform directions and child ranges to meet a product domain.
+run_elab do
+  let family ← MorewTest.Affine.elaborate (←
+    `(fun (n : Nat) (x : Fin n → ℝ) => (uniformSum (fun i => rise (x i))) ^ 2))
+  lambdaBoundedTelescope family 1 fun _ source => do
+    check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
+
+-- Norm certificates retain the actual vector, Euclidean, and matrix norm instances.
+@[morew_dcp] private def vectorNormAtom :
+    Atom Set.univ .convex (norm : (Fin 3 → ℝ) → ℝ) where
+  sound := convexOn_univ_norm
+
+@[morew_dcp] private def euclideanNormAtom :
+    Atom Set.univ .convex (norm : EuclideanSpace ℝ (Fin 3) → ℝ) where
+  sound := convexOn_univ_norm
+
+@[morew_dcp] private def matrixNormAtom :
+    Atom Set.univ .convex (norm : Matrix (Fin 2) (Fin 2) ℝ → ℝ) where
+  sound := convexOn_univ_norm
+
+run_elab do
+  withoutExpansion (← `(fun x : Fin 3 → ℝ => ‖(2 : ℝ) • x + 1‖)) .convex
+  withoutExpansion (← `(fun x : Fin 3 → ℝ => ‖WithLp.toLp 2 (x + x)‖)) .convex
+  withoutExpansion
+    (← `(fun x : Matrix (Fin 2) (Fin 2) ℝ => ‖x.transpose + x‖)) .convex
+  withoutExpansion (← `(fun x : ℝ => ‖![x ^ 2, (0 : ℝ), 0]‖)) .convex false
+
+private def positiveCap (x : ℝ) : ℝ := 2 - x ^ 2
+
+@[morew_dcp] private def positiveCapAtom :
+    Atom (Set.Icc (-1) 1) .concave positiveCap where
+  sound := by
+    have square : ConvexOn ℝ (Set.Icc (-1) 1) (fun x : ℝ => x ^ 2) :=
+      (show ConvexOn ℝ Set.univ (fun x : ℝ => x ^ 2) from Atoms.square.sound).subset
+        (fun _ _ => Set.mem_univ _) (convex_Icc (-1) 1)
+    exact (concaveOn_const 2 (convex_Icc (-1) 1)).sub square
+  ranges := [{
+    target := Set.Ioi 0
+    sound := by
+      intro x hx
+      change 0 < 2 - x ^ 2
+      have bound := mul_nonneg (sub_nonneg.mpr hx.2) (sub_nonneg.mpr hx.1)
+      nlinarith }]
+
+run_elab do
+  let domain ← `(Set.Icc (-1 : ℝ) 1)
+  let convexity ← `(convex_Icc (𝕜 := ℝ) (-1 : ℝ) 1)
+  onWithoutExpansion (← `(fun x : ℝ => Real.log (positiveCap x))) domain convexity .concave
+  onWithoutExpansion (← `(fun x : ℝ => Real.sqrt (positiveCap x))) domain convexity .concave
+  -- Output ranges cannot establish their own missing input-domain premise.
+  withoutExpansion (← `(fun x : ℝ => Real.log (positiveCap x))) .concave false
+  withoutExpansion (← `(fun x : ℝ => Real.sqrt (positiveCap x))) .concave false
+
+private def boundaryEntropy (x : ℝ) : ℝ := Real.negMulLog x
+
+@[morew_dcp] private def boundaryEntropyAtom :
+    Atom (Set.Ici 0) .concave boundaryEntropy where
+  sound := Real.concaveOn_negMulLog
+
+@[morew_dcp] private def boundaryEntropyPositive :
+    Atom (Set.Ioi 0) .concave boundaryEntropy where
+  sound := Real.concaveOn_negMulLog.subset Set.Ioi_subset_Ici_self (convex_Ioi 0)
+
+example : boundaryEntropy 0 = 0 := by simp [boundaryEntropy]
+
+run_elab do
+  let domain ← `(Set.Ici (0 : ℝ))
+  let convexity ← `(convex_Ici (𝕜 := ℝ) (0 : ℝ))
+  -- The named registered atom works at zero without exposing the unsupported body.
+  onWithoutExpansion (← `(fun x : ℝ => boundaryEntropy x)) domain convexity .concave
+  onWithoutExpansion (← `(fun x : ℝ => Real.negMulLog x)) domain convexity .concave false
+  -- Explicit selection must reject the narrower domain, even though automatic selection succeeds.
+  onWithoutExpansion (← `(fun x : ℝ => boundaryEntropy x)) domain convexity .concave false
+    (some (.declaration ``boundaryEntropyPositive))
+  onWithoutExpansion (← `(fun x : ℝ => boundaryEntropy x)) domain convexity .concave false
+    (some (.certificate (mkConst ``boundaryEntropyPositive)))
+
+end
+
+end MorewTest.DCP.Custom

@@ -1,0 +1,73 @@
+/-
+Copyright 2026 Hao Zhu
+SPDX-License-Identifier: Apache-2.0
+-/
+module
+
+import MorewTest.DCP.CheckSupport
+
+/-! DCP expression analysis for scalar atoms, arithmetic, domains, and finite sums. -/
+
+namespace MorewTest.DCP.Expressions
+
+open Lean Lean.Meta Lean.Elab.Term
+open MorewTest.DCP.Check
+
+run_elab do
+  assertDCP (← `(fun _ : ℝ => (3 : ℝ))) .constant
+  assertDCP (← `(fun x : ℝ => 2 * x + 3)) .affine
+  assertDCP (← `(fun x : ℝ => x ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => Real.exp x)) .convex
+  assertDCP (← `(fun x : ℝ => |x|)) .convex
+  assertDCP (← `(fun x : ℝ => x⁺)) .convex
+  assertDCP (← `(fun x : ℝ => Real.exp (x ^ 2))) .convex
+  assertDCP (← `(fun x : ℝ => (x ^ 2) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => (-(x ^ 2)) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => |x ^ 2|)) .convex
+  assertDCP (← `(fun x : ℝ => max (x ^ 2) (Real.exp x))) .convex
+  assertDCP (← `(fun x : ℝ => min (-(x ^ 2)) (-Real.exp x))) .concave
+
+run_elab do
+  assertDCP (← `(fun x : ℝ => -(x ^ 2))) .concave
+  assertDCP (← `(fun x : ℝ => x ^ 2 + Real.exp x)) .convex
+  assertDCP (← `(fun x : ℝ => x ^ 2 - (-Real.exp x))) .convex
+  assertDCP (← `(fun x : ℝ => 2 * (x ^ 2))) .convex
+  assertDCP (← `(fun x : ℝ => (x ^ 2) * 2)) .convex
+  assertDCP (← `(fun x : ℝ => (-2) * (x ^ 2))) .concave
+  assertDCP (← `(fun x : ℝ => (x ^ 2) / 2)) .convex
+  assertDCP (← `(fun x : ℝ => (x ^ 2) / (-2))) .concave
+  assertDCP (← `(fun x : ℝ => (x ^ 2) / 0)) .convex
+  assertDCP (← `(fun (a : ℝ) (_ha : 0 ≤ a) (x : ℝ) => a * (x ^ 2))) .convex 2
+  assertRejected (← `(fun (a : ℝ) (x : ℝ) => a * (x ^ 2))) .convex 1
+
+run_elab do
+  assertDCP (← `(fun x : Fin 3 → ℝ => ∑ i, (x i) ^ 2)) .convex
+  assertDCP (← `(fun x : Fin 0 → ℝ => ∑ i, (x i) ^ 2)) .convex
+  assertDCP (← `(fun (n : ℕ) (x : Fin n → ℝ) => ∑ i, Real.exp (x i))) .convex 1
+  assertDCP (← `(fun (s : Finset ℕ) (x : ℝ) => ∑ _i ∈ s, x ^ 2)) .convex 1
+
+run_elab do
+  assertDCPOn (← `(fun x : ℝ => Real.log x)) (← `(Set.Ioi (0 : ℝ)))
+    (← `(convex_Ioi (𝕜 := ℝ) (0 : ℝ))) .concave
+  assertDCPOn (← `(fun x : ℝ => Real.sqrt x)) (← `(Set.Ici (0 : ℝ)))
+    (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ))) .concave
+  assertRejected (← `(fun x : ℝ => Real.log x)) .concave
+  assertRejected (← `(fun x : ℝ => Real.sqrt x)) .concave
+  assertRejected (← `(fun x : ℝ => Real.exp x)) .concave
+  assertRejected (← `(fun x : ℝ => Real.sin x)) .convex
+  assertRejected (← `(fun x : ℝ × ℝ => x.1 * x.2)) .convex
+  assertRejected (← `(fun x : ℝ => (x ^ 2) / x)) .convex
+
+-- Typed operation instances are part of the source expression.
+run_elab do
+  assertRejected (← `(fun x : ℝ =>
+    letI : HPow ℝ ℕ ℝ := ⟨fun _ _ => 0⟩
+    x ^ (2 : ℕ))) .convex
+  assertRejected (← `(fun x : ℝ =>
+    letI : Max ℝ := ⟨fun a b => a - b⟩
+    max (x ^ 2) (Real.exp x))) .convex
+  assertRejected (← `(fun x : ℝ =>
+    letI : HMul ℝ ℝ ℝ := ⟨fun a b => a - b⟩
+    (2 : ℝ) * (x ^ 2))) .convex
+
+end MorewTest.DCP.Expressions
