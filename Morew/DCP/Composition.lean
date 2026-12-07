@@ -77,6 +77,25 @@ def MonotoneArgsOn {ι : Type v} (monotonicity : ι → Monotonicity)
   ∀ ⦃x⦄, x ∈ domain → ∀ ⦃y⦄, y ∈ domain →
     (∀ i, (monotonicity i).ArgumentOrder (x i) (y i)) → f x ≤ f y
 
+/-- Scalar increasing monotonicity as atom evidence. -/
+def MonotonicityEvidence.increasing {domain : Set ℝ} {f : ℝ → ℝ}
+    (monotone : MonotoneOn f domain) : MonotonicityEvidence domain f where
+  relation := (· ≤ ·)
+  sound := monotone
+
+/-- Scalar decreasing monotonicity as atom evidence. -/
+def MonotonicityEvidence.decreasing {domain : Set ℝ} {f : ℝ → ℝ}
+    (antitone : AntitoneOn f domain) : MonotonicityEvidence domain f where
+  relation := fun x y => y ≤ x
+  sound := fun _ hx _ hy h => antitone hy hx h
+
+/-- Mixed argument directions as atom evidence. -/
+def MonotonicityEvidence.args {ι : Type v} {domain : Set (ι → ℝ)}
+    {f : (ι → ℝ) → ℝ} (directions : ι → Monotonicity)
+    (monotone : MonotoneArgsOn directions domain f) : MonotonicityEvidence domain f where
+  relation := fun x y => ∀ i, (directions i).ArgumentOrder (x i) (y i)
+  sound := monotone
+
 variable {X : Type u} [AddCommGroup X] [Module ℝ X]
 
 /-- Increasing convex composition over an explicit outer domain. -/

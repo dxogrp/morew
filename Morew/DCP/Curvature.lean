@@ -65,11 +65,35 @@ def Curvature.Holds (curvature : Curvature) (domain : Set X) (f : X → ℝ) : P
   | .convex => ConvexOn ℝ domain f
   | .concave => ConcaveOn ℝ domain f
 
-/-- A typed atom with proved curvature on its evaluation domain.
+/-- A comparison relation under which a function is nondecreasing on its domain. -/
+structure MonotonicityEvidence (domain : Set X) (f : X → ℝ) : Type u where
+  /-- The comparison required between two inputs. -/
+  relation : X → X → Prop
+  /-- Related inputs in the domain have ordered outputs. -/
+  sound : ∀ ⦃x⦄, x ∈ domain → ∀ ⦃y⦄, y ∈ domain → relation x y → f x ≤ f y
+
+/-- Equality supplies a comparison without any monotonicity assumption. -/
+def MonotonicityEvidence.unspecified (domain : Set X) (f : X → ℝ) :
+    MonotonicityEvidence domain f where
+  relation := Eq
+  sound := fun _ _ _ _ h => (congrArg f h).le
+
+/-- A proved output range on the atom's evaluation domain. -/
+structure RangeFact (domain : Set X) (f : X → ℝ) where
+  /-- The set containing every output on the evaluation domain. -/
+  target : Set ℝ
+  /-- Every input in the evaluation domain produces an output in the target. -/
+  sound : Set.MapsTo f domain target
+
+/-- A typed atom with proved curvature, monotonicity, and optional output ranges.
 Fixed function parameters remain ordinary parameters of an atom declaration. -/
-structure Atom (domain : Set X) (curvature : Curvature) (f : X → ℝ) : Prop where
+structure Atom (domain : Set X) (curvature : Curvature) (f : X → ℝ) : Type u where
   /-- The function has the stated curvature on the domain. -/
   sound : curvature.Holds domain f
+  /-- The comparison under which the atom is nondecreasing on its domain. -/
+  monotonicity : MonotonicityEvidence domain f := .unspecified domain f
+  /-- Additional proved output ranges on the evaluation domain. -/
+  ranges : List (RangeFact domain f) := []
 
 namespace Curvature.Holds
 
@@ -188,5 +212,13 @@ theorem compAffineMap {Y : Type v} [AddCommGroup Y] [Module ℝ Y]
   | concave => exact (hf.comp_affineMap map).subset range hDomain
 
 end Curvature.Holds
+
+/-- Forget stronger atom curvature while retaining its monotonicity and output ranges. -/
+def Atom.weaken {domain : Set X} {source target : Curvature} {f : X → ℝ}
+    (atom : Atom domain source f) (weakening : source.WeakensTo target) :
+    Atom domain target f where
+  sound := atom.sound.weaken weakening
+  monotonicity := atom.monotonicity
+  ranges := atom.ranges
 
 end Morew.DCP

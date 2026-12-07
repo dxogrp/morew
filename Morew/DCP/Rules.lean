@@ -68,8 +68,8 @@ def compCertifiedAffine {Y : Type} [AddCommGroup Y] [Module ℝ Y]
 def ofQuadraticMin (certificate : QuadConic.CertifiedMin f)
     (domain_convex : Convex ℝ domain) : Derivation domain .convex f :=
   ((Derivation.atom (curvature := .convex)
-    ⟨(QuadConic.convexOn_quadratic certificate.quadratic certificate.curvature).subset
-      (fun _ _ => Set.mem_univ _) domain_convex⟩).add
+    { sound := (QuadConic.convexOn_quadratic certificate.quadratic certificate.curvature).subset
+        (fun _ _ => Set.mem_univ _) domain_convex }).add
     ((Derivation.affine domain_convex certificate.affine).weaken .affineConvex)).transport
       certificate.correct
 
@@ -77,8 +77,8 @@ def ofQuadraticMin (certificate : QuadConic.CertifiedMin f)
 def ofQuadraticMax (certificate : QuadConic.CertifiedMax f)
     (domain_convex : Convex ℝ domain) : Derivation domain .concave f :=
   ((Derivation.atom (curvature := .concave)
-    ⟨(QuadConic.concaveOn_quadratic certificate.quadratic certificate.curvature).subset
-      (fun _ _ => Set.mem_univ _) domain_convex⟩).add
+    { sound := (QuadConic.concaveOn_quadratic certificate.quadratic certificate.curvature).subset
+        (fun _ _ => Set.mem_univ _) domain_convex }).add
     ((Derivation.affine domain_convex certificate.affine).weaken .affineConcave)).transport
       certificate.correct
 

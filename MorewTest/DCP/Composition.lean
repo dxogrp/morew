@@ -17,22 +17,23 @@ open Morew Morew.DCP
 
 noncomputable section
 
-private theorem squareAtom : Atom Set.univ .convex (fun x : ℝ => x ^ 2) :=
-  ⟨even_two.convexOn_pow⟩
+private def squareAtom : Atom Set.univ .convex (fun x : ℝ => x ^ 2) where
+  sound := even_two.convexOn_pow
 
 private def square : Derivation Set.univ .convex (fun x : ℝ => x ^ 2) :=
   .atom squareAtom
 
-private theorem expAtom : Atom Set.univ .convex Real.exp := ⟨convexOn_exp⟩
+private def expAtom : Atom Set.univ .convex Real.exp where
+  sound := convexOn_exp
 
-private theorem expNegAtom : Atom Set.univ .convex (fun x : ℝ => Real.exp (-x)) := by
-  exact ⟨convexOn_exp.comp_affineMap (-AffineMap.id ℝ ℝ)⟩
+private def expNegAtom : Atom Set.univ .convex (fun x : ℝ => Real.exp (-x)) where
+  sound := convexOn_exp.comp_affineMap (-AffineMap.id ℝ ℝ)
 
-private theorem negExpAtom : Atom Set.univ .concave (fun x : ℝ => -Real.exp x) :=
-  ⟨convexOn_exp.neg⟩
+private def negExpAtom : Atom Set.univ .concave (fun x : ℝ => -Real.exp x) where
+  sound := convexOn_exp.neg
 
-private theorem negExpNegAtom : Atom Set.univ .concave (fun x : ℝ => -Real.exp (-x)) :=
-  ⟨expNegAtom.sound.neg⟩
+private def negExpNegAtom : Atom Set.univ .concave (fun x : ℝ => -Real.exp (-x)) where
+  sound := expNegAtom.sound.neg
 
 -- Each scalar composition direction carries its own curvature and monotonicity premises.
 private def convexIncreasing :
@@ -69,8 +70,8 @@ example : ConcaveOn ℝ Set.univ (fun x : ℝ => -Real.exp (x ^ 2)) := by
 example : ConcaveOn ℝ Set.univ (fun x : ℝ => -Real.exp (x ^ 2)) := concaveDecreasing.sound
 
 -- Squaring is increasing on its nonnegative domain, and the inner range supplies that sign.
-private theorem nonnegativeSquareAtom : Atom (Set.Ici 0) .convex (fun x : ℝ => x ^ 2) :=
-  ⟨convexOn_pow 2⟩
+private def nonnegativeSquareAtom : Atom (Set.Ici 0) .convex (fun x : ℝ => x ^ 2) where
+  sound := convexOn_pow 2
 
 private def fourthPower : Derivation Set.univ .convex (fun x : ℝ => (x ^ 2) ^ 2) :=
   .compConvexMonotone nonnegativeSquareAtom square
@@ -99,13 +100,13 @@ private def maxDirections : Fin 3 → Monotonicity :=
 private def coordinate (i : Fin 3) : Affine.Certified (fun x : Fin 3 → ℝ => x i) :=
   (Affine.Certified.id (Fin 3 → ℝ)).eval i
 
-private theorem mixedAtom : Atom Set.univ .convex mixedOuter := by
+private def mixedAtom : Atom Set.univ .convex mixedOuter := by
   have h₀ := (Derivation.ofAffine (coordinate 0) convex_univ).sound
   have h₁ := (Derivation.ofAffine (coordinate 1) convex_univ).sound
   have h₂ : ConvexOn ℝ Set.univ (fun x : Fin 3 → ℝ => (x 2) ^ 2) :=
     (Derivation.compCertifiedAffine squareAtom (coordinate 2) convex_univ
     (fun _ _ => Set.mem_univ _)).sound
-  exact ⟨(h₀.1.sub h₁.2).add h₂⟩
+  exact { sound := (h₀.1.sub h₁.2).add h₂ }
 
 -- Slice monotonicity on a product domain proves the joint signed comparison.
 private theorem mixedMonotone : MonotoneArgsOn mixedDirections Set.univ mixedOuter := by
@@ -151,7 +152,7 @@ private def mixedMin :
 
 private def mixedMax :
     Derivation Set.univ .concave (fun x : ℝ => -mixedOuter (mixedInner x)) :=
-  .compArgsConcave ⟨mixedAtom.sound.neg⟩ maxDirections convex_univ mixedMaxArguments
+  .compArgsConcave { sound := mixedAtom.sound.neg } maxDirections convex_univ mixedMaxArguments
     (fun _ _ => Set.mem_univ _) mixedMaxMonotone
 
 example : ConvexOn ℝ Set.univ (fun x : ℝ => 3 * x ^ 2) := by
@@ -190,7 +191,7 @@ example (map : ℝ →ᵃ[ℝ] Matrix (Fin 2) (Fin 2) ℝ) :
       (AffineMap.proj (0 : Fin 2) : Matrix (Fin 2) (Fin 2) ℝ →ᵃ[ℝ] (Fin 2 → ℝ))
   have h : ConvexOn ℝ Set.univ (fun x : ℝ => x ^ 2) := squareAtom.sound
   have atom : Atom Set.univ .convex (fun x : Matrix (Fin 2) (Fin 2) ℝ => (x 0 0) ^ 2) :=
-    ⟨h.comp_affineMap entry⟩
+    { sound := h.comp_affineMap entry }
   exact (Derivation.compAffine atom map convex_univ (fun _ _ => Set.mem_univ _)).sound
 
 private def restrictedMixed :

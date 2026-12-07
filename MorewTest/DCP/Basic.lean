@@ -19,11 +19,11 @@ open Morew Morew.DCP
 
 noncomputable section
 
-private theorem constantAtom : Atom Set.univ .constant (fun _ : ℝ => 3) :=
-  ⟨⟨convex_univ, 3, fun _ _ => rfl⟩⟩
+private def constantAtom : Atom Set.univ .constant (fun _ : ℝ => 3) where
+  sound := ⟨convex_univ, 3, fun _ _ => rfl⟩
 
-private theorem affineAtom : Atom Set.univ .affine (fun x : ℝ => x) :=
-  ⟨⟨convexOn_id convex_univ, concaveOn_id convex_univ⟩⟩
+private def affineAtom : Atom Set.univ .affine (fun x : ℝ => x) where
+  sound := ⟨convexOn_id convex_univ, concaveOn_id convex_univ⟩
 
 example : Curvature.constant.Holds Set.univ (fun _ : ℝ => 3) :=
   (Derivation.atom constantAtom).sound
@@ -38,15 +38,15 @@ private def objective (x : ℝ) : ℝ := if 0 ≤ x then x else 7
 private def minimumCertificate : CertifiedMin objective where
   domain := Set.Ici 0
   domain_convex := convex_Ici 0
-  derivation := .atom ⟨(convexOn_id (convex_Ici (0 : ℝ))).congr (by
+  derivation := .atom { sound := (convexOn_id (convex_Ici (0 : ℝ))).congr (by
     intro x hx
     change 0 ≤ x at hx
-    simp only [objective, ite_eq_left hx, id_eq])⟩
+    simp only [objective, ite_eq_left hx, id_eq]) }
 
 private def maximumCertificate : CertifiedMax (fun x : ℝ => -(x ^ 2)) where
   domain := Set.univ
   domain_convex := convex_univ
-  derivation := .atom ⟨(even_two.convexOn_pow (𝕜 := ℝ)).neg⟩
+  derivation := .atom { sound := (even_two.convexOn_pow (𝕜 := ℝ)).neg }
 
 -- This predicate has an isolated feasible point outside the certified domain.
 private def relativeCertificate : CertifiedConstraint (fun x : ℝ => 0 ≤ x ∨ x = -1) where
@@ -208,7 +208,7 @@ private def infeasibleData : Data ℝ where
   domain := ∅
   domain_convex := convex_empty
   objective _ := 0
-  objective_dcp := .atom ⟨convexOn_const 0 convex_empty⟩
+  objective_dcp := .atom { sound := convexOn_const 0 convex_empty }
   rowCount := 1
   rows _ :=
     { predicate := fun _ => False
