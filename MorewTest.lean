@@ -62,6 +62,7 @@ public import MorewTest.Conic.SumLargest
 public import MorewTest.Conic.Terminal
 public import MorewTest.ConstraintRepr
 public import MorewTest.Core
+public import MorewTest.DCP.Atoms
 public import MorewTest.DCP.Basic
 public import MorewTest.DCP.Composition
 public import MorewTest.DCP.Rules
