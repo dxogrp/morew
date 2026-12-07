@@ -65,6 +65,8 @@ public import MorewTest.Core
 public import MorewTest.DCP.Atoms
 public import MorewTest.DCP.Basic
 public import MorewTest.DCP.Composition
+public import MorewTest.DCP.Registry
+public import MorewTest.DCP.Registry.Source
 public import MorewTest.DCP.Rules
 public import MorewTest.DerivedConstraint
 public import MorewTest.Diagnostics

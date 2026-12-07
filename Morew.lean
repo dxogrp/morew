@@ -54,6 +54,9 @@ public import Morew.Elab.Cone.Terminal
 public import Morew.Elab.Conic.Form
 public import Morew.Elab.Conic.Objective
 public import Morew.Elab.Conic.Terminal
+public import Morew.Elab.DCP.Atoms
+public import Morew.Elab.DCP.Match
+public import Morew.Elab.DCP.Registry
 public import Morew.Elab.Evidence
 public import Morew.Elab.Evidence.Sign
 public import Morew.Elab.Expansion
