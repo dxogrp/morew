@@ -57,6 +57,24 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ x) => 0 < x)) false
 
 run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) => 0 ≤ max x y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ y) => 0 ≤ max x y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x ≤ 0) (_ : y ≤ 0) => max x y ≤ 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 < x) => 0 < max x y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 < y) => 0 < max x y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x < 0) (_ : y < 0) => max x y < 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) => 0 ≤ min x y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x ≤ 0) => min x y ≤ 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : y ≤ 0) => min x y ≤ 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 < x) (_ : 0 < y) => 0 < min x y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x < 0) => min x y < 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : y < 0) => min x y < 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x ≤ 0) => max x y ≤ 0)) false
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) => 0 ≤ min x y)) false
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) => 0 < min x y)) false
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x ≤ 0) (_ : y ≤ 0) => max x y < 0)) false
+
+run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (s : Finset ℕ) (w : ℕ → ℝ)
     (_ : ∀ i ∈ s, 0 ≤ w i) (x : ℝ) (_ : 0 ≤ x) => 0 ≤ ∑ i ∈ s, w i * x))
   checkEvidence (← `(fun (s : Finset ℕ) (w : ℕ → ℝ)
@@ -108,6 +126,10 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => @LE.le ℝ ⟨fun a b => b < a⟩ 0 |x|)) false
   checkEvidence (← `(fun [HAdd ℝ ℝ ℝ] [LE ℝ] (x : ℝ) =>
     @LE.le ℝ inferInstance 0 x)) false
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) =>
+    0 ≤ @Max.max ℝ ⟨fun a _ => -a⟩ x y)) false
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) =>
+    0 ≤ @Min.min ℝ ⟨fun a _ => -a⟩ x y)) false
 
 private structure Nonnegative (x : ℝ) where
   proof : 0 ≤ x

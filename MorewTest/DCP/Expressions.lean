@@ -26,6 +26,10 @@ run_elab do
   assertDCP (← `(fun x : ℝ => |x ^ 2|)) .convex
   assertDCP (← `(fun x : ℝ => max (x ^ 2) (Real.exp x))) .convex
   assertDCP (← `(fun x : ℝ => min (-(x ^ 2)) (-Real.exp x))) .concave
+  assertDCP (← `(fun x : ℝ => (max (x ^ 2) (Real.exp x)) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => (max x 0) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => (min (-(x ^ 2)) (-Real.exp x)) ^ 2)) .convex
+  assertRejected (← `(fun x : ℝ => (max x (-1)) ^ 2)) .convex
 
 run_elab do
   assertDCP (← `(fun x : ℝ => -(x ^ 2))) .concave
@@ -51,6 +55,14 @@ run_elab do
     (← `(convex_Ioi (𝕜 := ℝ) (0 : ℝ))) .concave
   assertDCPOn (← `(fun x : ℝ => Real.sqrt x)) (← `(Set.Ici (0 : ℝ)))
     (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ))) .concave
+  assertDCPOn (← `(fun x : ℝ => Real.sqrt (min x (2 * x)))) (← `(Set.Ici (0 : ℝ)))
+    (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ))) .concave
+  assertDCPOn (← `(fun x : ℝ => Real.log (min x (2 * x)))) (← `(Set.Ioi (0 : ℝ)))
+    (← `(convex_Ioi (𝕜 := ℝ) (0 : ℝ))) .concave
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => Real.sqrt (min x (-1))))
+  let domain ← MorewTest.Affine.elaborate (← `(Set.Ici (0 : ℝ)))
+  let convexity ← MorewTest.Affine.elaborate (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ)))
+  MorewTest.DCP.Check.check source { domain, convexity } .concave false
   assertRejected (← `(fun x : ℝ => Real.log x)) .concave
   assertRejected (← `(fun x : ℝ => Real.sqrt x)) .concave
   assertRejected (← `(fun x : ℝ => Real.exp x)) .concave

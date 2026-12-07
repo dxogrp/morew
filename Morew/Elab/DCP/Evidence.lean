@@ -99,6 +99,30 @@ theorem nonnegAbs (a : ℝ) : 0 ≤ |a| := abs_nonneg a
 theorem positiveAbs (a : ℝ) (h : a ≠ 0) : 0 < |a| := abs_pos.mpr h
 theorem nonnegPosPart (a : ℝ) : 0 ≤ a⁺ := posPart_nonneg a
 theorem positivePosPart (a : ℝ) (h : 0 < a) : 0 < a⁺ := posPart_pos h
+theorem nonnegMaxLeft (a b : ℝ) (h : 0 ≤ a) : 0 ≤ max a b :=
+  h.trans (le_max_left a b)
+theorem nonnegMaxRight (a b : ℝ) (h : 0 ≤ b) : 0 ≤ max a b :=
+  h.trans (le_max_right a b)
+theorem nonposMax (a b : ℝ) (ha : a ≤ 0) (hb : b ≤ 0) : max a b ≤ 0 :=
+  max_le ha hb
+theorem positiveMaxLeft (a b : ℝ) (h : 0 < a) : 0 < max a b :=
+  h.trans_le (le_max_left a b)
+theorem positiveMaxRight (a b : ℝ) (h : 0 < b) : 0 < max a b :=
+  h.trans_le (le_max_right a b)
+theorem negativeMax (a b : ℝ) (ha : a < 0) (hb : b < 0) : max a b < 0 :=
+  max_lt_iff.mpr ⟨ha, hb⟩
+theorem nonnegMin (a b : ℝ) (ha : 0 ≤ a) (hb : 0 ≤ b) : 0 ≤ min a b :=
+  le_min ha hb
+theorem nonposMinLeft (a b : ℝ) (h : a ≤ 0) : min a b ≤ 0 :=
+  (min_le_left a b).trans h
+theorem nonposMinRight (a b : ℝ) (h : b ≤ 0) : min a b ≤ 0 :=
+  (min_le_right a b).trans h
+theorem positiveMin (a b : ℝ) (ha : 0 < a) (hb : 0 < b) : 0 < min a b :=
+  lt_min ha hb
+theorem negativeMinLeft (a b : ℝ) (h : a < 0) : min a b < 0 :=
+  (min_le_left a b).trans_lt h
+theorem negativeMinRight (a b : ℝ) (h : b < 0) : min a b < 0 :=
+  (min_le_right a b).trans_lt h
 theorem nonnegSquare (a : ℝ) : 0 ≤ a ^ 2 := sq_nonneg a
 theorem positiveSquare (a : ℝ) (h : a ≠ 0) : 0 < a ^ 2 := sq_pos_of_ne_zero h
 theorem nonnegExp (a : ℝ) : 0 ≤ Real.exp a := (Real.exp_pos a).le
@@ -411,6 +435,23 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
     if ← canonical value q($a⁺) 1 then
       if sign == .nonneg then rules := rules.push (``nonnegPosPart, #[a])
       if sign == .positive then rules := rules.push (``positivePosPart, #[a])
+  if args.size == 4 then
+    let a : Q(ℝ) := args[2]!
+    let b : Q(ℝ) := args[3]!
+    let mut names : Array Name := #[]
+    if head == some ``Max.max && (← canonical value q(max $a $b) 2) then
+      names := match sign with
+        | .nonneg => #[``nonnegMaxLeft, ``nonnegMaxRight]
+        | .nonpos => #[``nonposMax]
+        | .positive => #[``positiveMaxLeft, ``positiveMaxRight]
+        | .negative => #[``negativeMax]
+    if head == some ``Min.min && (← canonical value q(min $a $b) 2) then
+      names := match sign with
+        | .nonneg => #[``nonnegMin]
+        | .nonpos => #[``nonposMinLeft, ``nonposMinRight]
+        | .positive => #[``positiveMin]
+        | .negative => #[``negativeMinLeft, ``negativeMinRight]
+    rules := rules ++ names.map (fun name => (name, (#[a, b] : Array Expr)))
   if head == some ``Real.exp && args.size == 1 then
     if sign == .nonneg then rules := rules.push (``nonnegExp, #[args[0]!])
     if sign == .positive then rules := rules.push (``positiveExp, #[args[0]!])
