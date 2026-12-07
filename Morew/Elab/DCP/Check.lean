@@ -309,8 +309,15 @@ private meta partial def reify (ctx : Context) (point original : Expr) (required
     let body ← expandM ctx <| Expansion.reduceChecked original
       (fun expression preserve => Expr.reduceStructure expression preserve) ctx.config.expansion
     let body ← Evidence.reduceCoordinates body
-    -- Keep local evidence and instances available while checking their body.
     if let .letE name type value rest nondep := body then
+      -- A decision-dependent alias must stay inside the function's point binder.
+      if (← Expr.depends point type) || (← Expr.depends point value) then
+        -- Charge substitutions exposed by helper expansion, as structural reduction does.
+        if (← ctx.session.get).expansion.steps > 0 then
+          expandM ctx <| Expansion.chargeBeta (.lam name type rest .default) #[value]
+            ctx.config.expansion
+        return ← reify ctx point (rest.instantiate1 value) required depth selection?
+      -- Keep independent local evidence and instances available while checking their body.
       return ← withLetDecl name type value (nondep := nondep) fun binding => do
         let result ← reify ctx point (rest.instantiate1 binding) required depth selection?
         return {
