@@ -9,6 +9,7 @@ public import Morew.Affine.Matrix
 public import Morew.Affine.SymmMatrix
 public meta import Morew.Elab.Expr
 public import Morew.Elab.Evidence
+public meta import Morew.Elab.RealOrder
 public import Morew.Elab.Affine.Space
 public meta import Morew.Elab.State
 public import Morew.Elab.Affine.Expansion
@@ -42,6 +43,18 @@ structure EvidenceProvider where
   /-- Supply a proof of `c ≠ 0`. The certifier checks its type, independence, and completeness.
 Returning `none` allows bounded numeral/rational evaluation. -/
   nonzeroEvidence? : Option (Expr → MetaM (Option Expr)) := none
+
+/-- Source-value reduction and finite-instance discovery supplied by the caller.
+Type, proof, and operation-instance checks use the certifier's own normalization. -/
+structure ReductionPolicy where
+  /-- Reduce a source expression relative to the decision point, optionally retaining lets. -/
+  reduce : Expr → Expr → Bool → MetaM Expr :=
+    fun _ expression preserveLets => Expr.reduceStructure expression preserveLets
+  /-- Substitute one decision-dependent let, given the point, type, value, and body. -/
+  substituteLet : Expr → Expr → Expr → Expr → MetaM Expr :=
+    fun _ _ value body => pure (body.instantiate1 value)
+  /-- Discover finite instances used in the source function. -/
+  finiteInstances : Expr → MetaM (Array Expr) := fun source => Expr.sourceFiniteInstances source
 
 /-- A real affine map and its pointwise agreement with the supplied function. -/
 structure AffineResult where
@@ -163,28 +176,30 @@ private def nonzeroProof (point divisor : Expr) (provider : EvidenceProvider) : 
         reject divisor "nonzero evidence contains unresolved metavariables"
       return proof
   try
-    -- Bound numeral/rational evidence search, preserving any tighter caller limit and heartbeat origin.
-    let context ← readThe Core.Context
-    let localLimit := (← IO.getNumHeartbeats) - context.initHeartbeats + 2_000_000
-    let limit := if context.maxHeartbeats == 0 then localLimit
-      else min context.maxHeartbeats localLimit
-    let result ← withTheReader Core.Context
-      (fun context => { context with maxHeartbeats := limit }) <|
-      Mathlib.Meta.NormNum.deriveBool obligation
-    match result with
-    | ⟨true, proof⟩ => return proof
-    | ⟨false, _⟩ => pure ()
+    return ← RealOrder.withInstances do
+      -- Bound numeral/rational evidence search, preserving tighter caller limits and heartbeat origin.
+      let context ← readThe Core.Context
+      let localLimit := (← IO.getNumHeartbeats) - context.initHeartbeats + 2_000_000
+      let limit := if context.maxHeartbeats == 0 then localLimit
+        else min context.maxHeartbeats localLimit
+      let result ← withTheReader Core.Context
+        (fun context => { context with maxHeartbeats := limit }) <|
+        Mathlib.Meta.NormNum.deriveBool obligation
+      match result with
+      | ⟨true, proof⟩ => return proof
+      | ⟨false, _⟩ => throwError "the divisor is zero"
   catch _ => pure ()
   reject divisor m!"missing nonzero evidence; required {obligation}"
 
-private partial def reifyBody (point expression : Expr) (provider : EvidenceProvider) : ReifyM Expr := do
-  let expression ← Expr.reduceStructure expression (preserveLets := true)
+private partial def reifyBody (point expression : Expr) (policy : ReductionPolicy)
+    (provider : EvidenceProvider) : ReifyM Expr := do
+  let expression ← policy.reduce point expression true
   if let .letE name type value body nondep := expression then
     -- Substitute decision-dependent aliases before abstraction; retain independent proof and instance lets.
     if (← Expr.depends point type) || (← Expr.depends point value) then
-      return ← reifyBody point (body.instantiate1 value) provider
+      return ← reifyBody point (← policy.substituteLet point type value body) policy provider
     return ← mapLetDeclZeta name type value (nondep := nondep) fun binding =>
-      reifyBody point (body.instantiate1 binding) provider
+      reifyBody point (body.instantiate1 binding) policy provider
   let type ← inferType expression
   unless ← Expr.isSupportedSpace type do
     reject expression m!"unsupported affine value type {type}"
@@ -195,34 +210,34 @@ private partial def reifyBody (point expression : Expr) (provider : EvidenceProv
     return ← construct point expression ``Morew.Affine.Certified.id #[domain]
   if let .proj ``Subtype 0 value := expression then
     if (← Expr.symmetricMatrixDimension? (← inferType value)).isSome then
-      let value ← reifyBody point value provider
+      let value ← reifyBody point value policy provider
       return ← construct point expression ``Morew.Affine.Certified.ofSymmMatrix #[value]
   if let .proj ``WithLp 0 value := expression then
     if (← Expr.euclideanDimension? (← inferType value)).isSome then
-      let value ← reifyBody point value provider
+      let value ← reifyBody point value policy provider
       return ← construct point expression ``Morew.Affine.Certified.ofEuclidean #[value]
   if let .proj ``Prod index value := expression then
-    let value ← reifyBody point value provider
+    let value ← reifyBody point value policy provider
     let constructor := if index == 0 then
       ``Morew.Affine.Certified.fst else ``Morew.Affine.Certified.snd
     return ← construct point expression constructor #[value]
   if let .lam name index body info := expression then
     let family ← withLocalDecl name info index fun i => do
-      let certificate ← reifyBody point (body.instantiate1 i) provider
+      let certificate ← reifyBody point (body.instantiate1 i) policy provider
       mkLambdaFVars #[i] certificate
     return ← construct point expression ``Morew.Affine.Certified.pi #[family]
   let head := expression.getAppFn
   let args := expression.getAppArgs
   let name := head.constName?
   if name == some ``Morew.SymmMatrix.toMatrix && args.size == 2 then
-    let value ← reifyBody point args[1]! provider
+    let value ← reifyBody point args[1]! policy provider
     return ← construct point expression ``Morew.Affine.Certified.ofSymmMatrix #[value] (some 1)
   if name == some ``Subtype.val && args.size == 3 then
     if (← Expr.symmetricMatrixDimension? (← inferType args[2]!)).isSome then
-      let value ← reifyBody point args[2]! provider
+      let value ← reifyBody point args[2]! policy provider
       return ← construct point expression ``Morew.Affine.Certified.ofSymmMatrix #[value]
   if name == some ``Morew.SymmMatrix.ofMatrix && args.size == 3 then
-    let value ← reifyBody point args[1]! provider
+    let value ← reifyBody point args[1]! policy provider
     let proof ← mkLambdaFVars #[point] args[2]!
     unless ← Evidence.complete proof do
       reject args[2]! "the symmetry proof contains unresolved metavariables or placeholders"
@@ -230,66 +245,66 @@ private partial def reifyBody (point expression : Expr) (provider : EvidenceProv
   if name == some ``Matrix.fromBlocksFin && args.size == 6 then
     let mut blocks := #[]
     for block in args[2:] do
-      blocks := blocks.push (← reifyBody point block provider)
+      blocks := blocks.push (← reifyBody point block policy provider)
     return ← construct point expression ``Morew.Affine.Certified.fromBlocksFin blocks (some 4)
   if name == some ``DFunLike.coe && args.size == 6 then
-    let operation ← Expr.reduceStructure args[4]!
+    let operation ← policy.reduce point args[4]! false
     if operation.isAppOfArity ``Matrix.of 3 then
-      let value ← reifyBody point args[5]! provider
+      let value ← reifyBody point args[5]! policy provider
       return ← construct point expression ``Morew.Affine.Certified.matrixOf #[value] (some 1)
     if operation.isAppOfArity ``Matrix.reindex 7 then
       let opArgs := operation.getAppArgs
       for index in #[opArgs[5]!, opArgs[6]!] do
         if ← Expr.depends point index then
           reject index "the matrix reindexing depends on an optimization variable"
-      let value ← reifyBody point args[5]! provider
+      let value ← reifyBody point args[5]! policy provider
       return ← construct point expression ``Morew.Affine.Certified.reindex
         #[opArgs[5]!, opArgs[6]!, value] (some 1)
   if name == some ``Matrix.transpose && args.size == 4 then
-    let value ← reifyBody point args[3]! provider
+    let value ← reifyBody point args[3]! policy provider
     return ← construct point expression ``Morew.Affine.Certified.transpose #[value] (some 1)
   if name == some ``Matrix.diagonal && args.size == 5 then
     return ← withIndexInstance point args[2]! do
-      let value ← reifyBody point args[4]! provider
+      let value ← reifyBody point args[4]! policy provider
       return ← construct point expression ``Morew.Affine.Certified.diagonal #[value] (some 1)
   if name == some ``Matrix.trace && args.size == 5 then
     return ← withIndexInstance point args[2]! do
-      let value ← reifyBody point args[4]! provider
+      let value ← reifyBody point args[4]! policy provider
       return ← construct point expression ``Morew.Affine.Certified.trace #[value] (some 1)
   if name == some ``Morew.LowerTriangularEntries.toMatrix && args.size == 2 then
-    let value ← reifyBody point args[1]! provider
+    let value ← reifyBody point args[1]! policy provider
     return ← construct point expression ``Morew.Affine.Certified.lowerTriangularMatrix
       #[value] (some 1)
   if name == some ``Matrix.submatrix && args.size == 8 then
     for index in #[args[6]!, args[7]!] do
       if ← Expr.depends point index then
         reject index "the matrix index map depends on an optimization variable"
-    let value ← reifyBody point args[5]! provider
+    let value ← reifyBody point args[5]! policy provider
     return ← construct point expression ``Morew.Affine.Certified.submatrix
       #[value, args[6]!, args[7]!] (some 3)
   if name == some ``Matrix.fromBlocks && args.size == 9 then
     let mut blocks := #[]
     for block in args[5:] do
-      blocks := blocks.push (← reifyBody point block provider)
+      blocks := blocks.push (← reifyBody point block policy provider)
     return ← construct point expression ``Morew.Affine.Certified.fromBlocks blocks (some 4)
   if name == some ``WithLp.toLp && args.size == 3 then
     if (← Expr.euclideanDimension? type).isSome then
-      let value ← reifyBody point args[2]! provider
+      let value ← reifyBody point args[2]! policy provider
       return ← construct point expression ``Morew.Affine.Certified.toEuclidean #[value]
   if name == some ``WithLp.ofLp && args.size == 3 then
     if (← Expr.euclideanDimension? (← inferType args[2]!)).isSome then
-      let value ← reifyBody point args[2]! provider
+      let value ← reifyBody point args[2]! policy provider
       return ← construct point expression ``Morew.Affine.Certified.ofEuclidean #[value]
   if name == some ``HAdd.hAdd && args.size == 6 then
-    let left ← reifyBody point args[4]! provider
-    let right ← reifyBody point args[5]! provider
+    let left ← reifyBody point args[4]! policy provider
+    let right ← reifyBody point args[5]! policy provider
     return ← construct point expression ``Morew.Affine.Certified.add #[left, right] (some 2)
   if name == some ``HSub.hSub && args.size == 6 then
-    let left ← reifyBody point args[4]! provider
-    let right ← reifyBody point args[5]! provider
+    let left ← reifyBody point args[4]! policy provider
+    let right ← reifyBody point args[5]! policy provider
     return ← construct point expression ``Morew.Affine.Certified.sub #[left, right] (some 2)
   if name == some ``Neg.neg && args.size == 3 then
-    let value ← reifyBody point args[2]! provider
+    let value ← reifyBody point args[2]! policy provider
     return ← construct point expression ``Morew.Affine.Certified.neg #[value] (some 1)
   if name == some ``HMul.hMul && args.size == 6 then
     let left := args[4]!
@@ -297,37 +312,37 @@ private partial def reifyBody (point expression : Expr) (provider : EvidenceProv
     if let some index ← matrixIndexInstance? args[3]! then
       return ← withIndexInstance point index do
         if !(← Expr.depends point left) then
-          let rightMap ← reifyBody point right provider
+          let rightMap ← reifyBody point right policy provider
           return ← construct point expression ``Morew.Affine.Certified.matrixMulConstLeft
             #[left, rightMap] (some 2)
         if !(← Expr.depends point right) then
-          let leftMap ← reifyBody point left provider
+          let leftMap ← reifyBody point left policy provider
           return ← construct point expression ``Morew.Affine.Certified.matrixMulConstRight
             #[leftMap, right] (some 2)
-        discard <| reifyBody point left provider
-        discard <| reifyBody point right provider
+        discard <| reifyBody point left policy provider
+        discard <| reifyBody point right policy provider
         reject expression "both matrix factors of multiplication depend on optimization variables"
     if !(← Expr.depends point left) then
-      let rightMap ← reifyBody point right provider
+      let rightMap ← reifyBody point right policy provider
       return ← construct point expression ``Morew.Affine.Certified.mulConstLeft
         #[left, rightMap] (some 2)
     if !(← Expr.depends point right) then
-      let leftMap ← reifyBody point left provider
+      let leftMap ← reifyBody point left policy provider
       return ← construct point expression ``Morew.Affine.Certified.mulConstRight
         #[leftMap, right] (some 2)
-    discard <| reifyBody point left provider
-    discard <| reifyBody point right provider
+    discard <| reifyBody point left policy provider
+    discard <| reifyBody point right policy provider
     reject expression "both factors of multiplication depend on optimization variables"
   if name == some ``HSMul.hSMul && args.size == 6 then
     let coefficient := args[4]!
     if ← Expr.depends point coefficient then
       if !(← Expr.depends point args[5]!) &&
           (← isDefEq (← inferType coefficient) (mkConst ``Real)) then
-        let scalar ← reifyBody point coefficient provider
+        let scalar ← reifyBody point coefficient policy provider
         return ← construct point expression ``Morew.Affine.Certified.smulConst
           #[scalar, args[5]!] (some 2)
       reject coefficient "the scalar coefficient depends on an optimization variable"
-    let value ← reifyBody point args[5]! provider
+    let value ← reifyBody point args[5]! policy provider
     let scalarType ← inferType coefficient
     let constructor ← if ← isDefEq scalarType (mkConst ``Real) then
         pure ``Morew.Affine.Certified.realSMul
@@ -336,23 +351,23 @@ private partial def reifyBody (point expression : Expr) (provider : EvidenceProv
       else reject coefficient "only real and natural scalar coefficients are supported"
     return ← construct point expression constructor #[coefficient, value] (some 2)
   if name == some ``HDiv.hDiv && args.size == 6 then
-    let numerator ← reifyBody point args[4]! provider
+    let numerator ← reifyBody point args[4]! policy provider
     let proof ← nonzeroProof point args[5]! provider
     return ← construct point expression ``Morew.Affine.Certified.divConst
       #[numerator, args[5]!, proof] (some 2)
   if name == some ``Real.rpow && args.size == 2 then
-    let exponent ← Expr.reduceStructure args[1]!
+    let exponent ← policy.reduce point args[1]! false
     unless ← Expr.depends point exponent do
       if ← isDefEq exponent q((0 : ℝ)) then
         let source ← mkLambdaFVars #[point] args[0]!
         return ← construct point expression ``Morew.Affine.Certified.rpowZeroSource
           #[source] (some 2)
       if ← isDefEq exponent q((1 : ℝ)) then
-        let base ← reifyBody point args[0]! provider
+        let base ← reifyBody point args[0]! policy provider
         return ← construct point expression ``Morew.Affine.Certified.rpowOne #[base] (some 2)
     reject expression "a decision-dependent real power is supported only with exponent 0 or 1"
   if name == some ``HPow.hPow && args.size == 6 then
-    let exponent ← Expr.reduceStructure args[5]!
+    let exponent ← policy.reduce point args[5]! false
     if ← isDefEq (← inferType exponent) q(ℝ) then
       unless ← Expr.depends point exponent do
         if ← isDefEq exponent q((0 : ℝ)) then
@@ -360,7 +375,7 @@ private partial def reifyBody (point expression : Expr) (provider : EvidenceProv
           return ← construct point expression ``Morew.Affine.Certified.rpowNotationZeroSource
             #[source] (some 2)
         if ← isDefEq exponent q((1 : ℝ)) then
-          let base ← reifyBody point args[4]! provider
+          let base ← reifyBody point args[4]! policy provider
           return ← construct point expression ``Morew.Affine.Certified.rpowNotationOne #[base] (some 2)
       reject expression "a decision-dependent real power is supported only with exponent 0 or 1"
     if ← isDefEq (← inferType exponent) (mkConst ``Nat) then
@@ -369,23 +384,23 @@ private partial def reifyBody (point expression : Expr) (provider : EvidenceProv
         return ← construct point expression ``Morew.Affine.Certified.powZeroSource
           #[source] (some 2)
       if (← getNatValue? exponent) == some 1 then
-        let base ← reifyBody point args[4]! provider
+        let base ← reifyBody point args[4]! policy provider
         return ← construct point expression ``Morew.Affine.Certified.powOne #[base] (some 2)
     reject expression "a decision-dependent power is supported only with natural exponent 0 or 1"
   if name == some ``Prod.mk && args.size == 4 then
-    let left ← reifyBody point args[2]! provider
-    let right ← reifyBody point args[3]! provider
+    let left ← reifyBody point args[2]! policy provider
+    let right ← reifyBody point args[3]! policy provider
     return ← construct point expression ``Morew.Affine.Certified.pair #[left, right]
   if name == some ``Matrix.vecCons && args.size == 4 then
-    let first ← reifyBody point args[2]! provider
-    let rest ← reifyBody point args[3]! provider
+    let first ← reifyBody point args[2]! policy provider
+    let rest ← reifyBody point args[3]! policy provider
     return ← construct point expression ``Morew.Affine.Certified.vecCons #[first, rest]
   if name == some ``Finset.sum && args.size == 5 then
     let set := args[3]!
     if ← Expr.depends point set then
       reject set "the finite sum's index set depends on an optimization variable"
     let family ← withLocalDeclD `i args[0]! fun i => do
-      let certificate ← reifyBody point (mkApp args[4]! i) provider
+      let certificate ← reifyBody point (mkApp args[4]! i) policy provider
       mkLambdaFVars #[i] certificate
     return ← construct point expression ``Morew.Affine.Certified.sum #[set, family] (some 2)
   if name == some ``dotProduct && args.size == 7 then
@@ -393,15 +408,15 @@ private partial def reifyBody (point expression : Expr) (provider : EvidenceProv
       let left := args[5]!
       let right := args[6]!
       if !(← Expr.depends point left) then
-        let rightMap ← reifyBody point right provider
+        let rightMap ← reifyBody point right policy provider
         return ← construct point expression ``Morew.Affine.Certified.dotConstLeft
           #[left, rightMap] (some 2)
       if !(← Expr.depends point right) then
-        let leftMap ← reifyBody point left provider
+        let leftMap ← reifyBody point left policy provider
         return ← construct point expression ``Morew.Affine.Certified.dotConstRight
           #[leftMap, right] (some 2)
-      discard <| reifyBody point left provider
-      discard <| reifyBody point right provider
+      discard <| reifyBody point left policy provider
+      discard <| reifyBody point right policy provider
       reject expression "both dot-product factors depend on optimization variables"
   if (name == some ``Matrix.mulVec || name == some ``Matrix.vecMul) && args.size == 7 then
     return ← withIndexInstance point args[4]! do
@@ -409,9 +424,9 @@ private partial def reifyBody (point expression : Expr) (provider : EvidenceProv
       let vector := if name == some ``Matrix.mulVec then args[6]! else args[5]!
       if ← Expr.depends point matrix then
         -- Diagnose an unsupported entry first, then the coefficient's dependence.
-        discard <| reifyBody point matrix provider
+        discard <| reifyBody point matrix policy provider
         reject matrix "the coefficient matrix depends on an optimization variable"
-      let vectorMap ← reifyBody point vector provider
+      let vectorMap ← reifyBody point vector policy provider
       if name == some ``Matrix.mulVec then
         return ← construct point expression ``Morew.Affine.Certified.mulVec
           #[matrix, vectorMap] (some 2)
@@ -423,15 +438,15 @@ private partial def reifyBody (point expression : Expr) (provider : EvidenceProv
     if vectorType.isForall && (← Expr.isSupportedSpace vectorType) then
       if ← Expr.depends point index then
         reject index "the vector index depends on an optimization variable"
-      let vectorMap ← reifyBody point vector provider
+      let vectorMap ← reifyBody point vector policy provider
       return ← construct point expression ``Morew.Affine.Certified.eval #[vectorMap, index]
   -- Prefer a failing inner operand to its enclosing unsupported application.
   for argument in args do
     if (← Expr.depends point argument) && (← Expr.isSupportedSpace (← inferType argument)) then
-      discard <| reifyBody point argument provider
+      discard <| reifyBody point argument policy provider
   reject expression "unsupported function, coercion, or nonlinear operation"
 
-private def reifyCore (source : Expr) (provider : EvidenceProvider)
+private def reifyCore (source : Expr) (policy : ReductionPolicy) (provider : EvidenceProvider)
     (original? : Option Expr := none) : ReifyM AffineResult := do
   let source ← instantiateMVars source
   if (← Expr.inspectLocals source none).2 then
@@ -444,13 +459,16 @@ private def reifyCore (source : Expr) (provider : EvidenceProvider)
   if codomain.hasLooseBVars then
     reject source "dependent result types are not supported"
   let original := original?.getD source
-  let instances ← Expr.sourceFiniteInstances source
-  let originalInstances ← if original?.isSome then Expr.sourceFiniteInstances original else pure #[]
+  let instances ← policy.finiteInstances source
+  let originalInstances ← if original?.isSome then policy.finiteInstances original else pure #[]
   let certificate ← withFiniteInstances (instances ++ originalInstances).toList do
     unless ← Expr.isSupportedSpace domain do
       reject source m!"unsupported decision space {domain}"
     withLocalDeclD `point domain fun point => do
-      reifyBody point (mkApp source point) provider
+      let body := match source.consumeMData with
+        | .lam _ _ body _ => body.instantiate1 point
+        | _ => mkApp source point
+      reifyBody point body policy provider
   let map ← mkProjection certificate `map
   let equality ← mkProjection certificate `correct
   let map ← instantiateMVars map
@@ -466,13 +484,27 @@ private def reifyCore (source : Expr) (provider : EvidenceProvider)
   checkWithKernel equality
   return { map, pointwiseEquality := equality }
 
+/-- Recognize a typed affine function using the caller's source reduction policy.
+This entry point performs no helper-expansion fallback. Certificates refer to the
+supplied function and recognition isolates its metavariable state. -/
+def reifyAffineWith (source : Expr) (policy : ReductionPolicy)
+    (provider : EvidenceProvider := {}) : MetaM (Except Expr.Error AffineResult) :=
+  State.withIsolatedMVars do
+    try
+      (reifyCore source policy provider).run
+    catch exception =>
+      return .error {
+        expression := source
+        reason := ← addMessageContext exception.toMessageData
+      }
+
 /-- Construct an affine map for a typed function in an isolated metavariable context.
 Try direct recognition before bounded helper expansion. Nonzero evidence uses local
 hypotheses, then the optional provider, then bounded numeral/rational evaluation. -/
 def reifyAffine (source : Expr) (provider : EvidenceProvider := {}) :
     MetaM (Except Expr.Error AffineResult) := State.withIsolatedMVars do
   try
-    let direct ← State.withIsolatedMVars <| (reifyCore source provider).run
+    let direct ← State.withIsolatedMVars <| (reifyCore source {} provider).run
     if let .ok result := direct then return .ok result
     unless ← Expansion.enabled do return direct
     -- Reject unresolved inputs before expansion can discard their arguments.
@@ -480,7 +512,7 @@ def reifyAffine (source : Expr) (provider : EvidenceProvider := {}) :
     let prepared ← Expansion.prepare source
       (fun expression preserve => Expr.reduceStructure expression preserve)
     if prepared.expansions == 0 then return direct
-    match ← (reifyCore prepared.expression provider (some source)).run with
+    match ← (reifyCore prepared.expression {} provider (some source)).run with
     | .ok result => return .ok result
     | .error error => return .error { error with
         reason := ← addMessageContext

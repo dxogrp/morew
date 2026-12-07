@@ -90,6 +90,105 @@ private meta def assertLimit (term : TSyntax `term) (kind : String)
       unless message.contains "limit" && message.contains kind do
         throwError "expected an expansion-{kind} limit diagnostic, got: {message}"
 
+/-! Direct recognition uses the caller's reduction and finite-instance policies. -/
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let policy : ReductionPolicy := {
+    reduce := fun _ expression preserveLets => do
+      if expression.getAppFn.isLambda then throwError "source beta reduction disabled"
+      Morew.Elab.Expr.reduceStructure expression preserveLets
+  }
+  let identity ← elaborate (← `(fun x : ℝ => x))
+  match ← reifyAffineWith identity policy with
+  | .ok result => checkResult identity result
+  | .error error => throwError "opening the decision binder used source reduction: {error.reason}"
+  let inner ← elaborate (← `(fun y : ℝ => y + y))
+  let source ← withLocalDeclD `x (mkConst ``Real) fun x =>
+    mkLambdaFVars #[x] (mkApp inner x)
+  if (← reifyAffineWith source policy).isOk then
+    throwError "opening the decision binder also reduced an inner source application"
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let source ← elaborate (← `(fun x : ℝ => x + cost 2 1 x))
+  if (← reifyAffineWith source {}).isOk then
+    throwError "direct recognition expanded a helper without a caller reduction"
+  let visited ← IO.mkRef false
+  let policy : ReductionPolicy := {
+    reduce := fun point expression preserveLets => do
+      let expression ← Morew.Elab.Expr.reduceStructure expression preserveLets
+      if expression.isAppOfArity ``cost 3 then
+        unless ← Morew.Elab.Expr.depends point expression do
+          throwError "the reduction policy received the wrong decision point"
+        visited.set true
+        let some expanded ← unfoldDefinition? expression
+          | throwError "the helper did not unfold"
+        return ← Morew.Elab.Expr.reduceStructure expanded preserveLets
+      return expression
+  }
+  match ← reifyAffineWith source policy with
+  | .ok result => checkResult source result
+  | .error error => throwError "caller-controlled reduction failed: {error.reason}"
+  unless ← visited.get do
+    throwError "recognition bypassed the caller's nested source reduction"
+  let blocked : ReductionPolicy := { policy with
+    reduce := fun point expression preserveLets => do
+      let expression ← Morew.Elab.Expr.reduceStructure expression preserveLets
+      if expression.isAppOfArity ``cost 3 then
+        throwError "caller reduction stopped"
+      policy.reduce point expression preserveLets
+  }
+  if (← reifyAffineWith source blocked).isOk then
+    throwError "recognition recovered from the caller's reduction failure"
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let expression ← elaborate (← `(fun c : ℝ => fun (hc : 0 < c) => fun x : ℝ =>
+    let y := x + 1
+    let _h : c ≠ 0 := ne_of_gt hc
+    y / c))
+  lambdaBoundedTelescope expression 2 fun _ source => do
+    let substituted ← IO.mkRef false
+    let policy : ReductionPolicy := {
+      substituteLet := fun point _ value body => do
+        unless ← Morew.Elab.Expr.depends point value do
+          throwError "recognition substituted an independent let through the dependent-let policy"
+        substituted.set true
+        pure (body.instantiate1 value)
+    }
+    match ← reifyAffineWith source policy with
+    | .ok result => checkResult source result
+    | .error error => throwError "caller-controlled let substitution failed: {error.reason}"
+    unless ← substituted.get do
+      throwError "recognition bypassed the caller's dependent-let substitution"
+    let blocked : ReductionPolicy := { policy with
+      substituteLet := fun _ _ _ _ => throwError "caller substitution stopped"
+    }
+    if (← reifyAffineWith source blocked).isOk then
+      throwError "recognition bypassed the caller's dependent-let rejection"
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let expression ← elaborate (← `(fun (ι : Type) (h : Finite ι ∧ True) (i : ι) =>
+    fun x : ι → ℝ =>
+      let _finiteEvidence : Finite ι := h.1
+      x i + 1))
+  lambdaBoundedTelescope expression 3 fun parameters source => do
+    let empty : ReductionPolicy := { finiteInstances := fun _ => pure #[] }
+    if (← reifyAffineWith source empty).isOk then
+      throwError "recognition discovered finite instances outside the supplied policy"
+    let supplied : ReductionPolicy := {
+      finiteInstances := fun _ => return #[← mkAppM ``And.left #[parameters[1]!]]
+    }
+    match ← reifyAffineWith source supplied with
+    | .ok result => checkResult source result
+    | .error error => throwError "supplied finite instance was rejected: {error.reason}"
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let source ← elaborate (← `(fun x : ℝ => x + 1))
+  let changedSource : ReductionPolicy := {
+    reduce := fun point _ _ => pure point
+  }
+  if (← reifyAffineWith source changedSource).isOk then
+    throwError "recognition certified a reduction that changed the original function"
+
 set_option morew.affine.maxExpansionDepth 0 in
 run_cmd Lean.Elab.Command.liftTermElabM do
   assertAffine (← `(fun x : ℝ => 2 * x + 1))

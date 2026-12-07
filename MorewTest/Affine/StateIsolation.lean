@@ -28,6 +28,7 @@ private noncomputable def quotientHelper (c x : ℝ) : ℝ := x / c
 
 private meta inductive EntryPoint where
   | affine
+  | affineWith
   | row
   | objective
   deriving Repr
@@ -37,6 +38,9 @@ private meta def recognize (entry : EntryPoint) (source : Expr) (provider : Affi
   match entry with
   | .affine =>
     return (← Affine.reifyAffine source provider).map fun result =>
+      #[result.map, result.pointwiseEquality]
+  | .affineWith =>
+    return (← Affine.reifyAffineWith source {} provider).map fun result =>
       #[result.map, result.pointwiseEquality]
   | .row =>
     return (← Cone.normalizeRow source provider).map fun result =>
@@ -162,11 +166,13 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     fun x : ℝ => x / c ≤ x * x)
   -- Start with failures so no cached successful proof predates these calls.
   checkFailure .affine nonlinear
+  checkFailure .affineWith nonlinear
   checkFailure .row nonlinearRow
   checkFailure .objective nonlinear
   let affine ← `(fun c : ℝ => fun (_ : c ≠ 0 ∧ True) => fun x : ℝ => x / c)
   let row ← `(fun c : ℝ => fun (_ : c ≠ 0 ∧ True) => fun x : ℝ => x / c ≤ 1)
   checkSuccess .affine affine
+  checkSuccess .affineWith affine false
   -- Fresh declarations exercise each outer adapter's retention of nested
   -- recognizer environment changes.
   checkSuccess .row row false
