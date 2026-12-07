@@ -49,6 +49,56 @@ private noncomputable def finiteHelper {ι : Type} (e : Fin 2 ≃ ι) (x : ι �
   letI := Fintype.ofEquiv (Fin 2) e
   ∑ i, (x i) ^ 2
 
+-- Failed alternatives retain resource charges, including cached helper occurrences.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => squareHelper x))
+  lambdaTelescope source fun _ body => do
+    let bounds : Morew.Elab.Expansion.Config := {
+      depth := 2, steps := 1, nodes := 10000
+      depthOption := `morew.dcp.maxExpansionDepth
+      stepsOption := `morew.dcp.maxExpansionSteps
+      nodesOption := `morew.dcp.maxExpansionNodes
+      label := "DCP" }
+    let session ← IO.mkRef ({} : Morew.Elab.Expansion.Session)
+    let result ← Morew.Elab.State.withIsolatedMVars do
+      Morew.Elab.Expansion.runWithSession (do
+        discard <| Morew.Elab.Expansion.unfoldHead? bounds body 0
+        Morew.Elab.Expansion.unfoldHead? bounds body 0) session
+    unless result matches .error _ do throwError "expected shared occurrence exhaustion"
+    let consumed ← session.get
+    unless consumed.steps == 1 && consumed.nodes > 0 do
+      throwError "failure restored consumed expansion resources"
+    let result ← Morew.Elab.Expansion.runWithSession
+      (Morew.Elab.Expansion.unfoldHead? { bounds with steps := 2 } body 0) session
+    unless result matches .ok (some _) do throwError "expected cached helper expansion"
+    let consumedAgain ← session.get
+    unless consumedAgain.steps == 2 && consumedAgain.nodes == 2 * consumed.nodes do
+      throwError "cached expansion did not incur its occurrence and size costs"
+
+-- Metadata inspection closes independent lets and never opens a named helper.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (←
+    `(fun (ι : Type) (e : Fin 2 ≃ ι) (x : ι → ℝ) =>
+      letI := Fintype.ofEquiv (Fin 2) e
+      ∑ i, (x i) ^ 2))
+  lambdaBoundedTelescope source 2 fun parameters source => do
+    let instances ← Morew.Elab.Expr.sourceFiniteInstancesSyntax source
+    let expected ← mkAppM ``Finite #[parameters[0]!]
+    let mut found := false
+    for inst in instances do
+      checkWithKernel inst
+      if ← isDefEq (← inferType inst) expected then found := true
+    unless found do throwError "independent finite evidence was not collected"
+    let helper := mkAppN (Lean.mkConst ``finiteHelper) parameters
+    unless (← Morew.Elab.Expr.sourceFiniteInstancesSyntax helper).isEmpty do
+      throwError "metadata discovery unfolded a named helper"
+  let boundEvidence ← MorewTest.Affine.elaborate (←
+    `(fun x : ℕ → ℝ => fun i : Empty =>
+      let finiteEvidence : Finite ℕ := Empty.elim i
+      x 0))
+  unless (← Morew.Elab.Expr.sourceFiniteInstancesSyntax boundEvidence).isEmpty do
+    throwError "binder-dependent finite evidence escaped its scope"
+
 run_elab do
   assertDCP (← `(fun (ι : Type) (e : Fin 2 ≃ ι) (x : ι → ℝ) => finiteHelper e x))
     .convex 2
@@ -151,7 +201,7 @@ run_elab do
     let domain ← univDomain source
     check source domain .convex false (some { maxExpansionNodes := 400 })
     check source domain .convex true (some { maxExpansionNodes := 10000 })
-  -- Preparing the affine source retains native vector operations and their exact certificates.
+  -- The affine reduction policy retains native vector operations and their exact certificates.
   let source ← MorewTest.Affine.elaborate (← `(fun x : Fin 2 → ℝ => dotDuplicate (x + x + x + x)))
   check source (← univDomain source) .affine true (some { maxExpansionNodes := 10000 })
 

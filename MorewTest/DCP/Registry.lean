@@ -121,6 +121,31 @@ run_elab do
     let .error _ ← Match.certificate (Lean.mkConst ``alternate) point body (fun _ => pure none)
       | throwError "a parameterized declaration was accepted as a complete atom certificate"
 
+-- Captured operands stay available for the caller's reduction policy.
+run_elab do
+  let duplicated ← elaborateUnchecked (← `(fun y : ℝ => y + y))
+  let coefficient ← elaborateUnchecked (← `((2 : ℝ)))
+  let certificate ← elaborateUnchecked (← `(alternate 2))
+  withLocalDeclD `point (mkConst ``Real) fun point => do
+    let operand := mkApp duplicated point
+    let body ← mkAppM ``shiftedExp #[coefficient, operand]
+    let visited ← IO.mkRef false
+    let reduceSource := fun actual => do
+      visited.set true
+      if actual == operand then throwError "the captured operand was reduced during matching"
+      Morew.Elab.Rewrite.Registry.structural actual
+    let .ok result ← Match.declaration ``shifted point body (fun _ => pure none) 4096 reduceSource
+      | throwError "matching did not preserve the source operand"
+    unless (← visited.get) && result.argument == operand do
+      throwError "matching did not use the source reduction policy or retain its operand"
+    checkWithKernel result.atom
+    checkWithKernel result.argument
+    let failReduction : Expr → MetaM Expr := fun _ => throwError "source reduction stopped"
+    let .error _ ← Match.declaration ``shifted point body (fun _ => pure none) 4096 failReduction
+      | throwError "declaration matching ignored source reduction failure"
+    let .error _ ← Match.certificate certificate point body (fun _ => pure none) 4096 failReduction
+      | throwError "certificate matching ignored source reduction failure"
+
 run_elab do
   let source ← elaborateUnchecked (← `(fun x : ℝ => x ^ 2 + Real.exp x))
   withLocalDeclD `point (Lean.mkConst ``Real) fun point => do

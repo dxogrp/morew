@@ -59,6 +59,7 @@ public import Morew.Elab.DCP.Atoms
 public import Morew.Elab.DCP.Check
 public import Morew.Elab.DCP.Evidence
 public import Morew.Elab.DCP.Match
+public import Morew.Elab.DCP.Reduction
 public import Morew.Elab.DCP.Registry
 public import Morew.Elab.Evidence
 public import Morew.Elab.Evidence.Sign
@@ -79,6 +80,7 @@ public import Morew.Elab.QuadConic.Expansion
 public import Morew.Elab.QuadConic.Form
 public import Morew.Elab.QuadConic.Objective
 public import Morew.Elab.QuadConic.Terminal
+public import Morew.Elab.RealOrder
 public import Morew.Elab.Reformulation.Basic.Derive
 public import Morew.Elab.Reformulation.Basic.ObjectiveBound
 public import Morew.Elab.Reformulation.Basic.Occurrence

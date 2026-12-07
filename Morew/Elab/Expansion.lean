@@ -78,6 +78,12 @@ def run (action : ExpandM α) (state : Session := {}) :
     MetaM (Except LimitError (α × Session)) :=
   (action.run state).run
 
+/-- Run against persistent accounting. Failed alternatives retain their consumed resources;
+callers may isolate proof state independently of this session. -/
+def runWithSession (action : ExpandM α) (session : IO.Ref Session) :
+    MetaM (Except LimitError α) :=
+  (action session).run
+
 /-- One helper expansion, including its actual application for diagnostics. -/
 structure Step where
   /-- Expression after opening one eligible helper head. -/
@@ -228,6 +234,7 @@ def unfoldHead? (config : Config) (expression : Expr) (depth : Nat) :
 
 -- Charge higher-order beta substitutions exposed by helper unfolding.
 /-- Reduce expressions exposed by helper expansion, charging substitutions before construction.
+Before the first helper unfolding, native structural reduction is uncharged.
 Preserve lets and named `Problem` definitions. Apply the supplied structural reduction
 first; callers visit operands of standard operations separately. -/
 partial def reduceChecked (source : Expr) (reduce : Expr → Bool → MetaM Expr)
