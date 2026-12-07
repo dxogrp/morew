@@ -49,6 +49,10 @@ private partial def matchValue (expected actual : Expr) : MetaM Unit := do
     unless ← isDefEq expected actual do
       throwError "atom argument does not match {actual}"
     return
+  if (← getNatValue? expected).isSome then
+    unless ← isDefEq expected actual do
+      throwError "atom numeral does not match {actual}"
+    return
   let type ← inferType expected
   if (← isProp type) || ((← isType expected) && !(← isProp expected)) ||
       (← isClass? type).isSome then

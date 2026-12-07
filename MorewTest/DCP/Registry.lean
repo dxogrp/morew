@@ -67,6 +67,8 @@ private meta def checkMatch (source expectedArgument : TSyntax `term) (name : Na
         throwError "atom matching changed the source function"
     assertMVarCountersUnchanged before "atom matching changed caller metavariables"
 
+private def squareExponent : Nat := 2
+
 run_elab do
   checkMatch (← `(fun x : ℝ => shiftedExp 2 (x + 1)))
     (← `(fun x : ℝ => x + 1)) ``shifted
@@ -84,11 +86,20 @@ run_elab do
     (← `(fun x : ℝ => x)) ``withPremise false
   checkMatch (← `(fun x : ℝ => (x + 1) ^ 2))
     (← `(fun x : ℝ => x + 1)) ``Morew.DCP.Atoms.square
+  checkMatch (← `(fun x : ℝ => (x + 1) ^ squareExponent))
+    (← `(fun x : ℝ => x + 1)) ``Morew.DCP.Atoms.square
+  checkMatch (← `(fun x : ℝ => (x + 1) ^ (1 + 1 : Nat)))
+    (← `(fun x : ℝ => x + 1)) ``Morew.DCP.Atoms.square
+  checkMatch (← `(fun x : ℝ => (x + 1) ^ (1 + 2 : Nat)))
+    (← `(fun x : ℝ => x + 1)) ``Morew.DCP.Atoms.square false
   checkMatch (← `(fun x : ℝ => max (x ^ 2) (Real.exp x)))
     (← `(fun x : ℝ => ![x ^ 2, Real.exp x])) ``Morew.DCP.Atoms.maximum
   checkMatch (← `(fun x : ℝ =>
     letI : HPow ℝ ℕ ℝ := ⟨fun _ _ => 0⟩
     x ^ (2 : ℕ))) (← `(fun x : ℝ => x)) ``Morew.DCP.Atoms.square false
+  checkMatch (← `(fun x : ℝ =>
+    letI : HPow ℝ ℕ ℝ := ⟨fun _ _ => 0⟩
+    x ^ squareExponent)) (← `(fun x : ℝ => x)) ``Morew.DCP.Atoms.square false
   checkMatch (← `(fun x : ℝ => ‖x‖)) (← `(fun x : ℝ => x)) ``normAtom
   checkMatch (← `(fun x : EuclideanSpace ℝ (Fin 2) => ‖x‖))
     (← `(fun x : EuclideanSpace ℝ (Fin 2) => x)) ``normAtom
