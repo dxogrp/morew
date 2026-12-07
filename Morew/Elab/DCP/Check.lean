@@ -9,6 +9,7 @@ public meta import Morew.Elab.DCP.Match
 public meta import Morew.Elab.DCP.Atoms
 public meta import Morew.Elab.DCP.Evidence
 public meta import Morew.Elab.Affine
+public meta import Morew.Elab.Finite
 public meta import Morew.Elab.DCP.Reduction
 public meta import Morew.Elab.RealOrder
 
@@ -278,22 +279,6 @@ private meta def argsDirections? (relation index : Expr) : MetaM (Option Expr) :
   unless ← Morew.Elab.Evidence.complete directions do return none
   return some directions
 
-private meta def finiteFamily (index motive : Expr) (values : Array Expr) : MetaM Expr := do
-  let rec go (n : Nat) (motive : Expr) (offset : Nat) : MetaM Expr := do
-    match n with
-    | 0 =>
-      withLocalDeclD `i (← mkAppM ``Fin #[mkNatLit 0]) fun i => do
-        mkLambdaFVars #[i] (← mkAppOptM ``Fin.elim0 #[some (mkApp motive i), some i])
-    | n + 1 =>
-      let restMotive ← withLocalDeclD `i (← mkAppM ``Fin #[mkNatLit n]) fun i => do
-        mkLambdaFVars #[i] (mkApp motive (← mkAppM ``Fin.succ #[i]))
-      let rest ← go n restMotive (offset + 1)
-      mkAppOptM ``Fin.cases #[some (mkNatLit n), some motive,
-        some values[offset]!, some rest]
-  let index ← whnf index
-  let some n ← getNatValue? (← whnf index.getAppArgs[0]!) | throwError "expected a concrete finite index"
-  go n motive 0
-
 private meta partial def reify (ctx : Context) (point original : Expr) (required : Curvature)
     (depth : Nat := 0) (selection? : Option AtomSelection := none) : CheckM Result := do
   tick ctx original
@@ -506,7 +491,7 @@ where
           let child ← reify ctx point (mkApp argument i) curvature depth
           values := values.push child.derivation
           facts := facts ++ child.facts
-        return (← finiteFamily index familyType values, facts)
+        return (← mkFiniteFamily familyType values, facts)
 
   arithmetic (ctx : Context) (point body : Expr) (required : Curvature) (depth : Nat) : CheckM Result := do
     if !(← Expr.depends point body) then

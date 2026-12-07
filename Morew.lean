@@ -65,6 +65,7 @@ public import Morew.Elab.Evidence
 public import Morew.Elab.Evidence.Sign
 public import Morew.Elab.Expansion
 public import Morew.Elab.Expr
+public import Morew.Elab.Finite
 public import Morew.Elab.NLP.Domain
 public import Morew.Elab.NLP.Domain.Evidence
 public import Morew.Elab.NLP.Form

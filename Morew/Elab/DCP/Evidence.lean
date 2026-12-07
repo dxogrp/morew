@@ -11,6 +11,7 @@ public import Mathlib.Analysis.Real.Sqrt
 public import Mathlib.Analysis.SpecialFunctions.Log.Basic
 public import Mathlib.Data.Fin.VecNotation
 
+public meta import Morew.Elab.Finite
 public meta import Morew.Elab.RealOrder
 
 /-! Bounded proof search for supplied DCP domains and elementary signs.
@@ -222,20 +223,6 @@ partial def reduceCoordinates (expression : Expr) : MetaM Expr := do
     return ← reduceCoordinates (mkApp args[3]! tailIndex)
   return expression
 
-private def finiteFamily (dimension : Nat) (motive : Expr) (values : Array Expr) : MetaM Expr := do
-  let rec go (n : Nat) (motive : Expr) (offset : Nat) : MetaM Expr := do
-    match n with
-    | 0 =>
-      withLocalDeclD `i (← mkAppM ``Fin #[mkNatLit 0]) fun i => do
-        mkLambdaFVars #[i] (← mkAppOptM ``Fin.elim0 #[some (mkApp motive i), some i])
-    | n + 1 =>
-      let restMotive ← withLocalDeclD `i (← mkAppM ``Fin #[mkNatLit n]) fun i => do
-        mkLambdaFVars #[i] (mkApp motive (← mkAppM ``Fin.succ #[i]))
-      let rest ← go n restMotive (offset + 1)
-      mkAppOptM ``Fin.cases #[some (mkNatLit n), some motive,
-        some values[offset]!, some rest]
-  go dimension motive 0
-
 private def membershipContext : MetaM Simp.Context := do
   let mut theorems : SimpTheorems := {}
   for name in #[``Set.mem_univ, ``Set.mem_setOf_eq, ``Set.mem_inter_iff,
@@ -319,7 +306,7 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
                   | return none
                 values := values.push proof
               let motive := Expr.lam name type body info
-              return some (← finiteFamily dimension motive values) then
+              return some (← mkFiniteFamily motive values) then
             return some proof
   if reduced.isAppOfArity ``Eq 3 then
     let args := reduced.getAppArgs
