@@ -282,12 +282,6 @@ private meta def argsDirections? (relation index : Expr) : MetaM (Option Expr) :
   unless ← Morew.Elab.Evidence.complete directions do return none
   return some directions
 
-private meta def inputCurvature (curvature : Curvature) (direction : Expr) :
-    MetaM (Option Curvature) := do
-  let method := if curvature == .convex then ``Morew.DCP.Monotonicity.convexInput
-    else ``Morew.DCP.Monotonicity.concaveInput
-  readCurvature (← mkAppM method #[direction])
-
 private meta def finiteFamily (index motive : Expr) (values : Array Expr) : MetaM Expr := do
   let rec go (n : Nat) (motive : Expr) (offset : Nat) : MetaM Expr := do
     match n with
@@ -390,6 +384,28 @@ where
         derivation := ← finish ctx point body certificate required
         facts := ← outputFacts ctx point app range : Result }
     if let .ok result := direct then return result
+    let recursiveAffine ← attempt body do
+      let (certificate, facts, range) ← if ← isDefEq app.inputType (mkConst ``Real) then do
+          let child ← reify ctx point app.argument .affine depth
+          let range ← mapsTo ctx point app.argument app.domain child.facts
+          let certificate ← mkAppM ``Morew.DCP.Derivation.compAffineScalar
+            #[app.atom, child.derivation, range]
+          pure (certificate, child.facts, range)
+        else do
+          let .forallE _ index scalar _ ← whnf app.inputType
+            | reject app.argument "unsupported affine argument space"
+          unless !scalar.hasLooseBVars && (← isDefEq scalar (mkConst ``Real)) do
+            reject app.argument "expected a family of real arguments"
+          let (family, facts) ← argumentFamily ctx point app.argument index
+            (fun _ => pure (curvatureExpr .affine)) depth
+          let range ← mapsTo ctx point app.argument app.domain facts
+          let certificate ← mkAppM ``Morew.DCP.Derivation.compAffineArgs
+            #[app.atom, ctx.domain.convexity, family, range]
+          pure (certificate, facts, range)
+      return {
+        derivation := ← finish ctx point body certificate required
+        facts := facts ++ (← outputFacts ctx point app range) : Result }
+    if let .ok result := recursiveAffine then return result
     let app ← if app.curvature != required && (required == .convex || required == .concave) then do
         let some weakening ← weakening? app.curvature required
           | reject body "incompatible atom curvature"
@@ -436,35 +452,10 @@ where
       reject app.argument "expected a family of real arguments"
     let some directions ← argsDirections? relation index
       | reject body "no supported coordinate monotonicity evidence"
-    let familyType ← withLocalDeclD `i index fun i => do
-      let curvature ← mkAppM (if app.curvature == .convex then
+    let (family, facts) ← argumentFamily ctx point app.argument index (fun i =>
+      mkAppM (if app.curvature == .convex then
         ``Morew.DCP.Monotonicity.convexInput else ``Morew.DCP.Monotonicity.concaveInput)
-        #[mkApp directions i]
-      let function ← mkLambdaFVars #[point] (mkApp app.argument i)
-      mkLambdaFVars #[i] (← mkAppM ``Morew.DCP.Derivation #[ctx.domain.domain, curvature, function])
-    let uniform ← attempt body <| withLocalDeclD `i index fun i => do
-      let some curvature ← inputCurvature app.curvature (mkApp directions i)
-        | reject body "coordinate directions require a concrete finite index"
-      let child ← reify ctx point (mkApp app.argument i) curvature depth
-      return (← mkLambdaFVars #[i] child.derivation,
-        ← child.facts.mapM (mkLambdaFVars #[i] ·))
-    let (family, facts) ← match uniform with
-      | .ok result => pure result
-      | .error error =>
-        let indexShape ← whnf index
-        unless indexShape.isAppOfArity ``Fin 1 do throwThe Expr.Error error
-        let some n ← getNatValue? (← whnf indexShape.getAppArgs[0]!) | throwThe Expr.Error error
-        if n > ctx.config.maxSearchSteps then reject body "coordinate family exceeds the search budget"
-        let mut values := #[]
-        let mut facts := #[]
-        for k in [:n] do
-          let i ← mkAppM ``Fin.ofNat #[mkNatLit n, mkNatLit k]
-          let some curvature ← inputCurvature app.curvature (mkApp directions i)
-            | reject body "unresolved coordinate direction"
-          let child ← reify ctx point (mkApp app.argument i) curvature depth
-          values := values.push child.derivation
-          facts := facts ++ child.facts
-        pure (← finiteFamily index familyType values, facts)
+        #[mkApp directions i]) depth
     let range ← mapsTo ctx point app.argument app.domain facts
     let result ← mkAppM (if app.curvature == .convex then
       ``Morew.DCP.Derivation.compArgsConvex else ``Morew.DCP.Derivation.compArgsConcave)
@@ -472,6 +463,36 @@ where
     return {
       derivation := ← finish ctx point body result required
       facts := facts ++ (← outputFacts ctx point app range) }
+
+  argumentFamily (ctx : Context) (point argument index : Expr)
+      (required : Expr → MetaM Expr) (depth : Nat) : CheckM (Expr × Array Expr) := do
+    let familyType ← withLocalDeclD `i index fun i => do
+      let curvature ← required i
+      let function ← mkLambdaFVars #[point] (mkApp argument i)
+      mkLambdaFVars #[i] (← mkAppM ``Morew.DCP.Derivation #[ctx.domain.domain, curvature, function])
+    let uniform ← attempt argument <| withLocalDeclD `i index fun i => do
+      let some curvature ← readCurvature (← required i)
+        | reject argument "coordinate directions require a concrete finite index"
+      let child ← reify ctx point (mkApp argument i) curvature depth
+      return (← mkLambdaFVars #[i] child.derivation,
+        ← child.facts.mapM (mkLambdaFVars #[i] ·))
+    match uniform with
+      | .ok result => return result
+      | .error error =>
+        let indexShape ← whnf index
+        unless indexShape.isAppOfArity ``Fin 1 do throwThe Expr.Error error
+        let some n ← getNatValue? (← whnf indexShape.getAppArgs[0]!) | throwThe Expr.Error error
+        if n > ctx.config.maxSearchSteps then reject argument "coordinate family exceeds the search budget"
+        let mut values := #[]
+        let mut facts := #[]
+        for k in [:n] do
+          let i ← mkAppM ``Fin.ofNat #[mkNatLit n, mkNatLit k]
+          let some curvature ← readCurvature (← required i)
+            | reject argument "unresolved coordinate direction"
+          let child ← reify ctx point (mkApp argument i) curvature depth
+          values := values.push child.derivation
+          facts := facts ++ child.facts
+        return (← finiteFamily index familyType values, facts)
 
   arithmetic (ctx : Context) (point body : Expr) (required : Curvature) (depth : Nat) : CheckM Result := do
     if !(← Expr.depends point body) then

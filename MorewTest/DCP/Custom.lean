@@ -49,6 +49,21 @@ private def one (_ : ℝ) : ℝ := 1
   monotonicity := .increasing (fun _ _ _ _ _ => le_rfl)
   ranges := [{ target := Set.Ioi 0, sound := fun _ _ => zero_lt_one }]
 
+private def twice (x : ℝ) : ℝ := x + x
+
+@[morew_dcp] private def twiceAtom : Atom Set.univ .affine twice where
+  sound := (Curvature.Holds.affineMap (AffineMap.id ℝ ℝ) convex_univ).add
+    (Curvature.Holds.affineMap (AffineMap.id ℝ ℝ) convex_univ)
+
+private def clipped (x : ℝ) : ℝ := max x 0
+
+@[morew_dcp] private def clippedAtom : Atom (Set.Ici 0) .affine clipped where
+  sound := by
+    have affine := Curvature.Holds.affineMap (AffineMap.id ℝ ℝ) (convex_Ici (0 : ℝ))
+    exact ⟨affine.1.congr (fun _ hx => (max_eq_left hx).symm),
+      affine.2.congr (fun _ hx => (max_eq_left hx).symm)⟩
+  ranges := [{ target := Set.Ici 0, sound := fun _ _ => le_max_right _ _ }]
+
 private meta def withoutExpansion (term : TSyntax `term) (required : Curvature)
     (success : Bool := true)
     (selection? : Option Morew.Elab.DCP.AtomSelection := none) : TermElabM Unit := do
@@ -74,6 +89,18 @@ run_elab do
   withoutExpansion (← `(fun x : ℝ => reverse (x ^ 2))) .concave
   withoutExpansion (← `(fun x : ℝ => one (x ^ 2))) .convex
   withoutExpansion (← `(fun x : ℝ => one (-(x ^ 2)))) .concave
+
+-- Registered affine arguments compose without unfolding or monotonicity evidence.
+run_elab do
+  withoutExpansion (← `(fun x : ℝ => (twice x) ^ 2)) .convex
+  withoutExpansion (← `(fun x : ℝ => |twice x|)) .convex
+  withoutExpansion (← `(fun x : ℝ => twice (twice x))) .affine
+  withoutExpansion (← `(fun x : ℝ => one (twice x))) .constant
+  let domain ← `(Set.Ici (0 : ℝ))
+  let convexity ← `(convex_Ici (𝕜 := ℝ) (0 : ℝ))
+  onWithoutExpansion (← `(fun x : ℝ => (clipped x) ^ 2)) domain convexity .convex
+  onWithoutExpansion (← `(fun x : ℝ => clipped (clipped x))) domain convexity .affine
+  withoutExpansion (← `(fun x : ℝ => clipped (clipped x))) .affine false
 
 private def mixed (x : Fin 3 → ℝ) : ℝ := x 0 - x 1 + (x 2) ^ 2
 
@@ -160,6 +187,9 @@ run_elab do
   withoutExpansion
     (← `(fun x : Matrix (Fin 2) (Fin 2) ℝ => ‖x.transpose + x‖)) .convex
   withoutExpansion (← `(fun x : ℝ => ‖![x ^ 2, (0 : ℝ), 0]‖)) .convex false
+  withoutExpansion (← `(fun x : ℝ => ‖![twice x, -(twice x), (0 : ℝ)]‖)) .convex
+  onWithoutExpansion (← `(fun x : ℝ => ‖![clipped x, -(clipped x), (0 : ℝ)]‖))
+    (← `(Set.Ici (0 : ℝ))) (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ))) .convex
 
 private def positiveCap (x : ℝ) : ℝ := 2 - x ^ 2
 

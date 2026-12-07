@@ -19,6 +19,8 @@ private noncomputable def repeatedHelper (x : ℝ) : ℝ := squareHelper x + squ
 private noncomputable def duplicate (x : ℝ) : ℝ := x + x + x + x
 @[irreducible] private noncomputable def sealedHelper (x : ℝ) : ℝ := x ^ 2
 private opaque opaqueHelper (x : ℝ) : ℝ := x ^ 2
+private noncomputable def affineHelper (x : ℝ) : ℝ := x + x
+private noncomputable def nestedAffineHelper (x : ℝ) : ℝ := affineHelper x
 
 private noncomputable def finiteHelper {ι : Type} (e : Fin 2 ≃ ι) (x : ι → ℝ) : ℝ :=
   letI := Fintype.ofEquiv (Fin 2) e
@@ -54,6 +56,21 @@ run_elab do
   let domain ← univDomain source
   check source domain .convex false (some { maxExpansionNodes := 100 })
   check source domain .convex true (some { maxExpansionNodes := 10000 })
+
+run_elab do
+  assertDCP (← `(fun x : ℝ => (affineHelper x) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => |affineHelper x|)) .convex
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (affineHelper x) ^ 2))
+  let domain ← univDomain source
+  check source domain .convex false (some { maxExpansionDepth := 0 })
+  check source domain .convex true (some { maxExpansionDepth := 1 })
+  let nested ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (nestedAffineHelper x) ^ 2))
+  check nested domain .convex false (some { maxExpansionDepth := 1 })
+  check nested domain .convex true (some { maxExpansionDepth := 2 })
+  let repeated ← MorewTest.Affine.elaborate
+    (← `(fun x : ℝ => (affineHelper x) ^ 2 + |affineHelper x|))
+  check repeated domain .convex false (some { maxExpansionSteps := 1 })
+  check repeated domain .convex true (some { maxExpansionSteps := 2 })
 
 private theorem nonnegative {a : ℝ} (h : 0 ≤ a ∨ False) : 0 ≤ a :=
   h.elim id False.elim
