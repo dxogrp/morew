@@ -47,6 +47,24 @@ run_elab do
   assertDCP (← `(fun (a : ℝ) (_ha : 0 ≤ a) (x : ℝ) => a * (x ^ 2))) .convex 2
   assertRejected (← `(fun (a : ℝ) (x : ℝ) => a * (x ^ 2))) .convex 1
 
+-- Zero scaling can use either sign rule according to the operand's curvature.
+run_elab do
+  for term in #[
+      ← `(fun x : ℝ => (0 : ℝ) * (x ^ 2)),
+      ← `(fun x : ℝ => (x ^ 2) * (0 : ℝ)),
+      ← `(fun x : ℝ => (0 : ℝ) • (x ^ 2)),
+      ← `(fun x : ℝ => (x ^ 2) / (0 : ℝ))] do
+    assertDCP term .concave
+  for term in #[
+      ← `(fun x : ℝ => (0 : ℝ) * (-(x ^ 2))),
+      ← `(fun x : ℝ => (-(x ^ 2)) * (0 : ℝ)),
+      ← `(fun x : ℝ => (0 : ℝ) • (-(x ^ 2))),
+      ← `(fun x : ℝ => (-(x ^ 2)) / (0 : ℝ))] do
+    assertDCP term .convex
+  assertDCP (← `(fun (a : ℝ) (_ha : 0 ≤ a) (_ha' : a ≤ 0) (x : ℝ) =>
+    a * (x ^ 2))) .concave 3
+  assertRejected (← `(fun (a : ℝ) (_ha : 0 ≤ a) (x : ℝ) => a * (x ^ 2))) .concave 2
+
 run_elab do
   assertDCP (← `(fun x : Fin 3 → ℝ => ∑ i, (x i) ^ 2)) .convex
   assertDCP (← `(fun x : Fin 0 → ℝ => ∑ i, (x i) ^ 2)) .convex

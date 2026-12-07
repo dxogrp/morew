@@ -622,19 +622,29 @@ where
         else if leftIndependent then args[4]! else args[5]!
       let value := if division || !leftIndependent then args[4]! else args[5]!
       let scalar : Q(ℝ) := if division then q($coefficient⁻¹) else coefficient
-      let positive ← prove ctx q(0 ≤ $scalar)
-      let negative ← if positive.isSome then pure none else prove ctx q($scalar ≤ 0)
-      let (child, result) ← if let some sign := positive.or negative then do
-          let child ← reify ctx point value (if positive.isSome then required else required.neg) depth
-          let result ← mkAppM (if positive.isSome then ``Morew.DCP.Derivation.smulNonneg
-            else ``Morew.DCP.Derivation.smulNonpos) #[child.derivation, scalar, sign]
-          pure (child, result)
-        else do
-          let curvature := if required == .constant then Curvature.constant else .affine
-          let child ← reify ctx point value curvature depth
-          let result ← mkAppM (if required == .constant then ``Morew.DCP.Derivation.smulConstant
-            else ``Morew.DCP.Derivation.smulAffine) #[child.derivation, scalar]
-          pure (child, result)
+      let scaled : CheckM (Result × Expr) := do
+        let mut failure? : Option Expr.Error := none
+        -- Zero has both signs; a failed child check must leave the other rule available.
+        for nonnegative in #[true, false] do
+          let signed ← attempt body do
+            let goal := if nonnegative then q(0 ≤ $scalar) else q($scalar ≤ 0)
+            let some sign ← prove ctx goal | return none
+            let child ← reify ctx point value (if nonnegative then required else required.neg) depth
+            let result ← mkAppM (if nonnegative then ``Morew.DCP.Derivation.smulNonneg
+              else ``Morew.DCP.Derivation.smulNonpos) #[child.derivation, scalar, sign]
+            return some (child, ← instantiateMVars result)
+          match signed with
+          | .ok (some result) => return result
+          | .ok none => pure ()
+          | .error error =>
+            if failure?.isNone then failure? := some error
+        if let some error := failure? then throwThe Expr.Error error
+        let curvature := if required == .constant then Curvature.constant else .affine
+        let child ← reify ctx point value curvature depth
+        let result ← mkAppM (if required == .constant then ``Morew.DCP.Derivation.smulConstant
+          else ``Morew.DCP.Derivation.smulAffine) #[child.derivation, scalar]
+        pure (child, result)
+      let (child, result) ← scaled
       -- Transport multiplication orientation and total division by a fixed scalar.
       let sourceFunction := (← inferType result).getAppArgs.back!
       let equality ← withLocalDeclD `x (← inferType point) fun x => do

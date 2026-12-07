@@ -73,6 +73,14 @@ run_elab do
   assertRejected (← `(fun x : ℝ => sealedHelper x)) .convex
   assertRejected (← `(fun x : ℝ => opaqueHelper x)) .convex
 
+-- Scaling alternatives share expansion accounting and stop after the first success.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (0 : ℝ) * squareHelper x))
+  let domain ← univDomain source
+  check source domain .convex true (some { maxExpansionSteps := 1 })
+  check source domain .concave false (some { maxExpansionSteps := 1 })
+  check source domain .concave true (some { maxExpansionSteps := 2 })
+
 run_elab do
   let source ← MorewTest.Affine.elaborate
     (← `(fun x : ℝ => duplicate (x ^ 2 + x ^ 2 + x ^ 2 + x ^ 2)))
