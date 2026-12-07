@@ -237,11 +237,8 @@ partial def isSupportedSpace (type : Expr) : MetaM Bool := do
   return false
 
 /-- Collect independent `Finite` proofs from source `Finite` and `Fintype` instances.
-Substitute local lets and keep named helpers closed. Preserve operation enumerations.
-The optional reducer controls structural normalization before inspecting an expression. -/
-def sourceFiniteInstances (source : Expr)
-    (reduce : Expr → MetaM Expr := fun expression =>
-      reduceStructure expression (preserveLets := true)) : MetaM (Array Expr) := do
+Substitute local lets and keep named helpers closed. Preserve operation enumerations. -/
+def sourceFiniteInstances (source : Expr) : MetaM (Array Expr) := do
   let mut pending := [source]
   let mut seen : ExprSet := {}
   let mut instances := #[]
@@ -251,7 +248,7 @@ def sourceFiniteInstances (source : Expr)
     seen := seen.insert expression
     let expression ← if expression.hasLooseBVars then
         pure expression.consumeMData.headBeta
-      else reduce expression
+      else reduceStructure expression (preserveLets := true)
     unless expression.hasLooseBVars do
       -- Inspect elaborated instance types, including aliases and coefficient instances.
       let type ← whnf (← inferType expression)
@@ -311,9 +308,7 @@ where
     | _ => pure ()
 
 /-- Collect finite-index evidence from sources in order, keeping its first occurrence. -/
-def collectSourceFiniteInstances (sources : Array Expr)
-    (reduce : Expr → MetaM Expr := fun expression =>
-      reduceStructure expression (preserveLets := true)) : MetaM (List Expr) := do
-  return (← sources.flatMapM (sourceFiniteInstances · reduce)).toList.eraseDups
+def collectSourceFiniteInstances (sources : Array Expr) : MetaM (List Expr) := do
+  return (← sources.flatMapM sourceFiniteInstances).toList.eraseDups
 
 end Morew.Elab.Expr
