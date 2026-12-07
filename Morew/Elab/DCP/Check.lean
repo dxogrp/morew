@@ -214,16 +214,6 @@ private meta def withFiniteInstances (instances : List Expr) (action : CheckM Ex
     mapLetDeclZeta `_dcpFinite (← inferType inst) inst fun _ =>
       withFiniteInstances rest action
 
-private meta def affine (ctx : Context) (source : Expr) : MetaM (Except Expr.Error Expr) :=
-  (withFiniteInstances ctx.finiteInstances do
-    let result ← liftM (m := MetaM) <|
-      withOptions (fun options => options.set `morew.affine.maxExpansionDepth (0 : Nat)) <|
-        Affine.reifyAffine source { nonzeroEvidence? := some (fun goal => prove ctx goal) }
-    match result with
-    | .error error => throwThe Expr.Error error
-    | .ok certificate =>
-      return ← mkAppM ``Morew.Affine.Certified.mk #[certificate.map, certificate.pointwiseEquality]).run
-
 private meta def expandM (ctx : Context) (action : Expansion.ExpandM α) : CheckM α := do
   let state ← ctx.session.get
   match ← Expansion.run action state.expansion with
@@ -233,6 +223,86 @@ private meta def expandM (ctx : Context) (action : Expansion.ExpandM α) : Check
   | .ok (value, expansion) =>
     ctx.session.modify fun state => { state with expansion }
     return value
+
+-- A selected vector coordinate can expose another beta redex from a helper body.
+-- Feed it back through the same accounting before constructing its substitution.
+private meta partial def reduceBody (ctx : Context) (point expression : Expr) : CheckM Expr := do
+  let expression ← expandM ctx <| Expansion.reduceChecked expression
+    (fun expression preserve => Expr.reduceStructure expression preserve (some point)) ctx.config.expansion
+  let arguments := expression.getAppArgs
+  if expression.isAppOfArity ``Matrix.vecCons 5 then
+    let some index ← getNatValue? (← whnf (← mkAppM ``Fin.val #[arguments[4]!]))
+      | return expression
+    if index == 0 then return ← reduceBody ctx point arguments[2]!
+    let tailIndex ← mkAppM ``Fin.ofNat #[arguments[1]!, mkNatLit (index - 1)]
+    return ← reduceBody ctx point (mkApp arguments[3]! tailIndex)
+  return expression
+
+-- Normalize value operands before the affine checker can reduce them outside the
+-- DCP session. Keep named helpers closed and preserve types, proofs, and instances.
+private meta partial def prepareAffine (ctx : Context) (point expression : Expr) : CheckM Expr := do
+  if !(← Expr.depends point expression) then return expression
+  let type ← inferType expression
+  if (← isProp type) || (← isType expression) || (← isClass? type).isSome then return expression
+  let expression ← reduceBody ctx point expression
+  let head := expression.getAppFn
+  if (head.isConstOf ``Morew.Problem.objective || head.isConstOf ``Morew.Problem.feasible) &&
+      expression.getAppNumArgs ≥ 3 then
+    reject expression "the affine argument contains an unexpanded problem helper"
+  if let .proj ``Morew.Problem .. := head then
+    reject expression "the affine argument contains an unexpanded problem helper"
+  match expression with
+  | .letE name type value body nondep =>
+    if (← Expr.depends point type) || (← Expr.depends point value) then
+      if (← ctx.session.get).expansion.steps > 0 then
+        expandM ctx <| Expansion.chargeBeta (.lam name type body .default) #[value] ctx.config.expansion
+      return ← prepareAffine ctx point (body.instantiate1 value)
+    withLetDecl name type value (nondep := nondep) fun binding => do
+      mkLetFVars #[binding] (← prepareAffine ctx point (body.instantiate1 binding))
+  | .lam name type body info =>
+    withLocalDecl name info type fun binding => do
+      mkLambdaFVars #[binding] (← prepareAffine ctx point (body.instantiate1 binding))
+  | .app function argument =>
+    let rebuilt := mkApp (← prepareAffine ctx point function) (← prepareAffine ctx point argument)
+    if rebuilt == expression then return expression
+    prepareAffine ctx point rebuilt
+  | .proj name index value =>
+    let rebuilt := Expr.proj name index (← prepareAffine ctx point value)
+    if rebuilt == expression then return expression
+    prepareAffine ctx point rebuilt
+  | _ => return expression
+
+private meta def affine (ctx : Context) (point source : Expr) : MetaM (Except Expr.Error Expr) :=
+  (withFiniteInstances ctx.finiteInstances do
+    -- This lambda was constructed by the checker, so opening it does not expand source syntax.
+    let body ← prepareAffine ctx point (source.beta #[point])
+    let source ← mkLambdaFVars #[point] body
+    let result ← liftM (m := MetaM) <|
+      withOptions (fun options => options.set `morew.affine.maxExpansionDepth (0 : Nat)) <|
+        Affine.reifyAffine source { nonzeroEvidence? := some (fun goal => prove ctx goal) }
+    match result with
+    | .error error => throwThe Expr.Error error
+    | .ok certificate =>
+      return ← mkAppM ``Morew.Affine.Certified.mk #[certificate.map, certificate.pointwiseEquality]).run
+
+private meta partial def unfoldContainer? (ctx : Context) (expression : Expr) (depth : Nat) :
+    CheckM (Option Expr) := do
+  if let some step ← expandM ctx <| Expansion.unfoldHead? ctx.config.expansion expression depth then
+    return some step.expression
+  let head := expression.getAppFn
+  let arguments := expression.getAppArgs
+  if (head.isConstOf ``Morew.Problem.objective || head.isConstOf ``Morew.Problem.feasible) &&
+      arguments.size ≥ 3 then
+    return (← unfoldContainer? ctx arguments[2]! depth).map fun problem =>
+      mkAppN head (arguments.set! 2 problem)
+  match expression with
+  | .proj name index value =>
+    return (← unfoldContainer? ctx value depth).map (.proj name index ·)
+  | .app function argument =>
+    if !head.isConst then
+      return (← unfoldContainer? ctx function depth).map (mkApp · argument)
+  | _ => pure ()
+  return none
 
 private meta def outputFacts (ctx : Context) (point : Expr) (app : Match.Application) (range : Expr) : CheckM (Array Expr) := do
   let mut list ← mkProjection app.atom `ranges
@@ -306,9 +376,7 @@ private meta partial def reify (ctx : Context) (point original : Expr) (required
     reject original "cyclic atom composition"
   ctx.session.modify fun state => { state with active := state.active.push (original, required) }
   try
-    let body ← expandM ctx <| Expansion.reduceChecked original
-      (fun expression preserve => Expr.reduceStructure expression preserve) ctx.config.expansion
-    let body ← Evidence.reduceCoordinates body
+    let body ← reduceBody ctx point original
     if let .letE name type value rest nondep := body then
       -- A decision-dependent alias must stay inside the function's point binder.
       if (← Expr.depends point type) || (← Expr.depends point value) then
@@ -323,8 +391,27 @@ private meta partial def reify (ctx : Context) (point original : Expr) (required
         return {
           derivation := ← mkLetFVars #[binding] result.derivation
           facts := ← result.facts.mapM (mkLetFVars #[binding] ·) }
+    let expand (selection? : Option AtomSelection) : CheckM (Option Result) := do
+      let some expanded ← unfoldContainer? ctx body depth | return none
+      let instances ← Expr.sourceFiniteInstances expanded
+        (fun expression => Morew.Elab.Rewrite.Registry.structural expression true)
+      let instances ← instances.filterM fun inst => do
+        return !(← Expr.depends point inst)
+      let expandedCtx := { ctx with
+        finiteInstances := (ctx.finiteInstances ++ instances.toList).eraseDups }
+      let result ← reify expandedCtx point expanded required (depth + 1) selection?
+      return some { result with derivation := ← finish ctx point original result.derivation required }
     if let some selection := selection? then
-      return ← selected ctx point body required depth selection
+      let result ← attempt body <| selected ctx point body required depth selection
+      match result with
+      | .ok result => return result
+      | .error error =>
+        -- Field selection retains the explicitly chosen atom through charged container unfolding.
+        let head := body.getAppFn
+        if head.isConstOf ``Morew.Problem.objective || head.isConstOf ``Morew.Problem.feasible ||
+            (match head with | .proj ``Morew.Problem .. => true | _ => false) then
+          if let some result ← expand selection? then return result
+        throwThe Expr.Error error
     let mut failure? : Option Expr.Error := none
     for name in ← Registry.candidates body do
       tick ctx body
@@ -338,14 +425,7 @@ private meta partial def reify (ctx : Context) (point original : Expr) (required
     if let .ok result := native then return result
     if let .error error := native then
       if failure?.isNone then failure? := some error
-    if let some step ← expandM ctx <| Expansion.unfoldHead? ctx.config.expansion body depth then
-      let instances ← Expr.sourceFiniteInstances step.expression
-      let instances ← instances.filterM fun inst => do
-        return !(← Expr.depends point inst)
-      let expandedCtx := { ctx with
-        finiteInstances := (ctx.finiteInstances ++ instances.toList).eraseDups }
-      let result ← reify expandedCtx point step.expression required (depth + 1)
-      return { result with derivation := ← finish ctx point original result.derivation required }
+    if let some result ← expand none then return result
     if let some error := failure? then throwThe Expr.Error error
     reject body "no applicable registered atom or arithmetic rule"
   finally
@@ -375,7 +455,7 @@ where
     -- Affine precomposition needs no monotonicity information.
     let direct ← attempt body do
       let range ← mapsTo ctx point app.argument app.domain
-      let certificate ← if ← isDefEq source (← mkLambdaFVars #[point] point) then
+      let certificate ← if (← Expr.reduceStructure app.argument true (some point)) == point then
           let smaller ← withLocalDeclD `x (← inferType point) fun x => do
             let membership ← mkAppM ``Membership.mem #[ctx.domain.domain, x]
             withLocalDeclD `hx membership fun hx => do
@@ -383,7 +463,7 @@ where
           mkAppM ``Morew.DCP.Derivation.restrict
             #[← mkAppM ``Morew.DCP.Derivation.atom #[app.atom], smaller, ctx.domain.convexity]
         else
-          let .ok argument ← liftM (m := MetaM) (affine ctx source)
+          let .ok argument ← liftM (m := MetaM) (affine ctx point source)
             | reject app.argument "the atom argument is not affine"
           mkAppM ``Morew.DCP.Derivation.compCertifiedAffine
             #[app.atom, argument, ctx.domain.convexity, range]
@@ -506,7 +586,7 @@ where
       let certificate ← mkAppM ``Morew.DCP.Derivation.const #[ctx.domain.convexity, body]
       return { derivation := ← finish ctx point body certificate required }
     let source ← mkLambdaFVars #[point] body
-    if let .ok certificate ← liftM (m := MetaM) (affine ctx source) then
+    if let .ok certificate ← liftM (m := MetaM) (affine ctx point source) then
       let certificate ← mkAppM ``Morew.DCP.Derivation.ofAffine #[certificate, ctx.domain.convexity]
       if (← weakening? .affine required).isSome then
         return { derivation := ← finish ctx point body certificate required }
@@ -612,6 +692,7 @@ meta def derive (source : Expr) (domain : DomainContext) (required : Curvature)
         evidence
         session }
       let instances ← Expr.collectSourceFiniteInstances #[source, domain.domain]
+        (fun expression => Morew.Elab.Rewrite.Registry.structural expression true)
       let result ← (withFiniteInstances instances do
         withLocalDeclD `point input fun point => do
           return (← reify ctx point (mkApp source point) required 0 selection?).derivation).run

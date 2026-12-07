@@ -24,6 +24,26 @@ private noncomputable def nestedAffineHelper (x : ℝ) : ℝ := affineHelper x
 private noncomputable def aliasedHelper (x : ℝ) : ℝ :=
   let y := squareHelper x
   y + y
+private noncomputable def problemHelper (a : ℝ) : Morew.Problem ℝ ℝ where
+  objective := fun x => x ^ 2 + a ^ 2
+  feasible := fun _ => True
+private noncomputable def nestedProblemHelper (a : ℝ) : Morew.Problem ℝ ℝ := problemHelper a
+private noncomputable def identityProblemHelper (a : ℝ) : Morew.Problem ℝ ℝ where
+  objective := fun _ => a
+  feasible := fun _ => True
+private noncomputable def squareProblemHelper (a : ℝ) : Morew.Problem ℝ ℝ where
+  objective := fun _ => a ^ 2
+  feasible := fun _ => True
+private noncomputable def scalarDuplicate (x : ℝ) : ℝ :=
+  (fun y : ℝ => y + y + y + y + y + y + y + y) x
+private noncomputable def vectorDuplicate (x : ℝ) : Fin 1 → ℝ :=
+  ![(fun y : ℝ => y + y + y + y + y + y + y + y) x]
+private noncomputable def nestedDuplicate (x : ℝ) : ℝ :=
+  (fun y : ℝ => y + y + y + y + y + y + y + y) x + 0
+private noncomputable def exponentialDuplicate (x : ℝ) : ℝ :=
+  Real.exp ((fun y : ℝ => y + y + y + y + y + y + y + y) x + 0)
+private noncomputable def dotDuplicate (x : Fin 2 → ℝ) : ℝ :=
+  dotProduct ![1, 2] ((fun y : Fin 2 → ℝ => y + y + y + y + y + y + y + y) x)
 
 private noncomputable def finiteHelper {ι : Type} (e : Fin 2 ≃ ι) (x : ι → ℝ) : ℝ :=
   letI := Fintype.ofEquiv (Fin 2) e
@@ -59,6 +79,73 @@ run_elab do
   let domain ← univDomain source
   check source domain .convex false (some { maxExpansionNodes := 100 })
   check source domain .convex true (some { maxExpansionNodes := 10000 })
+
+-- Named decision-dependent problem containers share the expression expansion limits.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (nestedProblemHelper x).objective x))
+  let domain ← univDomain source
+  check source domain .convex false (some { maxExpansionDepth := 0 })
+  check source domain .convex false (some { maxExpansionSteps := 0 })
+  check source domain .convex false (some { maxExpansionNodes := 0 })
+  check source domain .convex false (some { maxExpansionDepth := 1 })
+  check source domain .convex true (some { maxExpansionDepth := 2 })
+  check source domain .convex false (some { maxExpansionSteps := 1 })
+  check source domain .convex true (some { maxExpansionSteps := 2 })
+  check source domain .convex false (some { maxExpansionNodes := 1 })
+  check source domain .convex true (some { maxExpansionNodes := 10000 })
+  -- Neither the whole-expression affine shortcut nor the identity argument shortcut may unfold it.
+  for term in #[
+      ← `(fun x : ℝ => (identityProblemHelper x).objective x + x),
+      ← `(fun x : ℝ => ((identityProblemHelper x).objective x) ^ 2)] do
+    let source ← MorewTest.Affine.elaborate term
+    check source domain .convex false (some { maxExpansionDepth := 0 })
+    check source domain .convex true (some { maxExpansionDepth := 1 })
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (squareProblemHelper x).objective x))
+  check source domain .convex false (some { maxExpansionDepth := 0 })
+    (selection? := some (.declaration ``Morew.DCP.Atoms.square))
+  check source domain .convex true (some { maxExpansionDepth := 1 })
+    (selection? := some (.declaration ``Morew.DCP.Atoms.square))
+  check source domain .convex false (some { maxExpansionDepth := 1 })
+    (selection? := some (.declaration ``Morew.DCP.Atoms.exp))
+  -- Direct constructors, local structures, and independent model fields require no helper unfolding.
+  for term in #[
+      ← `(fun x : ℝ => ({ objective := fun y => y ^ 2 + x ^ 2, feasible := fun _ => True } :
+        Morew.Problem ℝ ℝ).objective x),
+      ← `(fun x : ℝ =>
+        let p : Morew.Problem ℝ ℝ := { objective := fun y => y ^ 2 + x ^ 2, feasible := fun _ => True }
+        p.objective x),
+      ← `(fun x : ℝ => (nestedProblemHelper 2).objective x)] do
+    let source ← MorewTest.Affine.elaborate term
+    check source domain .convex true (some {
+      maxExpansionDepth := 0, maxExpansionSteps := 0, maxExpansionNodes := 0 })
+
+-- Literal coordinate selection charges beta substitutions exposed inside a helper.
+run_elab do
+  for term in #[
+      ← `(fun x : ℝ => scalarDuplicate (x ^ 2 + x ^ 2 + x ^ 2 + x ^ 2)),
+      ← `(fun x : ℝ => vectorDuplicate (x ^ 2 + x ^ 2 + x ^ 2 + x ^ 2) 0)] do
+    let source ← MorewTest.Affine.elaborate term
+    let domain ← univDomain source
+    check source domain .convex false (some { maxExpansionNodes := 400 })
+    check source domain .convex true (some { maxExpansionNodes := 10000 })
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ =>
+    (![(fun y : ℝ => y + y + y + y + y + y + y + y) (x ^ 2)] : Fin 1 → ℝ) 0))
+  check source (← univDomain source) .convex true (some {
+    maxExpansionDepth := 0, maxExpansionSteps := 0, maxExpansionNodes := 0 })
+
+-- Affine shortcuts also charge substitutions nested beneath arithmetic and atoms.
+run_elab do
+  for term in #[
+      ← `(fun x : ℝ => scalarDuplicate (x + x + x + x)),
+      ← `(fun x : ℝ => nestedDuplicate (x + x + x + x)),
+      ← `(fun x : ℝ => exponentialDuplicate (x + x + x + x))] do
+    let source ← MorewTest.Affine.elaborate term
+    let domain ← univDomain source
+    check source domain .convex false (some { maxExpansionNodes := 400 })
+    check source domain .convex true (some { maxExpansionNodes := 10000 })
+  -- Preparing the affine source retains native vector operations and their exact certificates.
+  let source ← MorewTest.Affine.elaborate (← `(fun x : Fin 2 → ℝ => dotDuplicate (x + x + x + x)))
+  check source (← univDomain source) .affine true (some { maxExpansionNodes := 10000 })
 
 run_elab do
   assertDCP (← `(fun x : ℝ => (affineHelper x) ^ 2)) .convex
