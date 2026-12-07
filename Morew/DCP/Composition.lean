@@ -1,0 +1,219 @@
+/-
+Copyright 2026 Hao Zhu
+SPDX-License-Identifier: Apache-2.0
+-/
+
+module
+
+public import Morew.DCP.Curvature
+
+/-!
+# DCP composition on explicit domains
+
+Composition uses a convex domain for the outer function and a proof that the
+inner function maps into that domain. No convexity assumption on the inner
+function's image is needed. Mixed coordinate directions use a joint comparison
+on the outer domain; coordinatewise monotonicity supplies this comparison on
+product domains.
+-/
+
+@[expose] public section
+
+namespace Morew.DCP
+
+universe u v
+
+/-- The monotonicity required of one argument of an outer function. -/
+inductive Monotonicity where
+  /-- Increasing an argument cannot decrease the function. -/
+  | increasing
+  /-- Increasing an argument cannot increase the function. -/
+  | decreasing
+  /-- No monotonicity is required; the argument must be affine. -/
+  | unspecified
+  deriving Inhabited, BEq, Repr
+
+/-- Compare two argument values in the direction required by the outer function. -/
+def Monotonicity.ArgumentOrder (monotonicity : Monotonicity) (a b : ℝ) : Prop :=
+  match monotonicity with
+  | .increasing => a ≤ b
+  | .decreasing => b ≤ a
+  | .unspecified => a = b
+
+/-- The scalar monotonicity statement on an explicit argument domain. -/
+def Monotonicity.Holds (monotonicity : Monotonicity) (domain : Set ℝ)
+    (f : ℝ → ℝ) : Prop :=
+  match monotonicity with
+  | .increasing => MonotoneOn f domain
+  | .decreasing => AntitoneOn f domain
+  | .unspecified => True
+
+/-- Scalar monotonicity respects the corresponding argument comparison. -/
+theorem Monotonicity.Holds.le {monotonicity : Monotonicity} {domain : Set ℝ}
+    {f : ℝ → ℝ} (h : monotonicity.Holds domain f) {a b : ℝ}
+    (ha : a ∈ domain) (hb : b ∈ domain)
+    (hab : monotonicity.ArgumentOrder a b) : f a ≤ f b := by
+  cases monotonicity with
+  | increasing => exact h ha hb hab
+  | decreasing => exact h hb ha hab
+  | unspecified => exact (congrArg f hab).le
+
+/-- The inner curvature sufficient for a convex outer function. -/
+def Monotonicity.convexInput : Monotonicity → Curvature
+  | .increasing => .convex
+  | .decreasing => .concave
+  | .unspecified => .affine
+
+/-- The inner curvature sufficient for a concave outer function. -/
+def Monotonicity.concaveInput : Monotonicity → Curvature
+  | .increasing => .concave
+  | .decreasing => .convex
+  | .unspecified => .affine
+
+/-- Joint monotonicity with possibly different directions for the arguments.
+Unspecified coordinates are held fixed in the comparison. -/
+def MonotoneArgsOn {ι : Type v} (monotonicity : ι → Monotonicity)
+    (domain : Set (ι → ℝ)) (f : (ι → ℝ) → ℝ) : Prop :=
+  ∀ ⦃x⦄, x ∈ domain → ∀ ⦃y⦄, y ∈ domain →
+    (∀ i, (monotonicity i).ArgumentOrder (x i) (y i)) → f x ≤ f y
+
+variable {X : Type u} [AddCommGroup X] [Module ℝ X]
+
+/-- Increasing convex composition over an explicit outer domain. -/
+theorem convexOn_comp_monotone {domain : Set X} {atomDomain : Set ℝ}
+    {inner : X → ℝ} {outer : ℝ → ℝ}
+    (hinner : ConvexOn ℝ domain inner) (houter : ConvexOn ℝ atomDomain outer)
+    (range : Set.MapsTo inner domain atomDomain) (monotone : MonotoneOn outer atomDomain) :
+    ConvexOn ℝ domain (fun x => outer (inner x)) := by
+  refine ⟨hinner.1, ?_⟩
+  intro x hx y hy a b ha hb hab
+  exact (monotone (range (hinner.1 hx hy ha hb hab))
+    (houter.1 (range hx) (range hy) ha hb hab) (hinner.2 hx hy ha hb hab)).trans
+      (houter.2 (range hx) (range hy) ha hb hab)
+
+/-- Decreasing convex composition over an explicit outer domain. -/
+theorem convexOn_comp_antitone {domain : Set X} {atomDomain : Set ℝ}
+    {inner : X → ℝ} {outer : ℝ → ℝ}
+    (hinner : ConcaveOn ℝ domain inner) (houter : ConvexOn ℝ atomDomain outer)
+    (range : Set.MapsTo inner domain atomDomain) (antitone : AntitoneOn outer atomDomain) :
+    ConvexOn ℝ domain (fun x => outer (inner x)) := by
+  refine ⟨hinner.1, ?_⟩
+  intro x hx y hy a b ha hb hab
+  exact (antitone (houter.1 (range hx) (range hy) ha hb hab)
+    (range (hinner.1 hx hy ha hb hab)) (hinner.2 hx hy ha hb hab)).trans
+      (houter.2 (range hx) (range hy) ha hb hab)
+
+/-- Increasing concave composition over an explicit outer domain. -/
+theorem concaveOn_comp_monotone {domain : Set X} {atomDomain : Set ℝ}
+    {inner : X → ℝ} {outer : ℝ → ℝ}
+    (hinner : ConcaveOn ℝ domain inner) (houter : ConcaveOn ℝ atomDomain outer)
+    (range : Set.MapsTo inner domain atomDomain) (monotone : MonotoneOn outer atomDomain) :
+    ConcaveOn ℝ domain (fun x => outer (inner x)) := by
+  refine ⟨hinner.1, ?_⟩
+  intro x hx y hy a b ha hb hab
+  exact (houter.2 (range hx) (range hy) ha hb hab).trans
+    (monotone (houter.1 (range hx) (range hy) ha hb hab)
+      (range (hinner.1 hx hy ha hb hab)) (hinner.2 hx hy ha hb hab))
+
+/-- Decreasing concave composition over an explicit outer domain. -/
+theorem concaveOn_comp_antitone {domain : Set X} {atomDomain : Set ℝ}
+    {inner : X → ℝ} {outer : ℝ → ℝ}
+    (hinner : ConvexOn ℝ domain inner) (houter : ConcaveOn ℝ atomDomain outer)
+    (range : Set.MapsTo inner domain atomDomain) (antitone : AntitoneOn outer atomDomain) :
+    ConcaveOn ℝ domain (fun x => outer (inner x)) := by
+  refine ⟨hinner.1, ?_⟩
+  intro x hx y hy a b ha hb hab
+  exact (houter.2 (range hx) (range hy) ha hb hab).trans
+    (antitone (range (hinner.1 hx hy ha hb hab))
+      (houter.1 (range hx) (range hy) ha hb hab) (hinner.2 hx hy ha hb hab))
+
+/-- The Jensen comparison for one argument of a convex composition. -/
+theorem Monotonicity.convexInput_order {monotonicity : Monotonicity}
+    {domain : Set X} {f : X → ℝ} (hf : monotonicity.convexInput.Holds domain f)
+    {x y : X} (hx : x ∈ domain) (hy : y ∈ domain) {a b : ℝ}
+    (ha : 0 ≤ a) (hb : 0 ≤ b) (hab : a + b = 1) :
+    monotonicity.ArgumentOrder (f (a • x + b • y)) (a • f x + b • f y) := by
+  cases monotonicity with
+  | increasing => exact hf.2 hx hy ha hb hab
+  | decreasing => exact hf.2 hx hy ha hb hab
+  | unspecified => exact le_antisymm (hf.1.2 hx hy ha hb hab) (hf.2.2 hx hy ha hb hab)
+
+/-- The Jensen comparison for one argument of a concave composition. -/
+theorem Monotonicity.concaveInput_order {monotonicity : Monotonicity}
+    {domain : Set X} {f : X → ℝ} (hf : monotonicity.concaveInput.Holds domain f)
+    {x y : X} (hx : x ∈ domain) (hy : y ∈ domain) {a b : ℝ}
+    (ha : 0 ≤ a) (hb : 0 ≤ b) (hab : a + b = 1) :
+    monotonicity.ArgumentOrder (a • f x + b • f y) (f (a • x + b • y)) := by
+  cases monotonicity with
+  | increasing => exact hf.2 hx hy ha hb hab
+  | decreasing => exact hf.2 hx hy ha hb hab
+  | unspecified => exact le_antisymm (hf.2.2 hx hy ha hb hab) (hf.1.2 hx hy ha hb hab)
+
+/-- Convex composition with mixed argument curvatures on an explicit atom domain. -/
+theorem convexOn_comp_args {ι : Type v} {domain : Set X}
+    {atomDomain : Set (ι → ℝ)} {inner : X → ι → ℝ} {outer : (ι → ℝ) → ℝ}
+    {monotonicity : ι → Monotonicity} (hdomain : Convex ℝ domain)
+    (houter : ConvexOn ℝ atomDomain outer)
+    (hinner : ∀ i, (monotonicity i).convexInput.Holds domain (fun x => inner x i))
+    (range : Set.MapsTo inner domain atomDomain)
+    (monotone : MonotoneArgsOn monotonicity atomDomain outer) :
+    ConvexOn ℝ domain (fun x => outer (inner x)) := by
+  refine ⟨hdomain, ?_⟩
+  intro x hx y hy a b ha hb hab
+  exact (monotone (range (hdomain hx hy ha hb hab))
+    (houter.1 (range hx) (range hy) ha hb hab)
+    (fun i => Monotonicity.convexInput_order (hinner i) hx hy ha hb hab)).trans
+      (houter.2 (range hx) (range hy) ha hb hab)
+
+/-- Concave composition with mixed argument curvatures on an explicit atom domain. -/
+theorem concaveOn_comp_args {ι : Type v} {domain : Set X}
+    {atomDomain : Set (ι → ℝ)} {inner : X → ι → ℝ} {outer : (ι → ℝ) → ℝ}
+    {monotonicity : ι → Monotonicity} (hdomain : Convex ℝ domain)
+    (houter : ConcaveOn ℝ atomDomain outer)
+    (hinner : ∀ i, (monotonicity i).concaveInput.Holds domain (fun x => inner x i))
+    (range : Set.MapsTo inner domain atomDomain)
+    (monotone : MonotoneArgsOn monotonicity atomDomain outer) :
+    ConcaveOn ℝ domain (fun x => outer (inner x)) := by
+  refine ⟨hdomain, ?_⟩
+  intro x hx y hy a b ha hb hab
+  exact (houter.2 (range hx) (range hy) ha hb hab).trans
+    (monotone (houter.1 (range hx) (range hy) ha hb hab)
+      (range (hdomain hx hy ha hb hab))
+      (fun i => Monotonicity.concaveInput_order (hinner i) hx hy ha hb hab))
+
+/-- On a finite product domain, monotonicity of each coordinate slice gives the
+joint comparison needed by mixed-curvature composition. -/
+theorem MonotoneArgsOn.of_pi {ι : Type v} [Fintype ι] [DecidableEq ι]
+    {monotonicity : ι → Monotonicity} {domains : ι → Set ℝ}
+    {outer : (ι → ℝ) → ℝ}
+    (slices : ∀ i, ∀ x ∈ Set.pi Set.univ domains,
+      (monotonicity i).Holds (domains i) (fun a => outer (Function.update x i a))) :
+    MonotoneArgsOn monotonicity (Set.pi Set.univ domains) outer := by
+  classical
+  intro x hx y hy hxy
+  let replace (s : Finset ι) : ι → ℝ := fun i => if i ∈ s then y i else x i
+  have hreplace (s : Finset ι) : replace s ∈ Set.pi Set.univ domains := by
+    intro i _
+    by_cases hi : i ∈ s
+    · simpa only [replace, ite_eq_left hi] using hy i (Set.mem_univ i)
+    · simpa only [replace, ite_eq_right hi] using hx i (Set.mem_univ i)
+  have hle (s : Finset ι) : outer x ≤ outer (replace s) := by
+    induction s using Finset.induction_on with
+    | empty => simp only [replace, Finset.notMem_empty, ↓reduceIte, le_refl]
+    | @insert i s hi ih =>
+      have heq : replace (insert i s) = Function.update (replace s) i (y i) := by
+        funext j
+        by_cases hj : j = i
+        · subst j
+          simp only [replace, Finset.mem_insert_self, ↓reduceIte, Function.update_self]
+        · simp only [replace, Finset.mem_insert, hj, false_or, Function.update_of_ne hj]
+      have horder : (monotonicity i).ArgumentOrder (replace s i) (y i) := by
+        simpa only [replace, ite_eq_right hi] using hxy i
+      have h := (slices i (replace s) (hreplace s)).le
+        (hreplace s i (Set.mem_univ i)) (hy i (Set.mem_univ i)) horder
+      have hstep : outer (replace s) ≤ outer (replace (insert i s)) := by
+        simpa only [Function.update_eq_self, ← heq] using h
+      exact ih.trans hstep
+  simpa only [replace, Finset.mem_univ, ↓reduceIte] using hle Finset.univ
+
+end Morew.DCP

@@ -30,7 +30,10 @@ public import Morew.Conic.SecondOrder.Repr
 public import Morew.Core
 public import Morew.DCP
 public import Morew.DCP.Basic
+public import Morew.DCP.Composition
+public import Morew.DCP.Curvature
 public import Morew.DCP.Derivation
+public import Morew.DCP.Rules
 public import Morew.Elab.Affine
 public import Morew.Elab.Affine.Expansion
 public import Morew.Elab.Affine.Space

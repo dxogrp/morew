@@ -170,28 +170,28 @@ example : ConcaveOn (β := ℝ) ℝ {x | maximum.feasible x} maximum.objective :
   maximumForm.obj_concaveOn_feasible rfl
 
 -- Transport retains the derivation as data, and soundness follows its structure.
-private def expressionDepth {domain : Set ℝ} {curvature : Curvature} {f : ℝ → ℝ} :
+private def expressionTransportDepth {domain : Set ℝ} {curvature : Curvature} {f : ℝ → ℝ} :
     Derivation domain curvature f → Nat
-  | .atom _ => 1
-  | .transport derivation _ => expressionDepth derivation + 1
+  | .transport derivation _ => expressionTransportDepth derivation + 1
+  | _ => 1
 
 private def transportedObjective : Derivation (Set.Ici 0) .convex (fun x => objective x + 0) :=
   minimumCertificate.derivation.transport (fun x => (add_zero (objective x)).symm)
 
-example : expressionDepth minimumCertificate.derivation = 1 := rfl
-example : expressionDepth transportedObjective = 2 := rfl
+example : expressionTransportDepth minimumCertificate.derivation = 1 := rfl
+example : expressionTransportDepth transportedObjective = 2 := rfl
 example : ConvexOn ℝ (Set.Ici 0) (fun x => objective x + 0) := transportedObjective.sound
 
-private def constraintDepth {domain : Set ℝ} {predicate : ℝ → Prop} :
+private def constraintTransportDepth {domain : Set ℝ} {predicate : ℝ → Prop} :
     ConstraintDerivation domain predicate → Nat
-  | .convexSet _ => 1
-  | .transport derivation _ => constraintDepth derivation + 1
+  | .transport derivation _ => constraintTransportDepth derivation + 1
+  | _ => 1
 
 private def transportedConstraint : ConstraintDerivation (Set.Ici 0) (fun x : ℝ => ¬ x < 1) :=
   boundRow.derivation.transport (fun _ => not_lt.symm)
 
-example : constraintDepth boundRow.derivation = 1 := rfl
-example : constraintDepth transportedConstraint = 2 := rfl
+example : constraintTransportDepth boundRow.derivation = 1 := rfl
+example : constraintTransportDepth transportedConstraint = 2 := rfl
 example : Convex ℝ (Set.Ici 0 ∩ {x : ℝ | ¬ x < 1}) := transportedConstraint.sound
 
 -- With no rows, inclusion in a proper domain cannot be supplied.
