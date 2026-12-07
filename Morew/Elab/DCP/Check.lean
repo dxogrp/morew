@@ -515,17 +515,20 @@ where
         | .convex, false => ``Morew.DCP.Derivation.compConvexAntitone
         | _, true => ``Morew.DCP.Derivation.compConcaveMonotone
         | _, false => ``Morew.DCP.Derivation.compConcaveAntitone
-      let monoType ← mkAppM (if increasing then ``MonotoneOn else ``AntitoneOn)
-        #[app.function, app.domain]
+      let function : Q(ℝ → ℝ) := app.function
+      let domain : Q(Set ℝ) := app.domain
+      let monoType := if increasing then q(MonotoneOn $function $domain)
+        else q(AntitoneOn $function $domain)
       let monoProof ← if increasing then pure monoProof else do
         withLocalDeclD `a (mkConst ``Real) fun a => do
+        let a : Q(ℝ) := a
         let haType ← mkAppM ``Membership.mem #[app.domain, a]
         withLocalDeclD `ha haType fun ha => do
         withLocalDeclD `b (mkConst ``Real) fun b => do
+        let b : Q(ℝ) := b
         let hbType ← mkAppM ``Membership.mem #[app.domain, b]
         withLocalDeclD `hb hbType fun hb => do
-        let leType ← mkAppM ``LE.le #[a, b]
-        withLocalDeclD `h leType fun h =>
+        withLocalDeclD `h q($a ≤ $b) fun h =>
           mkLambdaFVars #[a, ha, b, hb, h] (mkAppN monoProof #[b, hb, a, ha, h])
       unless ← isDefEq (← inferType monoProof) monoType do
         reject body "monotonicity evidence does not prove the required scalar relation"
@@ -687,7 +690,8 @@ meta def derive (source : Expr) (domain : DomainContext) (required : Curvature)
           return .error {
             expression := term
             reason := (← addMessageContext m!"DCP input contains unresolved terms or proof placeholders: {term}") }
-      let expectedConvex ← mkAppM ``Convex #[mkConst ``Real, domain.domain]
+      let expectedConvex ← mkAppOptM ``Convex #[some q(ℝ), none, none,
+        some q(inferInstance : PartialOrder ℝ), none, none, some domain.domain]
       unless ← isDefEq (← inferType domain.convexity) expectedConvex do
         throwError "the supplied convexity proof has the wrong domain"
       checkWithKernel domain.convexity

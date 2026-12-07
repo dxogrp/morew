@@ -74,6 +74,22 @@ run_elab do
     let convexity ← MorewTest.Affine.elaborate (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ)))
     check source { domain, convexity } .concave
 
+-- Canonical source operations and domains retain their order under unrelated instances.
+run_elab do
+  for term in #[
+      ← `(fun x : ℝ => Real.exp (x ^ 2)),
+      ← `(fun x : ℝ => (-(x ^ 2)) ^ 2),
+      ← `(fun x : ℝ => max (x ^ 2) (Real.exp x)),
+      ← `(fun x : ℝ => 2 * (x ^ 2) + (x ^ 2) / 2),
+      ← `(fun x : ℝ => ∑ _i : Fin 2, x ^ 2)] do
+    let source ← MorewTest.Affine.elaborate term
+    let domain ← univDomain source
+    for order in #[← `(LE ℝ), ← `(LT ℝ), ← `(Preorder ℝ),
+        ← `(PartialOrder ℝ), ← `(LinearOrder ℝ)] do
+      let type ← MorewTest.Affine.elaborate order
+      withLocalDecl `ambientOrder .instImplicit type fun _ => do
+        check source domain .convex
+
 run_elab do
   assertDCP (← `(fun x : Fin 3 → ℝ => ∑ i, (x i) ^ 2)) .convex
   assertDCP (← `(fun x : Fin 0 → ℝ => ∑ i, (x i) ^ 2)) .convex
