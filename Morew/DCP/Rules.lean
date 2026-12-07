@@ -42,6 +42,20 @@ def smulNonpos (derivation : Derivation domain curvature f) (a : ℝ) (nonpos : 
     Derivation domain curvature.neg (fun x => a * f x) :=
   (derivation.smulNonneg (-a) (neg_nonneg.mpr nonpos)).neg.transport (fun x => by ring)
 
+/-- Multiplication by any fixed scalar preserves affine curvature. -/
+noncomputable def smulAffine (derivation : Derivation domain .affine f) (a : ℝ) :
+    Derivation domain .affine (fun x => a * f x) := by
+  classical
+  exact if h : 0 ≤ a then derivation.smulNonneg a h
+    else derivation.smulNonpos a (le_of_not_ge h)
+
+/-- Multiplication by any fixed scalar preserves constant curvature. -/
+noncomputable def smulConstant (derivation : Derivation domain .constant f) (a : ℝ) :
+    Derivation domain .constant (fun x => a * f x) := by
+  classical
+  exact if h : 0 ≤ a then derivation.smulNonneg a h
+    else derivation.smulNonpos a (le_of_not_ge h)
+
 /-- Subtract an expression of the opposite curvature. -/
 def sub (left : Derivation domain curvature f) (right : Derivation domain curvature.neg g) :
     Derivation domain curvature (fun x => f x - g x) := by
