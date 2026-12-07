@@ -402,7 +402,8 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
         | .nonneg => #[``nonnegSub] | .nonpos => #[``nonposSub]
         | .positive => #[``positiveSubLeft, ``positiveSubRight]
         | .negative => #[``negativeSubLeft, ``negativeSubRight]
-    if head == some ``HMul.hMul && (← canonical value q($a * $b) 2) then
+    if (head == some ``HMul.hMul && (← canonical value q($a * $b) 2)) ||
+        (head == some ``HSMul.hSMul && (← canonical value q($a • $b) 2)) then
       names := match sign with
         | .nonneg => #[``nonnegMul, ``nonnegMulNegative]
         | .nonpos => #[``nonposMulLeft, ``nonposMulRight]

@@ -38,6 +38,8 @@ run_elab do
   assertDCP (← `(fun x : ℝ => 2 * (x ^ 2))) .convex
   assertDCP (← `(fun x : ℝ => (x ^ 2) * 2)) .convex
   assertDCP (← `(fun x : ℝ => (-2) * (x ^ 2))) .concave
+  assertDCP (← `(fun x : ℝ => ((2 : ℝ) • (x ^ 2)) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => ((-2 : ℝ) • (x ^ 2)) ^ 2)) .convex
   assertDCP (← `(fun x : ℝ => (x ^ 2) / 2)) .convex
   assertDCP (← `(fun x : ℝ => (x ^ 2) / (-2))) .concave
   assertDCP (← `(fun x : ℝ => (x ^ 2) / 0)) .convex
@@ -81,5 +83,8 @@ run_elab do
   assertRejected (← `(fun x : ℝ =>
     letI : HMul ℝ ℝ ℝ := ⟨fun a b => a - b⟩
     (2 : ℝ) * (x ^ 2))) .convex
+  assertRejected (← `(fun x : ℝ =>
+    letI : HSMul ℝ ℝ ℝ := ⟨fun a b => a - b⟩
+    (2 : ℝ) • (x ^ 2))) .convex
 
 end MorewTest.DCP.Expressions

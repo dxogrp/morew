@@ -57,6 +57,17 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ x) => 0 < x)) false
 
 run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) => 0 ≤ x • y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x ≤ 0) (_ : y ≤ 0) => 0 ≤ x • y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x ≤ 0) (_ : 0 ≤ y) => x • y ≤ 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : y ≤ 0) => x • y ≤ 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 < x) (_ : 0 < y) => 0 < x • y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x < 0) (_ : y < 0) => 0 < x • y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x < 0) (_ : 0 < y) => x • y < 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 < x) (_ : y < 0) => x • y < 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) => 0 < x • y)) false
+
+run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) => 0 ≤ max x y))
   checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ y) => 0 ≤ max x y))
   checkEvidence (← `(fun x y : ℝ => fun (_ : x ≤ 0) (_ : y ≤ 0) => max x y ≤ 0))
@@ -123,6 +134,8 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) =>
     0 ≤ @HAdd.hAdd ℝ ℝ ℝ ⟨fun a b => -(a + b)⟩ x y)) false
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) =>
+    0 ≤ @HSMul.hSMul ℝ ℝ ℝ ⟨fun a b => -(a * b)⟩ x y)) false
   checkEvidence (← `(fun x : ℝ => @LE.le ℝ ⟨fun a b => b < a⟩ 0 |x|)) false
   checkEvidence (← `(fun [HAdd ℝ ℝ ℝ] [LE ℝ] (x : ℝ) =>
     @LE.le ℝ inferInstance 0 x)) false
