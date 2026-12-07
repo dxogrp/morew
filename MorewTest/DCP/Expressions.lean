@@ -65,6 +65,15 @@ run_elab do
     a * (x ^ 2))) .concave 3
   assertRejected (← `(fun (a : ℝ) (_ha : 0 ≤ a) (x : ℝ) => a * (x ^ 2))) .concave 2
 
+-- Unrelated local order instances do not alter canonical real arithmetic evidence.
+run_elab do
+  assertDCP (← `(fun [LE ℝ] [LT ℝ] [Preorder ℝ] (x : ℝ) => (2 : ℝ) * x ^ 2)) .convex 3
+  let expression ← MorewTest.Affine.elaborate (← `(fun [LT ℝ] (x : ℝ) => Real.log (x + 2)))
+  lambdaBoundedTelescope expression 1 fun _ source => do
+    let domain ← MorewTest.Affine.elaborate (← `(Set.Ici (0 : ℝ)))
+    let convexity ← MorewTest.Affine.elaborate (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ)))
+    check source { domain, convexity } .concave
+
 run_elab do
   assertDCP (← `(fun x : Fin 3 → ℝ => ∑ i, (x i) ^ 2)) .convex
   assertDCP (← `(fun x : Fin 0 → ℝ => ∑ i, (x i) ^ 2)) .convex

@@ -327,7 +327,14 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
   -- Numeric evaluation is deliberately restricted to closed propositions.
   if !goal.hasFVar then
     if let some proof ← attempt goal do
-        let ⟨true, proof⟩ ← Mathlib.Meta.NormNum.deriveBool goal | pure none
+        let proof ← mapLetDeclZeta `_dcpLE q(LE ℝ) q(inferInstance : LE ℝ) fun _ => do
+          mapLetDeclZeta `_dcpLT q(LT ℝ) q(inferInstance : LT ℝ) fun _ => do
+          mapLetDeclZeta `_dcpPreorder q(Preorder ℝ) q(inferInstance : Preorder ℝ) fun _ => do
+          mapLetDeclZeta `_dcpPartialOrder q(PartialOrder ℝ)
+            q(inferInstance : PartialOrder ℝ) fun _ => do
+          let ⟨true, proof⟩ ← Mathlib.Meta.NormNum.deriveBool goal
+            | throwError "closed numerical evidence was not established"
+          return proof
         pure (some proof) then
       return some proof
   return none

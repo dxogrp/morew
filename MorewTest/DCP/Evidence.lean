@@ -57,6 +57,13 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => 0 < Real.sqrt x)) false
   checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ x) => 0 < x)) false
 
+-- Numeric evidence uses the goal's canonical real order despite unrelated local instances.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun [LT ℝ] => @LT.lt ℝ Real.instLT 0 2))
+  checkEvidence (← `(fun [LE ℝ] [LT ℝ] [Preorder ℝ] => @LE.le ℝ Real.instLE 0 2))
+  checkEvidence (← `(fun [LT ℝ] => @LT.lt ℝ inferInstance 0 2)) false
+  checkEvidence (← `(@LT.lt ℝ ⟨fun a b => b < a⟩ 0 2)) false
+
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) => 0 ≤ x • y))
   checkEvidence (← `(fun x y : ℝ => fun (_ : x ≤ 0) (_ : y ≤ 0) => 0 ≤ x • y))
