@@ -5,8 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 module
 
-public import Mathlib.Analysis.Convex.Function
-public import Mathlib.Basic.Real.Basic
+public import Morew.DCP.Curvature
 
 /-!
 # DCP derivations
@@ -22,34 +21,7 @@ namespace Morew.DCP
 
 universe u
 
-/-- The curvature certified for a real-valued expression. -/
-inductive Curvature where
-  /-- Constant on the evaluation domain. -/
-  | constant
-  /-- Both convex and concave on the evaluation domain. -/
-  | affine
-  /-- Convex on the evaluation domain. -/
-  | convex
-  /-- Concave on the evaluation domain. -/
-  | concave
-  deriving Inhabited, BEq, Repr
-
 variable {X : Type u} [AddCommGroup X] [Module ℝ X]
-
-/-- The semantic meaning of curvature on a convex evaluation domain.
-Affine curvature concerns the stated domain, without asserting a global affine map. -/
-def Curvature.Holds (curvature : Curvature) (domain : Set X) (f : X → ℝ) : Prop :=
-  match curvature with
-  | .constant => Convex ℝ domain ∧ ∃ c : ℝ, Set.EqOn f (fun _ => c) domain
-  | .affine => ConvexOn ℝ domain f ∧ ConcaveOn ℝ domain f
-  | .convex => ConvexOn ℝ domain f
-  | .concave => ConcaveOn ℝ domain f
-
-/-- A typed atom with proved curvature on its evaluation domain.
-Fixed function parameters remain ordinary parameters of an atom declaration. -/
-structure Atom (domain : Set X) (curvature : Curvature) (f : X → ℝ) : Prop where
-  /-- The function has the stated curvature on the domain. -/
-  sound : curvature.Holds domain f
 
 /-- An expression derivation indexed by its domain, curvature, and total function. -/
 inductive Derivation (domain : Set X) : Curvature → (X → ℝ) → Type u where

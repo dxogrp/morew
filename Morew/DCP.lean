@@ -6,6 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.DCP.Basic
+public import Morew.DCP.Curvature
 public import Morew.DCP.Derivation
 
 /-!
