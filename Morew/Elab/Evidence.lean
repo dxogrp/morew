@@ -5,6 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public meta import Morew.Elab.Expr
+public meta import Morew.Elab.RealOrder
 public meta import Morew.Elab.State
 public import Mathlib.Basic.ENNReal.Inv
 public import Mathlib.Tactic.NormNum
@@ -127,25 +128,21 @@ private meta partial def proveCore? (point goal : Expr) (index? : Option Expr) :
   unless ← isDefEq args[0]! q(ℝ) do return none
   let left : Q(ℝ) := args[2]!
   let right : Q(ℝ) := args[3]!
-  let canonical : Q(Prop) := if goal.isAppOfArity ``LT.lt 4 then q($left < $right)
-    else q($left ≤ $right)
+  let canonical := if goal.isAppOfArity ``LT.lt 4 then RealOrder.lt left right
+    else RealOrder.le left right
   unless ← isDefEq goal canonical do return none
   if goal.isAppOfArity ``LT.lt 4 && (← isDefEq left q((1 : ℝ))) &&
       right.isAppOfArity ``ENNReal.toReal 1 then
     let extended := right.getAppArgs[0]!
     if extended.isAppOfArity ``ENNReal.ofReal 1 then
       let real : Q(ℝ) := extended.getAppArgs[0]!
-      if let some proof ← proveCore? point q(1 < $real) index? then
+      if let some proof ← proveCore? point (RealOrder.lt q(1) real) index? then
         return some (← mkAppM ``one_lt_toReal_ofReal #[proof])
   let context ← readThe Core.Context
   let localLimit := (← IO.getNumHeartbeats) - context.initHeartbeats + 2_000_000
   let limit := if context.maxHeartbeats == 0 then localLimit else min context.maxHeartbeats localLimit
   try
-    let proof ← mapLetDeclZeta `_parameterLE q(LE ℝ) q(inferInstance : LE ℝ) fun _ => do
-      mapLetDeclZeta `_parameterLT q(LT ℝ) q(inferInstance : LT ℝ) fun _ => do
-      mapLetDeclZeta `_parameterPreorder q(Preorder ℝ) q(inferInstance : Preorder ℝ) fun _ => do
-      mapLetDeclZeta `_parameterPartialOrder q(PartialOrder ℝ)
-        q(inferInstance : PartialOrder ℝ) fun _ => do
+    let proof ← RealOrder.withInstances do
       let result ← withTheReader Core.Context
         (fun context => { context with maxHeartbeats := limit }) <|
         do
@@ -184,12 +181,12 @@ meta def constantSign? (point value : Expr) (strict : Bool)
     (index? : Option Expr := none) : MetaM (Option Expr) := do
   if (← Expr.depends point value) || (← Expr.hasUnresolved value) then return none
   let value : Q(ℝ) := value
-  let obligation : Q(Prop) := if strict then q(0 < $value) else q(0 ≤ $value)
+  let obligation := if strict then RealOrder.lt q(0) value else RealOrder.le q(0) value
   -- Prove the sign of canonical `Real.zero` by reflexivity.
   if !strict && (← isDefEq value q((0 : ℝ))) then return some q(le_refl (0 : ℝ))
   if let some proof ← proveIndependent? point obligation index? then return some proof
   if !strict then
-    if let some positive ← proveIndependent? point q(0 < $value) index? then
+    if let some positive ← proveIndependent? point (RealOrder.lt q(0) value) index? then
       return some (← mkAppM ``nonnegOfPositive #[positive])
   return none
 
