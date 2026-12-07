@@ -16,11 +16,12 @@ open Lean Lean.Meta Lean.Elab.Term
 open Morew.Elab.DCP
 open Matrix
 
-private meta def checkEvidence (term : TSyntax `term) (success : Bool := true) : TermElabM Unit := do
+private meta def checkEvidence (term : TSyntax `term) (success : Bool := true)
+    (facts : Array Expr := #[]) (maxSteps : Nat := 4096) : TermElabM Unit := do
   let expression ← MorewTest.Affine.elaborate term
   lambdaTelescope expression fun _ goal => do
     let before ← getMCtx
-    let proof? ← Evidence.prove? goal
+    let proof? ← Evidence.prove? goal facts (maxSteps := maxSteps)
     MorewTest.assertExprMVarStateUnchanged before "DCP evidence"
     match proof?, success with
     | some proof, true =>
@@ -84,6 +85,27 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) => 0 ≤ min x y)) false
   checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) => 0 < min x y)) false
   checkEvidence (← `(fun x y : ℝ => fun (_ : x ≤ 0) (_ : y ≤ 0) => max x y < 0)) false
+
+-- Unrelated supplied ranges must leave capacity for elementary sign rules.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let exponential ← MorewTest.Affine.elaborate (← `(show
+    Set.MapsTo (fun x : ℝ => Real.exp x) Set.univ (Set.Ioi 0)
+    from fun x _ => Real.exp_pos x))
+  let square ← MorewTest.Affine.elaborate (← `(show
+    Set.MapsTo (fun x : ℝ => x ^ 2) Set.univ (Set.Ici 0)
+    from fun x _ => (sq_nonneg x : (0 : ℝ) ≤ x ^ 2)))
+  for facts in #[#[exponential, square], #[square, exponential]] do
+    checkEvidence (← `(Set.MapsTo (fun x : ℝ => max (Real.exp x) (x ^ 2))
+      Set.univ (Set.Ici 0))) (facts := facts) (maxSteps := 256)
+    checkEvidence (← `(Set.MapsTo (fun x : ℝ => max (x ^ 2) (Real.exp x))
+      Set.univ (Set.Ici 0))) (facts := facts) (maxSteps := 256)
+
+private noncomputable def shifted (x : ℝ) : ℝ := x + 1
+
+-- The fallback still matches facts through ordinary definitional aliases.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ shifted x) => 0 ≤ x + 1))
+  checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ x + 1) => 0 ≤ shifted x))
 
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (s : Finset ℕ) (w : ℕ → ℝ)

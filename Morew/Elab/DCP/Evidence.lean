@@ -257,68 +257,76 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
           (← Morew.Elab.Evidence.complete declaration.toExpr) then
         facts := facts.push declaration.toExpr
     for fact in facts do
-      if let some proof ← fromFact goal fact depth then return some proof
+      if let some proof ← fromFact goal fact depth .reducible then return some proof
     if let some proof ← attempt goal do
         (← read).extra goal then
       return some proof
-    if goal.isAppOf ``Membership.mem then
-      let simplified ← simp goal (← membershipContext)
-      if simplified.1.expr != goal then
-        if let some proof ← proveCore simplified.1.expr (depth + 1) then
-          return some (← simplified.1.mkEqMPR proof)
-    let reduced ← whnf goal
-    if reduced.isConstOf ``True then return some (mkConst ``True.intro)
-    if reduced.isAppOfArity ``And 2 then
-      let args := reduced.getAppArgs
-      let some left ← proveCore args[0]! (depth + 1) | return none
-      let some right ← proveCore args[1]! (depth + 1) | return none
-      return some (← mkAppM ``And.intro #[left, right])
-    if let .forallE name type body info := reduced then
-      let result ← attempt goal <| withLocalDecl name info type fun binding => do
-          let some proof ← proveCore (body.instantiate1 binding) (depth + 1) | return none
-          return some (← mkLambdaFVars #[binding] proof)
-      if result.isSome then return result
-      let typeShape ← whnf type
-      if typeShape.isAppOfArity ``Fin 1 then
-        if let some dimension ← getNatValue? (← whnf typeShape.getAppArgs[0]!) then
-          -- Reserve enough local capacity before constructing the finite family;
-          -- every branch also charges the caller's shared budget before allocation.
-          if dimension ≤ (← get) then
-            if let some proof ← attempt goal do
-                let mut values := #[]
-                for k in [:dimension] do
-                  unless ← spend do return none
-                  let index ← mkAppM ``Fin.ofNat #[mkNatLit dimension, mkNatLit k]
-                  let some proof ← proveCore (body.instantiate1 index) (depth + 1)
-                    | return none
-                  values := values.push proof
-                let motive := Expr.lam name type body info
-                return some (← finiteFamily dimension motive values) then
-              return some proof
-    if reduced.isAppOfArity ``Eq 3 then
-      let args := reduced.getAppArgs
-      if ← isDefEq args[1]! args[2]! then return some (← mkEqRefl args[1]!)
-    -- Keep native operation instances intact when choosing elementary sign rules.
-    let structural ← Expr.reduceStructure goal
-    if let some (sign, value) ← signView? structural then
-      if let some proof ← proveSign goal sign value depth then return some proof
-    if structural.isAppOfArity ``Ne 3 then
-      let args := structural.getAppArgs
-      if ← isDefEq args[0]! q(ℝ) then
-        let value : Q(ℝ) := args[1]!
-        if ← isDefEq args[2]! q((0 : ℝ)) then
-          for name in #[``nonzeroPositive, ``nonzeroNegative] do
-            if let some proof ← rule goal name #[value] depth then return some proof
-        else if ← isDefEq args[1]! q((0 : ℝ)) then
-          if let some proof ← rule goal ``nonzeroSymmetric #[args[2]!] depth then
-            return some proof
-    -- Numeric evaluation is deliberately restricted to closed propositions.
-    if !goal.hasFVar then
-      if let some proof ← attempt goal do
-          let ⟨true, proof⟩ ← Mathlib.Meta.NormNum.deriveBool goal | pure none
-          pure (some proof) then
-        return some proof
+    -- Try structural rules before unrestricted fact matching unfolds unrelated
+    -- real-valued expressions. Such comparisons can exhaust the whole allowance.
+    if let some proof ← attempt goal <| proveStructural goal depth then return some proof
+    for fact in facts do
+      if let some proof ← fromFact goal fact depth .default then return some proof
     return none
+
+private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
+  if goal.isAppOf ``Membership.mem then
+    let simplified ← simp goal (← membershipContext)
+    if simplified.1.expr != goal then
+      if let some proof ← proveCore simplified.1.expr (depth + 1) then
+        return some (← simplified.1.mkEqMPR proof)
+  let reduced ← whnf goal
+  if reduced.isConstOf ``True then return some (mkConst ``True.intro)
+  if reduced.isAppOfArity ``And 2 then
+    let args := reduced.getAppArgs
+    let some left ← proveCore args[0]! (depth + 1) | return none
+    let some right ← proveCore args[1]! (depth + 1) | return none
+    return some (← mkAppM ``And.intro #[left, right])
+  if let .forallE name type body info := reduced then
+    let result ← attempt goal <| withLocalDecl name info type fun binding => do
+        let some proof ← proveCore (body.instantiate1 binding) (depth + 1) | return none
+        return some (← mkLambdaFVars #[binding] proof)
+    if result.isSome then return result
+    let typeShape ← whnf type
+    if typeShape.isAppOfArity ``Fin 1 then
+      if let some dimension ← getNatValue? (← whnf typeShape.getAppArgs[0]!) then
+        -- Reserve enough local capacity before constructing the finite family;
+        -- every branch also charges the caller's shared budget before allocation.
+        if dimension ≤ (← get) then
+          if let some proof ← attempt goal do
+              let mut values := #[]
+              for k in [:dimension] do
+                unless ← spend do return none
+                let index ← mkAppM ``Fin.ofNat #[mkNatLit dimension, mkNatLit k]
+                let some proof ← proveCore (body.instantiate1 index) (depth + 1)
+                  | return none
+                values := values.push proof
+              let motive := Expr.lam name type body info
+              return some (← finiteFamily dimension motive values) then
+            return some proof
+  if reduced.isAppOfArity ``Eq 3 then
+    let args := reduced.getAppArgs
+    if ← isDefEq args[1]! args[2]! then return some (← mkEqRefl args[1]!)
+  -- Keep native operation instances intact when choosing elementary sign rules.
+  let structural ← Expr.reduceStructure goal
+  if let some (sign, value) ← signView? structural then
+    if let some proof ← proveSign goal sign value depth then return some proof
+  if structural.isAppOfArity ``Ne 3 then
+    let args := structural.getAppArgs
+    if ← isDefEq args[0]! q(ℝ) then
+      let value : Q(ℝ) := args[1]!
+      if ← isDefEq args[2]! q((0 : ℝ)) then
+        for name in #[``nonzeroPositive, ``nonzeroNegative] do
+          if let some proof ← rule goal name #[value] depth then return some proof
+      else if ← isDefEq args[1]! q((0 : ℝ)) then
+        if let some proof ← rule goal ``nonzeroSymmetric #[args[2]!] depth then
+          return some proof
+  -- Numeric evaluation is deliberately restricted to closed propositions.
+  if !goal.hasFVar then
+    if let some proof ← attempt goal do
+        let ⟨true, proof⟩ ← Mathlib.Meta.NormNum.deriveBool goal | pure none
+        pure (some proof) then
+      return some proof
+  return none
 
 private partial def solveArguments (goal proof : Expr) (arguments : Array Expr)
     (depth : Nat) : SearchM (Option Expr) := do
@@ -334,30 +342,32 @@ private partial def solveArguments (goal proof : Expr) (arguments : Array Expr)
   return some proof
 
 private partial def projectFact (goal proof : Expr) (arguments : Array Expr)
-    (depth : Nat) : SearchM (Option Expr) := do
+    (depth : Nat) (transparency : TransparencyMode) : SearchM (Option Expr) := do
   unless ← spend do return none
-  let type ← whnf (← inferType proof)
+  let type ← inferType proof
   if let some result ← attempt goal do
-      unless ← isDefEq type goal do return none
+      unless ← withTransparency transparency (isDefEq type goal) do return none
       solveArguments goal proof arguments depth then
     return some result
+  let type ← whnf type
   if type.isAppOfArity ``And 2 then
     for name in #[``And.left, ``And.right] do
       if let some result ← attempt goal do
-          projectFact goal (← mkAppM name #[proof]) arguments depth then
+          projectFact goal (← mkAppM name #[proof]) arguments depth transparency then
         return some result
   if type.isConstOf ``False then
     return ← attempt goal do
       solveArguments goal (← mkFalseElim goal proof) arguments depth
   return none
 
-private partial def fromFact (goal fact : Expr) (depth : Nat) : SearchM (Option Expr) :=
+private partial def fromFact (goal fact : Expr) (depth : Nat)
+    (transparency : TransparencyMode) : SearchM (Option Expr) :=
   attempt goal do
     unless ← spend do return none
     let type ← inferType fact
-    if ← isDefEq type goal then return some fact
+    if ← withTransparency transparency (isDefEq type goal) then return some fact
     let (arguments, _, _) ← forallMetaTelescopeReducing type
-    projectFact goal (mkAppN fact arguments) arguments depth
+    projectFact goal (mkAppN fact arguments) arguments depth transparency
 
 private partial def rule (goal : Expr) (name : Name) (values : Array Expr)
     (depth : Nat) : SearchM (Option Expr) :=

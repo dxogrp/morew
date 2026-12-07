@@ -27,6 +27,7 @@ run_elab do
   assertDCP (← `(fun x : ℝ => max (x ^ 2) (Real.exp x))) .convex
   assertDCP (← `(fun x : ℝ => min (-(x ^ 2)) (-Real.exp x))) .concave
   assertDCP (← `(fun x : ℝ => (max (x ^ 2) (Real.exp x)) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => (max (Real.exp x) (x ^ 2)) ^ 2)) .convex
   assertDCP (← `(fun x : ℝ => (max x 0) ^ 2)) .convex
   assertDCP (← `(fun x : ℝ => (min (-(x ^ 2)) (-Real.exp x)) ^ 2)) .convex
   assertRejected (← `(fun x : ℝ => (max x (-1)) ^ 2)) .convex
