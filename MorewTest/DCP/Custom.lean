@@ -222,6 +222,20 @@ run_elab do
   lambdaBoundedTelescope family 1 fun _ source => do
     check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
 
+-- A sum's scoped child ranges remain usable when the summand omits the index.
+run_elab do
+  for term in #[
+      ← `(fun (s : Finset ℕ) (x : ℝ) => (∑ _i ∈ s, rise x) ^ 2),
+      ← `(fun (s : Finset ℕ) (x : ℝ) => (∑ _i ∈ s, 2 * rise x) ^ 2)] do
+    let expression ← MorewTest.Affine.elaborate term
+    lambdaBoundedTelescope expression 1 fun _ source => do
+      check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
+  let expression ← MorewTest.Affine.elaborate (←
+    `(fun (s : Finset ℕ) (t : ℕ → Finset ℕ) (x : ℝ) =>
+      (∑ i ∈ s, ∑ _j ∈ t i, rise x) ^ 2))
+  lambdaBoundedTelescope expression 2 fun _ source => do
+    check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
+
 -- Norm certificates retain the actual vector, Euclidean, and matrix norm instances.
 @[morew_dcp] private def vectorNormAtom :
     Atom Set.univ .convex (norm : (Fin 3 → ℝ) → ℝ) where

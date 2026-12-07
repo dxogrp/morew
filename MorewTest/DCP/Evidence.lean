@@ -101,11 +101,23 @@ run_cmd Lean.Elab.Command.liftTermElabM do
       Set.univ (Set.Ici 0))) (facts := facts) (maxSteps := 256)
 
 private noncomputable def shifted (x : ℝ) : ℝ := x + 1
+private def supported (s : Finset ℕ) (i : ℕ) : Prop := i ∈ s
 
 -- The fallback still matches facts through ordinary definitional aliases.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ shifted x) => 0 ≤ x + 1))
   checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ x + 1) => 0 ≤ shifted x))
+
+-- Infer a fact's unused index from a premise in scope, retaining alternatives and aliases.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (s : Finset ℕ) (i j : ℕ) (P : ℕ → Prop) (Q : Prop)
+    (_ : i ∈ s) (_ : j ∈ s) (_ : P j) (_ : ∀ k ∈ s, P k → Q) => Q))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (P : Prop)
+    (_ : i ∈ s) (_ : ∀ j, supported s j → P) => P))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (P : Prop)
+    (_ : i ∈ s) (_ : ∀ j, supported s j → P) => P)) false (maxSteps := 1)
+  checkEvidence (← `(fun (s : Finset ℕ) (P : Prop) (_ : ∀ i ∈ s, P) => P)) false
+  checkEvidence (← `(fun (P : Prop) (_ : ∀ i ∈ (∅ : Finset ℕ), P) => P)) false
 
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (s : Finset ℕ) (w : ℕ → ℝ)
@@ -133,6 +145,18 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (s : Finset ℕ) (D : Set ℝ) (f : ℕ → ℝ → ℝ)
     (_ : ∀ i ∈ s, Set.MapsTo (f i) D (Set.Ici 0)) =>
     Set.MapsTo (fun x => ∑ i ∈ s, f i x) D (Set.Ici 0)))
+  checkEvidence (← `(fun (s : Finset ℕ) (D : Set ℝ) (f : ℝ → ℝ)
+    (_ : ∀ i ∈ s, Set.MapsTo f D (Set.Ioi 0)) =>
+    Set.MapsTo (fun x => ∑ _i ∈ s, f x) D (Set.Ici 0)))
+  checkEvidence (← `(fun (s : Finset ℕ) (t : ℕ → Finset ℕ) (D : Set ℝ) (f : ℝ → ℝ)
+    (_ : ∀ i ∈ s, ∀ j ∈ t i, Set.MapsTo f D (Set.Ioi 0)) =>
+    Set.MapsTo (fun x => ∑ i ∈ s, ∑ _j ∈ t i, f x) D (Set.Ici 0)))
+  checkEvidence (← `(fun (s t : Finset ℕ) (D : Set ℝ) (f : ℝ → ℝ)
+    (_ : ∀ i ∈ t, Set.MapsTo f D (Set.Ioi 0)) =>
+    Set.MapsTo (fun x => ∑ _i ∈ s, f x) D (Set.Ici 0))) false
+  checkEvidence (← `(fun (s : Finset ℕ) (D : Set ℝ) (f : ℝ → ℝ)
+    (_ : ∀ i ∈ s, Set.MapsTo f D (Set.Ioi 0)) =>
+    Set.MapsTo f D (Set.Ici 0))) false
   checkEvidence (← `(fun (n : ℕ) (D : Set ℝ) (f : Fin n → ℝ → ℝ)
     (_ : ∀ i, Set.MapsTo (f i) D (Set.Ioi 0)) =>
     Set.MapsTo (fun x i => Real.sqrt (f i x)) D

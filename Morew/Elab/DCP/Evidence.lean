@@ -243,6 +243,14 @@ private def membershipContext : MetaM Simp.Context := do
   Simp.mkContext (config := { zeta := false, contextual := false })
     (simpTheorems := #[theorems])
 
+private def availableFacts : SearchM (Array Expr) := do
+  let mut facts := (← read).facts
+  for declaration in ← getLCtx do
+    if !declaration.isImplementationDetail && (← isProp declaration.type) &&
+        (← Morew.Elab.Evidence.complete declaration.toExpr) then
+      facts := facts.push declaration.toExpr
+  return facts
+
 mutual
 
 private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
@@ -251,11 +259,7 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
   let goal ← instantiateMVars goal
   if goal.hasMVar || (← read).active.contains goal then return none
   withReader (fun context => { context with active := context.active.insert goal }) do
-    let mut facts := (← read).facts
-    for declaration in ← getLCtx do
-      if !declaration.isImplementationDetail && (← isProp declaration.type) &&
-          (← Morew.Elab.Evidence.complete declaration.toExpr) then
-        facts := facts.push declaration.toExpr
+    let facts ← availableFacts
     for fact in facts do
       if let some proof ← fromFact goal fact depth .reducible then return some proof
     if let some proof ← attempt goal do
@@ -329,7 +333,22 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
   return none
 
 private partial def solveArguments (goal proof : Expr) (arguments : Array Expr)
-    (depth : Nat) : SearchM (Option Expr) := do
+    (depth : Nat) (transparency : TransparencyMode := .reducible) : SearchM (Option Expr) := do
+  -- A scoped fact's index may occur only in a membership premise, rather than
+  -- its conclusion. Infer such indices from complete facts in the current scope.
+  for argument in arguments do
+    let argument ← instantiateMVars argument
+    if !argument.isMVar then continue
+    let type ← instantiateMVars (← inferType argument)
+    unless type.hasMVar && (← isProp type) do continue
+    for fact in ← availableFacts do
+      if let some result ← attempt goal do
+          unless ← spend do return none
+          unless ← withTransparency transparency (isDefEq (← inferType fact) type) do
+            return none
+          argument.mvarId!.assign fact
+          solveArguments goal proof arguments depth transparency then
+        return some result
   for argument in arguments do
     let argument ← instantiateMVars argument
     if !argument.isMVar then continue
@@ -347,7 +366,7 @@ private partial def projectFact (goal proof : Expr) (arguments : Array Expr)
   let type ← inferType proof
   if let some result ← attempt goal do
       unless ← withTransparency transparency (isDefEq type goal) do return none
-      solveArguments goal proof arguments depth then
+      solveArguments goal proof arguments depth transparency then
     return some result
   let type ← whnf type
   if type.isAppOfArity ``And 2 then
@@ -357,7 +376,7 @@ private partial def projectFact (goal proof : Expr) (arguments : Array Expr)
         return some result
   if type.isConstOf ``False then
     return ← attempt goal do
-      solveArguments goal (← mkFalseElim goal proof) arguments depth
+      solveArguments goal (← mkFalseElim goal proof) arguments depth transparency
   return none
 
 private partial def fromFact (goal fact : Expr) (depth : Nat)
