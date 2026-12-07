@@ -80,6 +80,20 @@ make docs
 make preview
 ```
 
+## Citing
+
+If you find Morew useful in your research, please consider citing [our paper](https://haozhu10015.github.io/papers/morew.html) by
+
+```bibtex
+@article{zhu2026morew,
+  title = {{Morew}: {A} {L}ean-embedded Rewriting System for Mathematical Optimization},
+  author = {H. Zhu and J. Boedecker},
+  journal = {arXiv},
+  volume = {2612.07195},
+  year = {2026}
+}
+```
+
 ## License
 
 Morew is licensed under the [Apache License, Version 2.0](LICENSE).
