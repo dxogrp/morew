@@ -160,6 +160,50 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     ((Set.pi Set.univ (fun _ => Set.Ici (0 : ℝ))) ∩ Set.univ)
     (Set.pi Set.univ (fun _ => Set.Ioi (0 : ℝ))))) false
 
+-- Nested scopes infer indices from complete premises and retain failed alternatives.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (s t : Finset ℕ) (i j k : ℕ) (P : ℕ → Prop) (Q : Prop)
+    (_ : (i ∈ s ∧ j ∈ s) ∧ k ∈ t) (_ : P j)
+    (_ : ∀ a, supported s a → True ∧ (∀ b, supported t b → P a → Q)) => Q))
+  checkEvidence (← `(fun (s t : Finset ℕ) (i j : ℕ) (P : ℕ → Prop) (Q : Prop)
+    (_ : i ∈ s ∧ j ∈ s) (_ : P j)
+    (_ : ∀ a, supported s a → True ∧ (∀ b, supported t b → P a → Q)) => Q)) false
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (Q : Prop)
+    (_ : i ∈ s) (_ : ∀ a, supported s a → True ∧ False) => Q))
+  checkEvidence (← `(fun (s : Finset ℕ) (Q : Prop)
+    (_ : ∀ a, supported s a → True ∧ False) => Q)) false
+  checkEvidence (← `(fun (s t : Finset ℕ) (P : Prop)
+    (_ : ∀ i ∈ t, i ∈ s) (_ : ∀ i ∈ s, P) => P)) false
+
+-- Backtracking preserves spent work; exhausted searches preserve caller state.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let expression ← MorewTest.Affine.elaborate (← `(fun (s : Finset ℕ) (i j : ℕ)
+    (P : ℕ → Prop) (Q : Prop) (_ : i ∈ s ∧ j ∈ s) (_ : P j)
+    (_ : ∀ k, supported s k → P k → Q) => Q))
+  lambdaTelescope expression fun _ goal => do
+    let used ← IO.mkRef 0
+    let charge (limit : Nat) : MetaM Bool := do
+      let spent ← used.get
+      if spent ≥ limit then return false
+      used.set (spent + 1)
+      return true
+    let before ← getMCtx
+    let some proof ← Evidence.prove? goal (spend? := some (charge 4096))
+      | throwError "scoped evidence failed with sufficient budget"
+    MorewTest.checkCompleteWithKernel proof "incomplete scoped evidence"
+    MorewTest.assertExprMVarStateUnchanged before "scoped evidence"
+    let spent ← used.get
+    unless spent > 1 do throwError "scoped evidence did not charge its search"
+    used.set 0
+    if (← Evidence.prove? goal (spend? := some (charge (spent - 1)))).isSome then
+      throwError "scoped evidence succeeded without its required budget"
+    unless (← used.get) == spent - 1 do throwError "scoped evidence restored spent work"
+    MorewTest.assertExprMVarStateUnchanged before "exhausted scoped evidence"
+    let some proof ← Evidence.prove? goal
+      | throwError "exhausted scoped evidence affected the next search"
+    MorewTest.checkCompleteWithKernel proof "incomplete evidence after exhaustion"
+    MorewTest.assertExprMVarStateUnchanged before "evidence after exhaustion"
+
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (s : Finset ℕ) (w : ℕ → ℝ)
     (_ : ∀ i ∈ s, 0 ≤ w i) (x : ℝ) (_ : 0 ≤ x) => 0 ≤ ∑ i ∈ s, w i * x))

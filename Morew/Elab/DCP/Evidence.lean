@@ -11,6 +11,8 @@ public import Mathlib.Analysis.Real.Sqrt
 public import Mathlib.Analysis.SpecialFunctions.Log.Basic
 public import Mathlib.Data.Fin.VecNotation
 
+public meta import Morew.Elab.RealOrder
+
 /-! Bounded proof search for supplied DCP domains and elementary signs.
 Only local or supplied facts, structural domain membership, and explicit real
 arithmetic rules are used. The caller supplies already justified atom ranges. -/
@@ -185,10 +187,10 @@ private inductive Sign where
 private def signGoal (sign : Sign) (value : Expr) : Expr :=
   let value : Q(ℝ) := value
   match sign with
-  | .nonneg => q(0 ≤ $value)
-  | .nonpos => q($value ≤ 0)
-  | .positive => q(0 < $value)
-  | .negative => q($value < 0)
+  | .nonneg => RealOrder.le q(0) value
+  | .nonpos => RealOrder.le value q(0)
+  | .positive => RealOrder.lt q(0) value
+  | .negative => RealOrder.lt value q(0)
 
 private def signView? (goal : Expr) : MetaM (Option (Sign × Expr)) := do
   let args := goal.getAppArgs
@@ -250,6 +252,18 @@ private def availableFacts : SearchM (Array Expr) := do
         (← Morew.Elab.Evidence.complete declaration.toExpr) then
       facts := facts.push declaration.toExpr
   return facts
+
+private structure ScopedFact where
+  proof : Expr
+  pending : Array Expr := #[]
+
+private def ScopedFact.apply (fact : ScopedFact) (argument : Expr) : ScopedFact :=
+  { proof := mkApp fact.proof argument, pending := fact.pending.push argument }
+
+private inductive FactMode where
+  | scoped
+  | complete
+  deriving BEq
 
 mutual
 
@@ -327,11 +341,7 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
   -- Numeric evaluation is deliberately restricted to closed propositions.
   if !goal.hasFVar then
     if let some proof ← attempt goal do
-        let proof ← mapLetDeclZeta `_dcpLE q(LE ℝ) q(inferInstance : LE ℝ) fun _ => do
-          mapLetDeclZeta `_dcpLT q(LT ℝ) q(inferInstance : LT ℝ) fun _ => do
-          mapLetDeclZeta `_dcpPreorder q(Preorder ℝ) q(inferInstance : Preorder ℝ) fun _ => do
-          mapLetDeclZeta `_dcpPartialOrder q(PartialOrder ℝ)
-            q(inferInstance : PartialOrder ℝ) fun _ => do
+        let proof ← RealOrder.withInstances do
           let ⟨true, proof⟩ ← Mathlib.Meta.NormNum.deriveBool goal
             | throwError "closed numerical evidence was not established"
           return proof
@@ -339,98 +349,75 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
       return some proof
   return none
 
-private partial def solveArguments (goal proof : Expr) (arguments : Array Expr)
+private partial def solveArguments (goal : Expr) (fact : ScopedFact)
     (depth : Nat) (transparency : TransparencyMode := .reducible) : SearchM (Option Expr) := do
   -- A scoped fact's index may occur only in a membership premise, rather than
   -- its conclusion. Infer such indices from complete facts in the current scope.
-  for argument in arguments do
+  for argument in fact.pending do
     let argument ← instantiateMVars argument
     if !argument.isMVar then continue
     let type ← instantiateMVars (← inferType argument)
     unless type.hasMVar && (← isProp type) do continue
-    for fact in ← availableFacts do
-      if let some result ← solveArgumentFromFact goal proof arguments argument fact
-          depth transparency then
+    for candidate in ← availableFacts do
+      if let some result ← visitFact goal { proof := candidate } .complete fun candidate => do
+          unless ← withTransparency transparency
+              (isDefEq (← inferType candidate.proof) (← inferType argument)) do return none
+          argument.mvarId!.assign candidate.proof
+          solveArguments goal fact depth transparency then
         return some result
-  for argument in arguments do
+  for argument in fact.pending do
     let argument ← instantiateMVars argument
     if !argument.isMVar then continue
     let type ← instantiateMVars (← inferType argument)
     if type.hasMVar || !(← isProp type) then return none
     let some evidence ← proveCore type (depth + 1) | return none
     argument.mvarId!.assign evidence
-  let proof ← instantiateMVars proof
+  let proof ← instantiateMVars fact.proof
   if proof.hasMVar || !(← isDefEq (← inferType proof) goal) then return none
   return some proof
 
-private partial def solveArgumentFromFact (goal proof : Expr) (arguments : Array Expr)
-    (argument fact : Expr) (depth : Nat) (transparency : TransparencyMode) :
-    SearchM (Option Expr) := do
+-- Matching and the remaining premise search share a transaction, while every
+-- visited node consumes budget even when its alternative fails.
+private partial def visitFact (goal : Expr) (fact : ScopedFact) (mode : FactMode)
+    (accept : ScopedFact → SearchM (Option Expr)) : SearchM (Option Expr) := do
   unless ← spend do return none
-  if let some result ← attempt goal do
-      unless ← withTransparency transparency
-          (isDefEq (← inferType fact) (← inferType argument)) do return none
-      argument.mvarId!.assign fact
-      solveArguments goal proof arguments depth transparency then
+  if let some result ← attempt goal (accept fact) then
     return some result
-  -- Only project already complete facts here: quantified facts still require
-  -- their own premises. Each alternative retains the shared search budget.
-  let type ← whnf (← inferType fact)
+  let type ← whnf (← inferType fact.proof)
+  if mode == .scoped then
+    if let .forallE _ domain _ _ := type then
+      let argument ← mkFreshExprMVar domain
+      return ← visitFact goal (fact.apply argument) mode accept
   if type.isAppOfArity ``And 2 then
     for name in #[``And.left, ``And.right] do
       if let some result ← attempt goal do
-          solveArgumentFromFact goal proof arguments argument (← mkAppM name #[fact])
-            depth transparency then
+          visitFact goal { fact with proof := ← mkAppM name #[fact.proof] } mode accept then
         return some result
-  return none
-
-private partial def projectFact (goal proof : Expr) (arguments : Array Expr)
-    (depth : Nat) (transparency : TransparencyMode) : SearchM (Option Expr) := do
-  unless ← spend do return none
-  let type ← inferType proof
-  if let some result ← attempt goal do
-      unless ← withTransparency transparency (isDefEq type goal) do return none
-      solveArguments goal proof arguments depth transparency then
-    return some result
-  let type ← whnf type
-  if type.isForall then
-    -- Conjunction projections can expose further scoped premises. Retain the
-    -- outer arguments so every premise is discharged after specialization.
-    let (moreArguments, _, _) ← forallMetaTelescopeReducing type
-    return ← projectFact goal (mkAppN proof moreArguments) (arguments ++ moreArguments)
-      depth transparency
-  if type.isAppOfArity ``And 2 then
-    for name in #[``And.left, ``And.right] do
-      if let some result ← attempt goal do
-          projectFact goal (← mkAppM name #[proof]) arguments depth transparency then
-        return some result
-  if type.isConstOf ``False then
+  if mode == .scoped && type.isConstOf ``False then
     return ← attempt goal do
-      solveArguments goal (← mkFalseElim goal proof) arguments depth transparency
+      accept { fact with proof := ← mkFalseElim goal fact.proof }
   return none
 
 private partial def fromFact (goal fact : Expr) (depth : Nat)
     (transparency : TransparencyMode) : SearchM (Option Expr) :=
   attempt goal do
-    unless ← spend do return none
-    let type ← inferType fact
-    if ← withTransparency transparency (isDefEq type goal) then return some fact
-    let (arguments, _, _) ← forallMetaTelescopeReducing type
-    projectFact goal (mkAppN fact arguments) arguments depth transparency
+    visitFact goal { proof := fact } .scoped fun fact => do
+      unless ← withTransparency transparency (isDefEq (← inferType fact.proof) goal) do
+        return none
+      solveArguments goal fact depth transparency
 
 private partial def rule (goal : Expr) (name : Name) (values : Array Expr)
     (depth : Nat) : SearchM (Option Expr) :=
   attempt goal do
     unless ← spend do return none
-    let mut proof ← mkAppM name values
-    let mut arguments := #[]
+    let mut fact : ScopedFact := { proof := ← mkAppM name values }
     for _ in [:16] do
-      let type ← inferType proof
-      if ← isDefEq type goal then return ← solveArguments goal proof arguments depth
+      let type ← inferType fact.proof
+      if ← isDefEq type goal then return ← solveArguments goal fact depth
       let .forallE _ domain _ _ ← whnf type | return none
+      unless ← spend do return none
       let argument ← mkFreshExprMVar domain
-      arguments := arguments.push argument
-      proof := mkApp proof argument
+      fact := fact.apply argument
     return none
 
 private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
