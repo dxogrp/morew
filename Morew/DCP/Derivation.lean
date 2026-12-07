@@ -75,6 +75,19 @@ inductive Derivation : Set X → Curvature → (X → ℝ) → Type (max u 1) wh
       (atom : Atom atomDomain curvature f) (argument : X →ᵃ[ℝ] Y)
       (domain_convex : Convex ℝ domain) (range : Set.MapsTo argument domain atomDomain) :
       Derivation domain curvature (fun x => f (argument x))
+  /-- Precompose an atom with a scalar expression affine on the evaluation domain. -/
+  | compAffineScalar {domain : Set X} {atomDomain : Set ℝ}
+      {curvature : Curvature} {f : ℝ → ℝ} {g : X → ℝ}
+      (atom : Atom atomDomain curvature f) (argument : Derivation domain .affine g)
+      (range : Set.MapsTo g domain atomDomain) :
+      Derivation domain curvature (fun x => f (g x))
+  /-- Precompose an atom with coordinate expressions affine on the evaluation domain. -/
+  | compAffineArgs {domain : Set X} {ι : Type} {atomDomain : Set (ι → ℝ)}
+      {curvature : Curvature} {f : (ι → ℝ) → ℝ} {g : X → ι → ℝ}
+      (atom : Atom atomDomain curvature f) (domain_convex : Convex ℝ domain)
+      (arguments : ∀ i, Derivation domain .affine (fun x => g x i))
+      (range : Set.MapsTo g domain atomDomain) :
+      Derivation domain curvature (fun x => f (g x))
   /-- A convex increasing atom applied to a convex expression. -/
   | compConvexMonotone {domain : Set X} {atomDomain : Set ℝ} {f : ℝ → ℝ} {g : X → ℝ}
       (atom : Atom atomDomain .convex f) (argument : Derivation domain .convex g)
@@ -128,6 +141,10 @@ theorem Derivation.sound {domain : Set X} {curvature : Curvature} {f : X → ℝ
   | restrict derivation subset domain_convex ih => exact ih.restrict subset domain_convex
   | compAffine atom argument domain_convex range =>
     exact atom.sound.compAffineMap argument domain_convex range
+  | compAffineScalar atom argument range ih =>
+    exact atom.sound.compAffine ih range
+  | compAffineArgs atom domain_convex arguments range ih =>
+    exact atom.sound.compAffineArgs domain_convex ih range
   | compConvexMonotone atom argument range monotone ih =>
     exact convexOn_comp_monotone ih atom.sound range monotone
   | compConvexAntitone atom argument range antitone ih =>
