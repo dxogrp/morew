@@ -6,7 +6,7 @@ module
 
 public import Morew.Elab.DCP.Registry
 public import Mathlib.Data.Fin.VecNotation
-public meta import Morew.DCP.Curvature
+public meta import Morew.DCP.Atom
 public meta import Morew.Elab.Evidence
 public meta import Morew.Elab.Expr
 public meta import Morew.Elab.State

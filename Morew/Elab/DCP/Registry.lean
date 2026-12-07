@@ -4,7 +4,7 @@ SPDX-License-Identifier: Apache-2.0
 -/
 module
 
-public import Morew.DCP.Curvature
+public import Morew.DCP.Atom
 public import Morew.Elab.Rewrite.Registry
 
 /-! Scoped discovery of typed DCP atoms. Mathematical metadata remains in the
