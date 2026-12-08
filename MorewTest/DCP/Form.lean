@@ -95,9 +95,11 @@ example (x : ℝ) : (∀ i, (boundedForm.data.rows i).Holds x) ↔ boundedProble
 
 run_elab do
   let presentation ← presentationFor (← Affine.elaborate (← `(boundedProblem)))
-  let type ← mkAppM ``PartialOrder #[mkConst ``Real]
-  withLocalDecl `foreignOrder .instImplicit type fun _ => do
-    discard <| requireForm presentation
+  let real := Lean.mkConst ``Real
+  for type in #[← mkAppM ``PartialOrder #[real], ← mkAppM ``AddCommMonoid #[real],
+      ← mkAppM ``SMul #[real, real]] do
+    withLocalDecl `foreign .instImplicit type fun _ => do
+      discard <| requireForm presentation
 
 def logProblem : Problem ℝ (OrderDual ℝ) where
   objective := Real.log
@@ -154,6 +156,11 @@ def finiteSumArgumentLogForm (n : ℕ) (s : Fin n → Finset (Fin n)) := max_dcp
     ⟨fun x => ∑ i, ∑ j ∈ s i, Real.log (x.1 i + x.2 j),
       fun x => ∀ i, ∀ j ∈ s i, 1 ≤ x.1 i + x.2 j⟩)
 
+def finiteSumEqualityLogForm (n : ℕ) (s : Fin n → Finset (Fin n)) := max_dcp_form_for%
+  (show Problem ((Fin n → ℝ) × (Fin n → ℝ)) (OrderDual ℝ) from
+    ⟨fun x => ∑ i, ∑ j ∈ s i, Real.log (x.1 i + x.2 j),
+      fun x => ∀ i, ∀ j ∈ s i, x.1 i + x.2 j = 1⟩)
+
 def abstractFamilyForm (ι : Type) [Fintype ι] := max_dcp_form_for%
   (show Problem (ι → ℝ) (OrderDual ℝ) from
     ⟨fun x => ∑ i, Real.log (x i), fun x => ∀ i, 1 ≤ x i⟩)
@@ -206,6 +213,11 @@ example (x : ℝ) : (intervalGuardForm.data.rows (0 : Fin 1)).predicate x ↔
 def rangeForm := max_dcp_form_for%
   (show Problem (ℝ × ℝ) (OrderDual ℝ) from
     ⟨fun x => Real.sqrt x.2, fun x => x.1 ^ 2 ≤ x.2⟩)
+
+def rangeWithReindexingForm (j : Fin 2 → Fin 2) := max_dcp_form_for%
+  (show Problem (((Fin 2 → ℝ) × ℝ) × ℝ) (OrderDual ℝ) from
+    ⟨fun x => Real.sqrt x.2,
+      fun x => (∀ i, x.1.1 (j i) ≤ x.1.1 i) ∧ (1 ≤ x.1.1 0) ∧ x.1.2 ^ 2 ≤ x.2⟩)
 
 def sqrtProblem : Problem ℝ (OrderDual ℝ) where
   objective := Real.sqrt
@@ -296,6 +308,15 @@ private def manualObjective : CertifiedMax Real.log where
   domain := Set.Ioi 0
   domain_convex := convex_Ioi 0
   derivation := .atom Atoms.log
+
+run_elab do
+  let source ← Affine.elaborate (← `(show Problem ℝ (OrderDual ℝ) from
+    ⟨Real.log, fun x => x ∈ Set.Ioc 0 2⟩))
+  let presentation ← presentationFor source .maximize
+  let objective ← Affine.elaborate (← `(manualObjective))
+  let type ← mkAppM ``PartialOrder #[mkConst ``Real]
+  withLocalDecl `foreignOrder .instImplicit type fun _ => do
+    discard <| requireForm presentation { objective? := some objective }
 
 private def manualMinObjective : CertifiedMin (fun x : ℝ => -Real.log x) where
   domain := Set.Ioi 0

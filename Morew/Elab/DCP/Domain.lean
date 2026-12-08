@@ -90,9 +90,18 @@ private def manualInclusion (session : AnalysisSession) (input feasible : Expr)
 Explicit domain inclusion may inspect original feasibility; curvature checks may not. -/
 def infer (session : AnalysisSession) (input feasible : Expr)
     (guards : Array Guard) (manuals : Array Manual) : MetaM (Except Expr.Error Result) := do
+  -- Use the selected decision algebra rather than synthesizing its weaker
+  -- parent instances separately, since local instances can shadow those parents.
+  let semiring := q(inferInstance : Semiring ℝ)
+  let group ← synthInstance (← mkAppM ``AddCommGroup #[input])
+  let monoid ← mkAppOptM ``AddCommGroup.toAddCommMonoid #[some input, some group]
+  let module ← synthInstance (← mkAppOptM ``_root_.Module
+    #[some q(ℝ), some input, some semiring, some monoid])
+  let smul ← mkProjection module `toSMul
+  let convexArgs := #[some q(ℝ), some input, some semiring,
+    some q(inferInstance : PartialOrder ℝ), some monoid, some smul]
   let univ ← mkAppOptM ``Set.univ #[some input]
-  let convex ← mkAppOptM ``convex_univ #[some q(ℝ), some input,
-    some q(inferInstance : Semiring ℝ), some q(inferInstance : PartialOrder ℝ), none, none]
+  let convex ← mkAppOptM ``convex_univ convexArgs
   let mut current : DomainContext := { domain := univ, convexity := convex }
   let mut included ← withLocalDeclD `point input fun point =>
     withLocalDeclD `feasible (mkApp feasible point) fun hypothesis =>
@@ -109,7 +118,8 @@ def infer (session : AnalysisSession) (input feasible : Expr)
       let manual := manuals[index]!
       let some membership ← manualInclusion session input feasible current included
           manual.domain.domain | continue
-      let convex ← mkAppM ``Convex.inter #[current.convexity, manual.domain.convexity]
+      let convex ← mkAppOptM ``Convex.inter
+        (convexArgs ++ #[none, none, some current.convexity, some manual.domain.convexity])
       let old := current.domain
       (current, included) ← intersect input feasible current included manual.domain.domain
         convex membership
