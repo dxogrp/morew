@@ -80,6 +80,126 @@ private meta def onWithoutExpansion (term domain convexity : TSyntax `term)
   check source { domain, convexity } required success
     (some { maxExpansionDepth := 0 }) (selection? := selection?)
 
+private def zeroAbove (x : ℝ) : ℝ := min x 0
+
+@[morew_dcp] private def zeroAboveAtom : Atom (Set.Ici 0) .constant zeroAbove where
+  sound := ⟨convex_Ici 0, 0, fun _ hx => min_eq_right hx⟩
+
+private def wrappedOne (x : ℝ) : ℝ := one x
+
+section
+
+attribute [local irreducible] one zeroAbove
+
+-- Constant scalar and coordinate inputs preserve constancy through registered atoms.
+run_elab do
+  for term in #[
+      ← `(fun x : ℝ => Real.exp (one x)),
+      ← `(fun x : ℝ => max (one x) (one (-x)))] do
+    let source ← MorewTest.Affine.elaborate term
+    let domain ← univDomain source
+    for required in #[Curvature.constant, .affine, .convex, .concave] do
+      check source domain required
+      check source domain required true (some { maxExpansionDepth := 0 })
+  for term in #[
+      ← `(fun x : ℝ => |one x|),
+      ← `(fun x : ℝ => dotProduct ![(-1 : ℝ), 2] ![one x, one (-x)]),
+      ← `(fun x : ℝ => Real.log (Real.exp (one x))),
+      ← `(fun x : ℝ => Real.log (one (Real.sin x)))] do
+    assertDCP term .constant
+    withoutExpansion term .constant
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => Real.exp (one x)))
+  for selection in #[Morew.Elab.DCP.AtomSelection.declaration ``Morew.DCP.Atoms.exp,
+      .certificate (mkConst ``Morew.DCP.Atoms.exp)] do
+    check source (← univDomain source) .constant true (some { maxExpansionDepth := 0 })
+      (selection? := some selection)
+
+-- A compatible outer atom may still need a stronger curvature proof for its child.
+run_elab do
+  for term in #[
+      ← `(fun x : ℝ => |Real.exp (one x)|),
+      ← `(fun x : ℝ => |Real.exp (wrappedOne x)|)] do
+    let source ← MorewTest.Affine.elaborate term
+    let domain ← univDomain source
+    check source domain .convex true (some { maxExpansionSteps := 1 })
+    check source domain .convex true (some { maxExpansionSteps := 1 })
+      (selection? := some (.declaration ``Morew.DCP.Atoms.abs))
+  withoutExpansion (← `(fun x : ℝ => |Real.exp (one x)|)) .convex true
+    (some (.declaration ``Morew.DCP.Atoms.abs))
+  -- Native arithmetic also retries children with constant-input composition enabled.
+  withoutExpansion (← `(fun x : ℝ => Real.exp (one x) + x)) .affine
+
+-- A constant outer atom needs only domain evidence, even without monotonicity metadata.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => one (Real.sin x)))
+  let atom ← MorewTest.Affine.elaborate
+    (← `(show Atom Set.univ .constant one from { sound := oneAtom.sound }))
+  check source (← univDomain source) .constant (selection? := some (.certificate atom))
+  check source (← univDomain source) .constant true (some { maxExpansionDepth := 0 })
+    (selection? := some (.certificate atom))
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => zeroAbove ((Real.sin x) ^ 2)))
+  for required in #[Curvature.constant, .affine, .convex, .concave] do
+    check source (← univDomain source) required
+    check source (← univDomain source) required true (some { maxExpansionDepth := 0 })
+  withoutExpansion (← `(fun x : ℝ => zeroAbove (Real.exp x))) .constant
+  withoutExpansion (← `(fun x : ℝ => zeroAbove (-(Real.exp x)))) .constant false
+
+-- Constancy is relative to the supplied domain; composition must retain that premise.
+run_elab do
+  let domain ← MorewTest.Affine.elaborate (← `(Set.Ici (0 : ℝ)))
+  let convexity ← MorewTest.Affine.elaborate (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ)))
+  for term in #[
+      ← `(fun x : ℝ => Real.exp (zeroAbove x)),
+      ← `(fun x : ℝ => dotProduct ![(-1 : ℝ), 2] ![zeroAbove x, one x])] do
+    let source ← MorewTest.Affine.elaborate term
+    check source { domain, convexity } .constant
+    check source { domain, convexity } .constant true (some { maxExpansionDepth := 0 })
+    check source (← univDomain source) .constant false
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => |-(one x)|))
+  check source (← univDomain source) .constant true (some { maxExpansionDepth := 0 })
+  check source (← univDomain source) .constant false
+    (selection? := some (.declaration ``Morew.DCP.Atoms.absNonneg))
+  for term in #[
+      ← `(fun x : ℝ => Real.exp x),
+      ← `(fun x : ℝ => max (one x) x),
+      ← `(fun x : ℝ => dotProduct ![(-1 : ℝ), 2] ![one x, x]),
+      ← `(fun x : ℝ =>
+        letI : Mul ℝ := ⟨fun _ _ => x⟩
+        dotProduct ![(1 : ℝ), 2] ![one x, one x])] do
+    assertRejected term .constant
+    withoutExpansion term .constant false
+
+-- Helpers exposing constant children and their ranges use the enclosing expansion budget.
+run_elab do
+  for term in #[
+      ← `(fun x : ℝ => Real.exp (wrappedOne x)),
+      ← `(fun x : ℝ => zeroAbove (wrappedOne x))] do
+    let source ← MorewTest.Affine.elaborate term
+    let domain ← univDomain source
+    check source domain .constant
+    check source domain .constant false (some { maxExpansionDepth := 0 })
+    check source domain .constant false (some { maxExpansionSteps := 0 })
+    check source domain .constant true (some { maxExpansionDepth := 1, maxExpansionSteps := 1 })
+
+end
+
+private def aTwiceConvexAtom : Atom Set.univ .convex twice where
+  sound := twiceAtom.sound.1
+
+private def affineChild (x : ℝ) : ℝ := x + x
+
+section
+
+attribute [local morew_dcp] aTwiceConvexAtom
+attribute [local irreducible] twice
+
+-- Speculative constancy must not consume the helper budget of a compatible atom.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => twice (affineChild x)))
+  check source (← univDomain source) .affine true (some { maxExpansionSteps := 1 })
+
+end
+
 private def lowerBoundedScale (a x : ℝ) : ℝ := a * x ^ 2
 
 @[morew_dcp] private def lowerBoundedScaleAtom (a : ℝ) (ha : 1 ≤ a) :
@@ -295,6 +415,17 @@ run_elab do
     `(fun (n : Nat) (x : Fin n → ℝ) => (uniformSum (fun i => rise (x i))) ^ 2))
   lambdaBoundedTelescope family 1 fun _ source => do
     check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
+
+-- Constant-coordinate composition retains child ranges for a symbolic product domain.
+section
+attribute [local irreducible] one
+run_elab do
+  let family ← MorewTest.Affine.elaborate (←
+    `(fun (n : Nat) (x : Fin n → ℝ) => uniformSum (fun i => one (x i))))
+  lambdaBoundedTelescope family 1 fun _ source => do
+    check source (← univDomain source) .constant
+    check source (← univDomain source) .constant true (some { maxExpansionDepth := 0 })
+end
 
 -- A sum's scoped child ranges remain usable when the summand omits the index.
 run_elab do

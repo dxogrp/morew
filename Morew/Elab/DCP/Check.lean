@@ -114,6 +114,7 @@ private meta structure Context where
   session : IO.Ref Session
   reduction : Reduction
   finiteInstances : List Expr := []
+  allowConstantInputs : Bool := true
 
 private meta structure Result where
   derivation : Expr
@@ -371,30 +372,41 @@ private meta partial def reify (ctx : Context) (point original : Expr) (required
         finiteInstances := (ctx.finiteInstances ++ instances.toList).eraseDups }
       let result ← reify expandedCtx point expanded required (depth + 1) selection?
       return some { result with derivation := ← finish ctx point original result.derivation required }
-    if let some selection := selection? then
-      let result ← attempt body <| selected ctx point body required depth selection
-      match result with
-      | .ok result => return result
-      | .error error =>
-        -- Field selection retains the explicitly chosen atom through charged container unfolding.
-        let head := body.getAppFn
-        if head.isConstOf ``Morew.Problem.objective || head.isConstOf ``Morew.Problem.feasible ||
-            (match head with | .proj ``Morew.Problem .. => true | _ => false) then
-          if let some result ← expand selection? then return result
-        throwThe Expr.Error error
+    -- Recursive affine probes must not spend helper resources on speculative constancy.
+    let phases := if ctx.allowConstantInputs then #[false, true] else #[false]
     let mut failure? : Option Expr.Error := none
-    for name in ← Registry.candidates body do
-      tick ctx body
-      let candidate ← attempt body <| selected ctx point body required depth (.declaration name)
-      match candidate with
-      | .ok result => return result
-      | .error error =>
-        if (← ctx.session.get).steps ≥ ctx.config.maxSearchSteps then tick ctx body
-        if failure?.isNone then failure? := some error
-    let native ← attempt body <| arithmetic ctx point body required depth
-    if let .ok result := native then return result
-    if let .error error := native then
-      if failure?.isNone then failure? := some error
+    if let some selection := selection? then
+      for allowConstantInputs in phases do
+        let candidate ← attempt body <|
+          selected { ctx with allowConstantInputs } point body required depth selection
+        match candidate with
+        | .ok result => return result
+        | .error error => failure? := some error
+      -- Field selection retains the explicitly chosen atom through charged container unfolding.
+      let head := body.getAppFn
+      if head.isConstOf ``Morew.Problem.objective || head.isConstOf ``Morew.Problem.feasible ||
+          (match head with | .proj ``Morew.Problem .. => true | _ => false) then
+        if let some result ← expand selection? then return result
+      if let some error := failure? then throwThe Expr.Error error
+      reject body "the selected atom does not establish the requested curvature"
+    let candidates ← Registry.candidates body
+    for allowConstantInputs in phases do
+      let phaseCtx := { ctx with allowConstantInputs }
+      let mut phaseFailure? : Option Expr.Error := none
+      for name in candidates do
+        tick ctx body
+        let candidate ← attempt body <|
+          selected phaseCtx point body required depth (.declaration name)
+        match candidate with
+        | .ok result => return result
+        | .error error =>
+          if (← ctx.session.get).steps ≥ ctx.config.maxSearchSteps then tick ctx body
+          if phaseFailure?.isNone then phaseFailure? := some error
+      let native ← attempt body <| arithmetic phaseCtx point body required depth
+      if let .ok result := native then return result
+      if let .error error := native then
+        if phaseFailure?.isNone then phaseFailure? := some error
+      failure? := phaseFailure?
     if let some result ← expand none then return result
     -- Nested helpers in native affine operations become available only after ordinary DCP rules.
     -- Earlier affine shortcuts remain non-expanding so failed nonlinear alternatives consume no helpers.
@@ -433,13 +445,44 @@ where
     let app ← match matched with
       | .ok app => pure app
       | .error error => throwThe Expr.Error error
-    unless (← weakening? app.curvature required).isSome do
-      reject body "the selected atom has incompatible curvature"
     let source ← mkLambdaFVars #[point] app.argument
-    -- Affine precomposition needs no monotonicity information.
+    let composeArguments (constantInputs : Bool) : CheckM Result := do
+      let inputCurvature := if constantInputs then Curvature.constant else .affine
+      let (certificate, facts, range) ← if ← isDefEq app.inputType (mkConst ``Real) then do
+          let child ← reify ctx point app.argument inputCurvature depth
+          let range ← mapsTo ctx point app.argument app.domain child.facts
+          let certificate ← mkAppM (if constantInputs then
+            ``Morew.DCP.Derivation.compConstantScalar else ``Morew.DCP.Derivation.compAffineScalar)
+            #[app.atom, child.derivation, range]
+          pure (certificate, child.facts, range)
+        else do
+          let .forallE _ index scalar _ ← whnf app.inputType
+            | reject app.argument "expected a scalar or family of real arguments"
+          unless !scalar.hasLooseBVars && (← isDefEq scalar (mkConst ``Real)) do
+            reject app.argument "expected a family of real arguments"
+          let (family, facts) ← argumentFamily ctx point app.argument index
+            (fun _ => pure (curvatureExpr inputCurvature)) depth
+          let range ← mapsTo ctx point app.argument app.domain facts
+          let certificate ← mkAppM (if constantInputs then
+            ``Morew.DCP.Derivation.compConstantArgs else ``Morew.DCP.Derivation.compAffineArgs)
+            #[app.atom, ctx.domain.convexity, family, range]
+          pure (certificate, facts, range)
+      return {
+        derivation := ← finish ctx point body certificate required
+        facts := facts ++ (← outputFacts ctx point app range) }
+    -- Constant inputs can establish stronger curvature than the outer atom.
+    -- Constant-input search follows ordinary composition, including explicit selection.
+    unless (← weakening? app.curvature required).isSome do
+      unless ctx.allowConstantInputs do
+        reject body "the selected atom has incompatible curvature"
+      return ← composeArguments (constantInputs := true)
+    -- Constant outer atoms need only domain evidence; otherwise try exact affine inputs.
     let direct ← attempt body do
       let range ← mapsTo ctx point app.argument app.domain
-      let certificate ← if (← ctx.reduction.reduce point app.argument) == point then
+      let certificate ← if app.curvature == .constant then
+          mkAppM ``Morew.DCP.Derivation.compConstantOuter
+            #[app.atom, source, ctx.domain.convexity, range]
+        else if (← ctx.reduction.reduce point app.argument) == point then
           let smaller ← withLocalDeclD `x (← inferType point) fun x => do
             let membership ← mkAppM ``Membership.mem #[ctx.domain.domain, x]
             withLocalDeclD `hx membership fun hx => do
@@ -455,27 +498,7 @@ where
         derivation := ← finish ctx point body certificate required
         facts := ← outputFacts ctx point app range : Result }
     if let .ok result := direct then return result
-    let recursiveAffine ← attempt body do
-      let (certificate, facts, range) ← if ← isDefEq app.inputType (mkConst ``Real) then do
-          let child ← reify ctx point app.argument .affine depth
-          let range ← mapsTo ctx point app.argument app.domain child.facts
-          let certificate ← mkAppM ``Morew.DCP.Derivation.compAffineScalar
-            #[app.atom, child.derivation, range]
-          pure (certificate, child.facts, range)
-        else do
-          let .forallE _ index scalar _ ← whnf app.inputType
-            | reject app.argument "unsupported affine argument space"
-          unless !scalar.hasLooseBVars && (← isDefEq scalar (mkConst ``Real)) do
-            reject app.argument "expected a family of real arguments"
-          let (family, facts) ← argumentFamily ctx point app.argument index
-            (fun _ => pure (curvatureExpr .affine)) depth
-          let range ← mapsTo ctx point app.argument app.domain facts
-          let certificate ← mkAppM ``Morew.DCP.Derivation.compAffineArgs
-            #[app.atom, ctx.domain.convexity, family, range]
-          pure (certificate, facts, range)
-      return {
-        derivation := ← finish ctx point body certificate required
-        facts := facts ++ (← outputFacts ctx point app range) : Result }
+    let recursiveAffine ← attempt body <| composeArguments (constantInputs := false)
     if let .ok result := recursiveAffine then return result
     let app ← if app.curvature != required && (required == .convex || required == .concave) then do
         let some weakening ← weakening? app.curvature required
