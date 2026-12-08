@@ -151,10 +151,11 @@ def supportedLogForm (n : Nat) (s : Finset (Fin n)) := max_dcp_form_for%
     ⟨fun x => ∑ i ∈ s, Real.log (x i),
       fun x => ∀ i, let support := s; i ∈ support → 1 ≤ x i ∧ 0 ≤ Real.log (x i)⟩)
 
-def finiteSumArgumentLogForm (n : ℕ) (s : Fin n → Finset (Fin n)) := max_dcp_form_for%
+def finiteSumArgumentLogForm (n : ℕ) (s : Fin n → Finset (Fin n)) (a b : ℝ)
+    (_ha : b ≤ a) (_hb : 1 ≤ b) := max_dcp_form_for%
   (show Problem ((Fin n → ℝ) × (Fin n → ℝ)) (OrderDual ℝ) from
     ⟨fun x => ∑ i, ∑ j ∈ s i, Real.log (x.1 i + x.2 j),
-      fun x => ∀ i, ∀ j ∈ s i, 1 ≤ x.1 i + x.2 j⟩)
+      fun x => ∀ i, ∀ j ∈ s i, a ≤ x.1 i + x.2 j⟩)
 
 def finiteSumEqualityLogForm (n : ℕ) (s : Fin n → Finset (Fin n)) := max_dcp_form_for%
   (show Problem ((Fin n → ℝ) × (Fin n → ℝ)) (OrderDual ℝ) from

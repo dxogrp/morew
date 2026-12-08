@@ -32,20 +32,24 @@ Premises use the current search; a fact is retained only when its continuation s
 abbrev RangeProvider := (sources : Array Expr) → (prove : Expr → MetaM (Option Expr)) →
   (useFact : Expr → MetaM (Option Expr)) → MetaM (Option Expr)
 
+private inductive ComparisonSearch where
+  | disabled | direct | full
+  deriving BEq
+
 private structure Context where
   facts : Array Expr
   extra : Expr → MetaM (Option Expr)
   spend? : Option (MetaM Bool)
   rules : RuleProvider
   ranges : Option RangeProvider
-  comparisonSearch : Bool := true
+  comparisonSearch : ComparisonSearch := .full
   active : ExprSet := {}
 
 private abbrev SearchM := ReaderT Context (StateRefT Nat MetaM)
 
--- Keep direct facts and structural rules available during a speculative sign check.
-private def withoutComparisonSearch (action : SearchM α) : SearchM α :=
-  withReader (fun context => { context with comparisonSearch := false }) action
+-- Restrict comparison search without disabling structural rules or supplied proofs.
+private def withComparisonSearch (mode : ComparisonSearch) (action : SearchM α) : SearchM α :=
+  withReader (fun context => { context with comparisonSearch := mode }) action
 
 private def spend : SearchM Bool := do
   let remaining ← get
@@ -271,7 +275,7 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
       return some proof
     for fact in facts do
       if let some proof ← fromFact goal fact depth .default then return some proof
-    unless (← read).comparisonSearch do return none
+    if (← read).comparisonSearch == .disabled then return none
     return ← proveLinear goal facts depth
 
 -- Complete a scoped comparison using the existing premise solver. Its remaining
@@ -342,6 +346,17 @@ private partial def proveLinear (goal : Expr) (facts : Array Expr)
   let some goal ← realComparison? goal | return none
   let goal ← reduceComparisonCoordinates goal
   let mut comparisons := #[]
+  if (← read).comparisonSearch == .direct then
+    -- Speculative checks combine scalar facts already at hand without opening
+    -- membership predicates or traversing scoped families.
+    for fact in facts do
+      unless ← spend do break
+      let type ← inferType fact
+      let some comparison ← realComparison? type | continue
+      let fact ← if type == comparison then pure fact
+        else mkAppOptM ``id #[some comparison, some fact]
+      comparisons := comparisons.push fact
+    return ← tryLinearArithmetic goal comparisons
   let mut known : ExprSet := {}
   let mut sources := #[goal]
   for fact in facts do
@@ -555,9 +570,9 @@ private partial def proveSignThroughEquality (goal : Expr) (sign : Sign) (value 
 -- sign can be much cheaper than attempting to prove signs for both operands.
 private partial def proveSignThroughBound (goal : Expr) (sign : Sign) (value : Expr)
     (depth : Nat) : SearchM (Option Expr) := do
-  unless (← read).comparisonSearch do return none
-  -- Trying a candidate must leave time for the other bounds and the linear fallback.
-  withoutComparisonSearch do
+  unless (← read).comparisonSearch == .full do return none
+  -- A candidate may use direct comparisons without starting another scoped search.
+  withComparisonSearch .direct do
     let lower := sign == .nonneg || sign == .positive
     let strict := sign == .positive || sign == .negative
     for proof in ← availableFacts do
@@ -691,7 +706,7 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
   if sign == .nonneg || sign == .nonpos then
     -- Let the original nonstrict goal drive the comparison search. Its strict
     -- variant can still use the structural rules and supplied evidence.
-    return ← withoutComparisonSearch <|
+    return ← withComparisonSearch .disabled <|
       rule goal (if sign == .nonneg then ``weakenPositive else ``weakenNegative) #[value] depth
   return none
 
