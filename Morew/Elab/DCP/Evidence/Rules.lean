@@ -1,0 +1,137 @@
+/-
+Copyright 2026 Hao Zhu
+SPDX-License-Identifier: Apache-2.0
+-/
+module
+
+public import Mathlib.Algebra.Order.BigOperators.Group.Finset
+public import Mathlib.Algebra.Order.Group.PosPart
+public import Mathlib.Analysis.Real.Sqrt
+public import Mathlib.Analysis.SpecialFunctions.Log.Basic
+
+/-! Elementary sign rules with fixed real operations for DCP evidence search. -/
+
+public section
+
+namespace Morew.Elab.DCP.Evidence
+
+-- These specialized rules fix the real operations independently of ambient instances.
+theorem nonnegNeg (a : ℝ) (h : a ≤ 0) : 0 ≤ -a := neg_nonneg.mpr h
+theorem nonposNeg (a : ℝ) (h : 0 ≤ a) : -a ≤ 0 := neg_nonpos.mpr h
+theorem positiveNeg (a : ℝ) (h : a < 0) : 0 < -a := neg_pos.mpr h
+theorem negativeNeg (a : ℝ) (h : 0 < a) : -a < 0 := neg_neg_of_pos h
+theorem nonnegAdd (a b : ℝ) (ha : 0 ≤ a) (hb : 0 ≤ b) : 0 ≤ a + b :=
+  add_nonneg ha hb
+theorem nonposAdd (a b : ℝ) (ha : a ≤ 0) (hb : b ≤ 0) : a + b ≤ 0 :=
+  add_nonpos ha hb
+theorem positiveAddLeft (a b : ℝ) (ha : 0 < a) (hb : 0 ≤ b) : 0 < a + b :=
+  add_pos_of_pos_of_nonneg ha hb
+theorem positiveAddRight (a b : ℝ) (ha : 0 ≤ a) (hb : 0 < b) : 0 < a + b :=
+  add_pos_of_nonneg_of_pos ha hb
+theorem negativeAddLeft (a b : ℝ) (ha : a < 0) (hb : b ≤ 0) : a + b < 0 :=
+  add_neg_of_neg_of_nonpos ha hb
+theorem negativeAddRight (a b : ℝ) (ha : a ≤ 0) (hb : b < 0) : a + b < 0 :=
+  add_neg_of_nonpos_of_neg ha hb
+theorem nonnegSub (a b : ℝ) (ha : 0 ≤ a) (hb : b ≤ 0) : 0 ≤ a - b := by
+  rw [sub_eq_add_neg]
+  exact add_nonneg ha (neg_nonneg.mpr hb)
+theorem nonposSub (a b : ℝ) (ha : a ≤ 0) (hb : 0 ≤ b) : a - b ≤ 0 := by
+  rw [sub_eq_add_neg]
+  exact add_nonpos ha (neg_nonpos.mpr hb)
+theorem positiveSubLeft (a b : ℝ) (ha : 0 < a) (hb : b ≤ 0) : 0 < a - b := by
+  rw [sub_eq_add_neg]
+  exact add_pos_of_pos_of_nonneg ha (neg_nonneg.mpr hb)
+theorem positiveSubRight (a b : ℝ) (ha : 0 ≤ a) (hb : b < 0) : 0 < a - b := by
+  rw [sub_eq_add_neg]
+  exact add_pos_of_nonneg_of_pos ha (neg_pos.mpr hb)
+theorem negativeSubLeft (a b : ℝ) (ha : a < 0) (hb : 0 ≤ b) : a - b < 0 := by
+  rw [sub_eq_add_neg]
+  exact add_neg_of_neg_of_nonpos ha (neg_nonpos.mpr hb)
+theorem negativeSubRight (a b : ℝ) (ha : a ≤ 0) (hb : 0 < b) : a - b < 0 := by
+  rw [sub_eq_add_neg]
+  exact add_neg_of_nonpos_of_neg ha (neg_neg_of_pos hb)
+theorem nonnegMul (a b : ℝ) (ha : 0 ≤ a) (hb : 0 ≤ b) : 0 ≤ a * b :=
+  mul_nonneg ha hb
+theorem nonnegMulNegative (a b : ℝ) (ha : a ≤ 0) (hb : b ≤ 0) : 0 ≤ a * b :=
+  mul_nonneg_of_nonpos_of_nonpos ha hb
+theorem nonposMulLeft (a b : ℝ) (ha : a ≤ 0) (hb : 0 ≤ b) : a * b ≤ 0 :=
+  mul_nonpos_of_nonpos_of_nonneg ha hb
+theorem nonposMulRight (a b : ℝ) (ha : 0 ≤ a) (hb : b ≤ 0) : a * b ≤ 0 :=
+  mul_nonpos_of_nonneg_of_nonpos ha hb
+theorem positiveMul (a b : ℝ) (ha : 0 < a) (hb : 0 < b) : 0 < a * b :=
+  mul_pos ha hb
+theorem positiveMulNegative (a b : ℝ) (ha : a < 0) (hb : b < 0) : 0 < a * b :=
+  mul_pos_of_neg_of_neg ha hb
+theorem negativeMulLeft (a b : ℝ) (ha : a < 0) (hb : 0 < b) : a * b < 0 :=
+  mul_neg_of_neg_of_pos ha hb
+theorem negativeMulRight (a b : ℝ) (ha : 0 < a) (hb : b < 0) : a * b < 0 :=
+  mul_neg_of_pos_of_neg ha hb
+theorem nonnegInv (a : ℝ) (h : 0 ≤ a) : 0 ≤ a⁻¹ := inv_nonneg.mpr h
+theorem nonposInv (a : ℝ) (h : a ≤ 0) : a⁻¹ ≤ 0 := inv_nonpos.mpr h
+theorem positiveInv (a : ℝ) (h : 0 < a) : 0 < a⁻¹ := inv_pos.mpr h
+theorem negativeInv (a : ℝ) (h : a < 0) : a⁻¹ < 0 := inv_neg''.mpr h
+theorem nonnegDiv (a b : ℝ) (ha : 0 ≤ a) (hb : 0 ≤ b) : 0 ≤ a / b :=
+  div_nonneg ha hb
+theorem nonnegDivNegative (a b : ℝ) (ha : a ≤ 0) (hb : b ≤ 0) : 0 ≤ a / b :=
+  div_nonneg_of_nonpos ha hb
+theorem nonposDivLeft (a b : ℝ) (ha : a ≤ 0) (hb : 0 ≤ b) : a / b ≤ 0 :=
+  div_nonpos_of_nonpos_of_nonneg ha hb
+theorem nonposDivRight (a b : ℝ) (ha : 0 ≤ a) (hb : b ≤ 0) : a / b ≤ 0 :=
+  div_nonpos_of_nonneg_of_nonpos ha hb
+theorem positiveDiv (a b : ℝ) (ha : 0 < a) (hb : 0 < b) : 0 < a / b :=
+  div_pos ha hb
+theorem positiveDivNegative (a b : ℝ) (ha : a < 0) (hb : b < 0) : 0 < a / b :=
+  div_pos_of_neg_of_neg ha hb
+theorem negativeDivLeft (a b : ℝ) (ha : a < 0) (hb : 0 < b) : a / b < 0 :=
+  div_neg_of_neg_of_pos ha hb
+theorem negativeDivRight (a b : ℝ) (ha : 0 < a) (hb : b < 0) : a / b < 0 :=
+  div_neg_of_pos_of_neg ha hb
+theorem weakenPositive (a : ℝ) (h : 0 < a) : 0 ≤ a := h.le
+theorem weakenNegative (a : ℝ) (h : a < 0) : a ≤ 0 := h.le
+theorem nonzeroPositive (a : ℝ) (h : 0 < a) : a ≠ 0 := ne_of_gt h
+theorem nonzeroNegative (a : ℝ) (h : a < 0) : a ≠ 0 := ne_of_lt h
+theorem nonzeroSymmetric (a : ℝ) (h : a ≠ 0) : (0 : ℝ) ≠ a := h.symm
+theorem nonnegAbs (a : ℝ) : 0 ≤ |a| := abs_nonneg a
+theorem positiveAbs (a : ℝ) (h : a ≠ 0) : 0 < |a| := abs_pos.mpr h
+theorem nonnegPosPart (a : ℝ) : 0 ≤ a⁺ := posPart_nonneg a
+theorem positivePosPart (a : ℝ) (h : 0 < a) : 0 < a⁺ := posPart_pos h
+theorem nonnegMaxLeft (a b : ℝ) (h : 0 ≤ a) : 0 ≤ max a b :=
+  h.trans (le_max_left a b)
+theorem nonnegMaxRight (a b : ℝ) (h : 0 ≤ b) : 0 ≤ max a b :=
+  h.trans (le_max_right a b)
+theorem nonposMax (a b : ℝ) (ha : a ≤ 0) (hb : b ≤ 0) : max a b ≤ 0 :=
+  max_le ha hb
+theorem positiveMaxLeft (a b : ℝ) (h : 0 < a) : 0 < max a b :=
+  h.trans_le (le_max_left a b)
+theorem positiveMaxRight (a b : ℝ) (h : 0 < b) : 0 < max a b :=
+  h.trans_le (le_max_right a b)
+theorem negativeMax (a b : ℝ) (ha : a < 0) (hb : b < 0) : max a b < 0 :=
+  max_lt_iff.mpr ⟨ha, hb⟩
+theorem nonnegMin (a b : ℝ) (ha : 0 ≤ a) (hb : 0 ≤ b) : 0 ≤ min a b :=
+  le_min ha hb
+theorem nonposMinLeft (a b : ℝ) (h : a ≤ 0) : min a b ≤ 0 :=
+  (min_le_left a b).trans h
+theorem nonposMinRight (a b : ℝ) (h : b ≤ 0) : min a b ≤ 0 :=
+  (min_le_right a b).trans h
+theorem positiveMin (a b : ℝ) (ha : 0 < a) (hb : 0 < b) : 0 < min a b :=
+  lt_min ha hb
+theorem negativeMinLeft (a b : ℝ) (h : a < 0) : min a b < 0 :=
+  (min_le_left a b).trans_lt h
+theorem negativeMinRight (a b : ℝ) (h : b < 0) : min a b < 0 :=
+  (min_le_right a b).trans_lt h
+theorem nonnegSquare (a : ℝ) : 0 ≤ a ^ 2 := sq_nonneg a
+theorem positiveSquare (a : ℝ) (h : a ≠ 0) : 0 < a ^ 2 := sq_pos_of_ne_zero h
+theorem nonnegExp (a : ℝ) : 0 ≤ Real.exp a := (Real.exp_pos a).le
+theorem positiveExp (a : ℝ) : 0 < Real.exp a := Real.exp_pos a
+theorem nonnegSqrt (a : ℝ) : 0 ≤ Real.sqrt a := Real.sqrt_nonneg a
+theorem positiveSqrt (a : ℝ) (h : 0 < a) : 0 < Real.sqrt a := Real.sqrt_pos.mpr h
+theorem nonnegSum {ι : Type*} (s : Finset ι) (f : ι → ℝ)
+    (h : ∀ i ∈ s, 0 ≤ f i) : 0 ≤ ∑ i ∈ s, f i := Finset.sum_nonneg h
+theorem nonposSum {ι : Type*} (s : Finset ι) (f : ι → ℝ)
+    (h : ∀ i ∈ s, f i ≤ 0) : (∑ i ∈ s, f i) ≤ 0 := Finset.sum_nonpos h
+theorem nonnegEmptySum {ι : Type*} (s : Finset ι) (f : ι → ℝ)
+    (empty : s = ∅) : 0 ≤ ∑ i ∈ s, f i := by simp [empty]
+theorem nonposEmptySum {ι : Type*} (s : Finset ι) (f : ι → ℝ)
+    (empty : s = ∅) : (∑ i ∈ s, f i) ≤ 0 := by simp [empty]
+
+end Morew.Elab.DCP.Evidence

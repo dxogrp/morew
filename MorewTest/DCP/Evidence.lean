@@ -60,6 +60,100 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => 0 < Real.sqrt x)) false
   checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ x) => 0 < x)) false
 
+-- Linear evidence accepts both orientations of canonical real order.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun x : ℝ => fun (_ : x ≥ 1) => 0 < x))
+  checkEvidence (← `(fun x : ℝ => fun (_ : x > 1) => 0 < x))
+  checkEvidence (← `(fun x : ℝ => fun (_ : 1 ≤ x) => x > 0))
+  checkEvidence (← `(fun x : ℝ => fun (_ : @GE.ge ℝ ⟨fun a b => b ≤ a⟩ x 1) => 0 < x)) false
+
+-- Specialize finite facts at coordinates mentioned by another comparison or in scope.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (t : ℝ)
+    (_ : ∀ i, 1 ≤ x i) (_ : x 0 ≤ t) => 0 < t))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (t : ℝ) (s : Finset (Fin 2))
+    (_ : ∀ i ∈ s, 1 ≤ x i) (_ : x 0 ≤ t) (_ : (0 : Fin 2) ∈ s) => 0 < t))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (t : ℝ) (s : Finset (Fin 2))
+    (_ : ∀ i ∈ s, 1 ≤ x i) (_ : x 0 ≤ t) => 0 < t)) false
+  checkEvidence (← `(fun (ι : Type) (_i : ι) (a : ι → ℝ) (t : ℝ)
+    (_ : ∀ i, 1 ≤ a i) (_ : ∀ i, a i ≤ t) => 0 < t))
+  checkEvidence (← `(fun (a : Fin 3 → ℝ) (b : Fin 2 → ℝ) (j : Fin 2 → Fin 3) (t : ℝ)
+    (_ : ∀ k, 1 ≤ a k) (_ : ∀ i, a (j i) ≤ b i) (_ : b 0 ≤ t) => 0 < t))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (_ : ∀ i, ![1, 2] i ≤ x i) => 0 < x 0))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (_ : ∀ i, 1 + ![1, 2] i ≤ x i) => 0 < x 0))
+  checkEvidence (← `(fun (x : Fin 2 → Fin 2 → ℝ)
+    (_ : ∀ i j, x i j = ![![1, 2], ![3, 4]] i j) => 0 < x 0 0))
+
+-- Match the coordinate in a requested comparison before exploring other indices.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (n : ℕ) (s : Fin n → Finset (Fin n)) (i j : Fin n)
+    (_ : j ∈ s i) => Set.MapsTo (fun x : Fin n → Fin n → ℝ => x i j)
+      (Set.univ ∩ {x | ∀ i, ∀ j ∈ s i, 0 ≤ x i j} ∩ {x | ∀ i, ∀ j ∈ s i, x i j ≤ 2})
+      (Set.Iio 3))) (maxSteps := 512)
+  checkEvidence (← `(fun (n : ℕ) (s : Fin n → Finset (Fin n)) (i j : Fin n) =>
+    Set.MapsTo (fun x : Fin n → Fin n → ℝ => x i j)
+      {x | ∀ i, ∀ j ∈ s i, x i j ≤ 2} (Set.Iio 3))) false
+  checkEvidence (← `(fun (n : ℕ) (s : Fin n → Finset (Fin n)) (i j : Fin n)
+    (_ : j ∈ s i) => Set.MapsTo (fun x : Fin n → Fin n → ℝ => x i j)
+      {x | ∀ i, ∀ j ∈ s i, x i j ≤ 3} (Set.Iio 3))) false
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (x : ℕ → ℝ)
+    (_ : ∀ j ∈ s, 2 < x j) (_ : i ∈ s) => 1 ≤ x i))
+
+-- Local checks for candidate bounds must leave time for scoped linear facts.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (u v : ℕ → ℝ) (i : ℕ)
+    (_ : ∀ i, u i ≤ v i + 0) (_ : ∀ i, u i ≤ v i + 1) (_ : ∀ i, u i ≤ v i + 2)
+    (_ : ∀ i, u i ≤ v i + 3) (_ : ∀ i, u i ≤ v i + 4) (_ : ∀ i, u i ≤ v i + 5)
+    (_ : ∀ i, u i ≤ v i + 6) (_ : ∀ i, u i ≤ v i + 7) (_ : ∀ i, u i ≤ v i + 8)
+    (_ : ∀ i, u i ≤ v i + 9) (_ : ∀ i, v i ≤ 1) => u i < 3))
+
+-- Checking one bound's sign must leave room for subsequent candidate bounds.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (j : Fin 2 → Fin 2)
+    (_ : ∀ i, x (j i) ≤ x i) (_ : 1 ≤ x 0) => 0 < x 0))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (j : Fin 2 → Fin 2)
+    (_ : ∀ i, x (j i) ≤ x i) (_ : ∀ i, 1 ≤ x i) => 0 < x 0))
+
+-- A bound on the whole expression can establish its sign without establishing
+-- any sign for its individual summands.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (n : ℕ) (x y : Fin n → ℝ) (i : Fin n)
+    (_ : ∀ i, 1 ≤ x i + y i) => 0 < x i + y i))
+  checkEvidence (← `(fun (n : ℕ) (s : Fin n → Finset (Fin n)) (i j : Fin n)
+    (_ : j ∈ s i) (a : ℝ) (_ : 0 < a) => Set.MapsTo
+      (fun x : (Fin n → ℝ) × (Fin n → ℝ) => x.1 i + x.2 j)
+      (Set.univ ∩ { x | ∀ i, ∀ j ∈ s i, a ≤ x.1 i + x.2 j }) (Set.Ioi 0)))
+  checkEvidence (← `(fun (n : ℕ) (s : Fin n → Finset (Fin n)) (i j : Fin n)
+    (_ : j ∈ s i) (a b : ℝ) (_ : b ≤ a) (_ : 1 ≤ b) => Set.MapsTo
+      (fun x : (Fin n → ℝ) × (Fin n → ℝ) => x.1 i + x.2 j)
+      (Set.univ ∩ { x | ∀ i, ∀ j ∈ s i, a ≤ x.1 i + x.2 j }) (Set.Ioi 0)))
+  checkEvidence (← `(fun (n : ℕ) (s : Fin n → Finset (Fin n)) (i j : Fin n)
+    (_ : j ∈ s i) (a b : ℝ) (_ : b ≤ a ∧ 1 ≤ b) => Set.MapsTo
+      (fun x : (Fin n → ℝ) × (Fin n → ℝ) => x.1 i + x.2 j)
+      (Set.univ ∩ { x | ∀ i, ∀ j ∈ s i, a ≤ x.1 i + x.2 j }) (Set.Ioi 0)))
+  checkEvidence (← `(fun (n : ℕ) (x y : Fin n → ℝ) (i : Fin n)
+    (_ : ∀ i, x i + y i = 1) => 0 < x i + y i))
+  checkEvidence (← `(fun (n : ℕ) (s : Fin n → Finset (Fin n)) (i j : Fin n)
+    (_ : j ∈ s i) => Set.MapsTo
+      (fun x : (Fin n → ℝ) × (Fin n → ℝ) => x.1 i + x.2 j)
+      (Set.univ ∩ { x | ∀ i, ∀ j ∈ s i, (1 : ℝ) = x.1 i + x.2 j }) (Set.Ioi 0)))
+
+-- Unrelated reindexing must leave time for a range required by a specialized fact.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (x y : Fin 2 → ℝ) (j : Fin 2 → Fin 2)
+      (_ : ∀ i, (x i)^2 ≤ y i) (_ : ∀ i, x i ≤ x (j i)) => 0 ≤ y 0))
+  let squareRange ← MorewTest.Affine.elaborate (← `(fun x : Fin 2 → ℝ => sq_nonneg (x 0)))
+  lambdaTelescope statement fun locals goal => do
+    let before ← getMCtx
+    let some proof ← Evidence.proveWithRanges? goal
+      (ranges := fun _ _ use => use (squareRange.beta #[locals[0]!]))
+      | throwError "finite reindexing prevented range evidence for {goal}"
+    MorewTest.assertExprMVarStateUnchanged before "DCP range evidence"
+    MorewTest.checkCompleteWithKernel proof "incomplete DCP range evidence"
+    unless ← isDefEq (← inferType proof) goal do
+      throwError "DCP range evidence proves the wrong proposition"
+
 -- Numeric evidence uses the goal's canonical real order despite unrelated local instances.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun [LT ℝ] => @LT.lt ℝ Real.instLT 0 2))
@@ -339,11 +433,20 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   MorewTest.assertExprMVarStateUnchanged before "incomplete DCP evidence"
   let goal ← elabTerm (← `((0 : ℝ) ≤ 1)) none
   let before ← getMCtx
-  let callback (target : Expr) : MetaM (Option Expr) := return some (← mkSorry target true)
+  let names ← IO.mkRef (#[] : Array Name)
+  let callback (target : Expr) : MetaM (Option Expr) := do
+    let name ← mkAuxLemma [] (mkConst ``True) (mkConst ``True.intro) (cache := false)
+    names.modify (·.push name)
+    return some (← mkSorry target true)
   -- The invalid callback is ignored; the closed numerical goal still has a checked proof.
   let some proof ← Evidence.prove? goal #[] callback | throwError "numeric evidence failed"
   MorewTest.checkCompleteWithKernel proof "callback placeholder escaped"
   MorewTest.assertExprMVarStateUnchanged before "invalid DCP evidence callback"
+  let created ← names.get
+  unless !created.isEmpty do throwError "the invalid callback was not exercised"
+  for name in created do
+    if (← getEnv).contains name then
+      throwError "invalid DCP evidence callback retained an auxiliary declaration"
   let chargeCalls ← IO.mkRef 0
   let denied : MetaM Bool := do
     chargeCalls.modify (· + 1)

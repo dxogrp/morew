@@ -100,6 +100,10 @@ end Derivation
 
 namespace ConstraintDerivation
 
+/-- The unconstrained predicate is convex on every convex evaluation domain. -/
+def truth (domain_convex : Convex ℝ domain) : ConstraintDerivation domain (fun _ => True) :=
+  .convexSet (by simpa only [Set.ofPred_true, Set.inter_univ] using domain_convex)
+
 /-- Conjoin a family indexed by a finite type. -/
 def allOfFintype {ι : Type} [Fintype ι] {predicate : ι → X → Prop}
     (domain_convex : Convex ℝ domain)
