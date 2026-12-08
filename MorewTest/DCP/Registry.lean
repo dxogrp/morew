@@ -16,9 +16,20 @@ namespace MorewTest.DCP.Registry
 open Lean Lean.Meta Lean.Elab.Term
 open Morew.Elab.DCP Source
 
-private meta def selected (expected : Array Name) : TermElabM Unit := do
-  let actual ← Registry.candidates (← elaborateUnchecked (← `(shiftedExp 1 2)))
+private meta def selectedFor (source : TSyntax `term) (expected : Array Name) :
+    TermElabM Unit := do
+  let source ← elaborateUnchecked source
+  let actual ← Registry.candidates source
   unless actual == expected do throwError "unexpected atom candidates {actual}"
+  let listed := (← Registry.entries).filterMap fun entry =>
+    if source.getAppFn.constName? == some entry.head then some entry.declaration else none
+  unless listed == expected do throwError "atom entries disagree with candidate discovery"
+
+private meta def selected (expected : Array Name) : TermElabM Unit := do
+  selectedFor (← `(shiftedExp 1 2)) expected
+
+private meta def selectedAdd (expected : Array Name) : TermElabM Unit := do
+  selectedFor (← `((1 : ℝ) + 2)) expected
 
 run_elab do
   selected #[``shifted]
@@ -43,6 +54,40 @@ run_elab do
 end
 
 run_elab do
+  selected #[``shifted]
+
+-- Updating one operation head preserves other heads and declaration-name ordering.
+section
+attribute [local morew_dcp] repeated pairSum
+run_elab do
+  selectedAdd #[``pairSum, ``repeated]
+  selected #[``shifted]
+
+section
+attribute [-morew_dcp] repeated
+run_elab do
+  selectedAdd #[``pairSum]
+  selected #[``shifted]
+
+attribute [-morew_dcp] pairSum
+run_elab do
+  selectedAdd #[]
+  selected #[``shifted]
+
+attribute [local morew_dcp] repeated
+attribute [local morew_dcp] repeated
+run_elab do
+  selectedAdd #[``repeated]
+  selected #[``shifted]
+end
+
+run_elab do
+  selectedAdd #[``pairSum, ``repeated]
+  selected #[``shifted]
+end
+
+run_elab do
+  selectedAdd #[]
   selected #[``shifted]
 
 private meta def checkMatch (source expectedArgument : TSyntax `term) (name : Name)

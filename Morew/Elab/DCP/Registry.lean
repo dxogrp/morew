@@ -41,13 +41,35 @@ private def entry (declaration : Name) : MetaM Entry := do
         | throwError "cannot register {declaration}: the atom function must have a fixed operation head"
       return { declaration, head }
 
+/-- Active atom declarations and their operation-head index. -/
+structure State where
+  /-- Active declarations in registration order. -/
+  all : Array Entry := #[]
+  /-- Declaration names for each head, sorted independently of registration order. -/
+  byHead : NameMap (Array Name) := {}
+  deriving Inhabited
+
+private def State.add (state : State) (value : Entry) : State :=
+  if state.all.any (·.declaration == value.declaration) then state else
+  let names := ((state.byHead.find? value.head).getD #[]).push value.declaration
+  { all := state.all.push value
+    byHead := state.byHead.insert value.head (names.qsort fun a b => a.toString < b.toString) }
+
+private def State.erase (state : State) (declaration : Name) : State :=
+  match state.all.find? (·.declaration == declaration) with
+  | none => state
+  | some value =>
+    let names := ((state.byHead.find? value.head).getD #[]).filter (· != declaration)
+    { all := state.all.filter (·.declaration != declaration)
+      byHead := if names.isEmpty then state.byHead.erase value.head
+        else state.byHead.insert value.head names }
+
 /-- Persistent atom declarations with ordinary Lean attribute scope. -/
-initialize extension : SimpleScopedEnvExtension Entry (Array Entry) ←
+initialize extension : SimpleScopedEnvExtension Entry State ←
   registerSimpleScopedEnvExtension {
     name := `morewDCPRegistry
-    initial := #[]
-    addEntry := fun entries value =>
-      if entries.any (·.declaration == value.declaration) then entries else entries.push value
+    initial := {}
+    addEntry := State.add
     exportEntry? := fun _ entry =>
       if isPrivateName entry.declaration then ⟨none, none, some entry⟩
       else .uniform (some entry) }
@@ -60,19 +82,17 @@ initialize registerBuiltinAttribute {
     Attribute.Builtin.ensureNoArgs stx
     extension.add (← entry declaration) kind
   erase := fun declaration =>
-    modifyEnv fun env => extension.modifyState env fun entries =>
-      entries.filter (·.declaration != declaration) }
+    modifyEnv fun env => extension.modifyState env (·.erase declaration) }
 
 /-- Active atoms in an order independent of registration and import order. -/
 def entries : CoreM (Array Entry) := do
-  return (extension.getState (← getEnv)).qsort fun a b =>
+  return (extension.getState (← getEnv)).all.qsort fun a b =>
     a.declaration.toString < b.declaration.toString
 
 /-- Discover matching heads; complete typed matching and certification follow. -/
 def candidates (body : Expr) : MetaM (Array Name) := do
   let body ← Morew.Elab.Rewrite.Registry.structural body
   let some head := body.getAppFn.constName? | return #[]
-  return (← entries).filterMap fun entry =>
-    if entry.head == head then some entry.declaration else none
+  return ((extension.getState (← getEnv)).byHead.find? head).getD #[]
 
 end Morew.Elab.DCP.Registry
