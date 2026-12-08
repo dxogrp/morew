@@ -84,6 +84,13 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x : Fin 2 → Fin 2 → ℝ)
     (_ : ∀ i j, x i j = ![![1, 2], ![3, 4]] i j) => 0 < x 0 0))
 
+-- Checking one bound's sign must leave room for subsequent candidate bounds.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (j : Fin 2 → Fin 2)
+    (_ : ∀ i, x (j i) ≤ x i) (_ : 1 ≤ x 0) => 0 < x 0))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (j : Fin 2 → Fin 2)
+    (_ : ∀ i, x (j i) ≤ x i) (_ : ∀ i, 1 ≤ x i) => 0 < x 0))
+
 -- A bound on the whole expression can establish its sign without establishing
 -- any sign for its individual summands.
 run_cmd Lean.Elab.Command.liftTermElabM do

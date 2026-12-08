@@ -38,10 +38,14 @@ private structure Context where
   spend? : Option (MetaM Bool)
   rules : RuleProvider
   ranges : Option RangeProvider
-  linear : Bool := true
+  comparisonSearch : Bool := true
   active : ExprSet := {}
 
 private abbrev SearchM := ReaderT Context (StateRefT Nat MetaM)
+
+-- Keep direct facts and structural rules available during a speculative sign check.
+private def withoutComparisonSearch (action : SearchM α) : SearchM α :=
+  withReader (fun context => { context with comparisonSearch := false }) action
 
 private def spend : SearchM Bool := do
   let remaining ← get
@@ -267,7 +271,7 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
       return some proof
     for fact in facts do
       if let some proof ← fromFact goal fact depth .default then return some proof
-    unless (← read).linear do return none
+    unless (← read).comparisonSearch do return none
     return ← proveLinear goal facts depth
 
 -- Complete a scoped comparison using the existing premise solver. Its remaining
@@ -551,36 +555,39 @@ private partial def proveSignThroughEquality (goal : Expr) (sign : Sign) (value 
 -- sign can be much cheaper than attempting to prove signs for both operands.
 private partial def proveSignThroughBound (goal : Expr) (sign : Sign) (value : Expr)
     (depth : Nat) : SearchM (Option Expr) := do
-  let lower := sign == .nonneg || sign == .positive
-  let strict := sign == .positive || sign == .negative
-  for proof in ← availableFacts do
-    if let some result ← attempt goal <| visitFact goal { proof } .scoped (requireGoal := false)
-        fun fact => do
-          let some comparison ← realComparison? (← inferType fact.proof) | return none
-          if comparison.isAppOf ``Eq then
-            return ← proveSignThroughEquality goal sign value comparison fact depth
-          let args := comparison.getAppArgs
-          unless ← withReducible (isDefEq value args[if lower then 3 else 2]!) do
-            return none
-          let some proof ← solveArguments comparison fact depth | return none
-          let comparison ← instantiateMVars comparison
-          let bound := comparison.getAppArgs[if lower then 2 else 3]!
-          let strictComparison := comparison.isAppOf ``LT.lt
-          let boundSign := if strictComparison then
-              (if lower then Sign.nonneg else .nonpos)
-            else sign
-          let some margin ← proveCore (signGoal boundSign bound) (depth + 1) | return none
-          let result ← RealOrder.withInstances do
-            let proof ← mkAppOptM ``id #[some comparison, some proof]
-            let proof ← if strictComparison && !strict then
-                mkAppM ``le_of_lt #[proof]
-              else pure proof
-            let trans := if !strict then ``le_trans
-              else if lower != strictComparison then ``lt_of_lt_of_le else ``lt_of_le_of_lt
-            mkAppM trans (if lower then #[margin, proof] else #[proof, margin])
-          return some result then
-      return some result
-  return none
+  unless (← read).comparisonSearch do return none
+  -- Trying a candidate must leave time for the other bounds and the linear fallback.
+  withoutComparisonSearch do
+    let lower := sign == .nonneg || sign == .positive
+    let strict := sign == .positive || sign == .negative
+    for proof in ← availableFacts do
+      if let some result ← attempt goal <| visitFact goal { proof } .scoped (requireGoal := false)
+          fun fact => do
+            let some comparison ← realComparison? (← inferType fact.proof) | return none
+            if comparison.isAppOf ``Eq then
+              return ← proveSignThroughEquality goal sign value comparison fact depth
+            let args := comparison.getAppArgs
+            unless ← withReducible (isDefEq value args[if lower then 3 else 2]!) do
+              return none
+            let some proof ← solveArguments comparison fact depth | return none
+            let comparison ← instantiateMVars comparison
+            let bound := comparison.getAppArgs[if lower then 2 else 3]!
+            let strictComparison := comparison.isAppOf ``LT.lt
+            let boundSign := if strictComparison then
+                (if lower then Sign.nonneg else .nonpos)
+              else sign
+            let some margin ← proveCore (signGoal boundSign bound) (depth + 1) | return none
+            let result ← RealOrder.withInstances do
+              let proof ← mkAppOptM ``id #[some comparison, some proof]
+              let proof ← if strictComparison && !strict then
+                  mkAppM ``le_of_lt #[proof]
+                else pure proof
+              let trans := if !strict then ``le_trans
+                else if lower != strictComparison then ``lt_of_lt_of_le else ``lt_of_le_of_lt
+              mkAppM trans (if lower then #[margin, proof] else #[proof, margin])
+            return some result then
+        return some result
+    return none
 
 private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
     (depth : Nat) : SearchM (Option Expr) := do
@@ -682,9 +689,9 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
   for (name, operands) in rules do
     if let some proof ← rule goal name operands depth then return some proof
   if sign == .nonneg || sign == .nonpos then
-    -- Let the original nonstrict comparison drive linear search. Its strict
+    -- Let the original nonstrict goal drive the comparison search. Its strict
     -- variant can still use the structural rules and supplied evidence.
-    return ← withReader (fun context => { context with linear := false }) <|
+    return ← withoutComparisonSearch <|
       rule goal (if sign == .nonneg then ``weakenPositive else ``weakenNegative) #[value] depth
   return none
 

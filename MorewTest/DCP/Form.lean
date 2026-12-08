@@ -186,6 +186,10 @@ def reindexedLogForm (j : Fin 2 → Fin 3) := max_dcp_form_for%
     ⟨fun x => Real.log x.2, fun x =>
       (∀ k, 1 ≤ x.1.1 k) ∧ (∀ i, x.1.1 (j i) ≤ x.1.2 i) ∧ x.1.2 0 ≤ x.2⟩)
 
+def directBoundAfterReindexingForm (j : Fin 2 → Fin 2) := max_dcp_form_for%
+  (show Problem (Fin 2 → ℝ) (OrderDual ℝ) from
+    ⟨fun x => Real.log (x 0), fun x => (∀ i, x (j i) ≤ x i) ∧ 1 ≤ x 0⟩)
+
 def fixedCoordinatesLogForm := max_dcp_form_for%
   (show Problem (Fin 2 → ℝ) (OrderDual ℝ) from
     ⟨fun x => Real.log (x 0), fun x => ∀ i, 1 + ![1, 2] i ≤ x i⟩)
