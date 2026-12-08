@@ -104,6 +104,60 @@ private def relation? (body : Expr) : Option (Relation × Expr × Expr × Expr) 
   if body.isAppOfArity ``GT.gt 4 then return (.gt, args[0]!, args[2]!, args[3]!)
   none
 
+-- Rank zero means decision-independent. Other ranks are one more than the
+-- nesting depth of operations outside the elementary affine syntax.
+private partial def guardRank (point : Expr) (ranks : IO.Ref (ExprMap Nat))
+    (original : Expr) : MetaM Nat := do
+  if let some rank := (← ranks.get)[original]? then return rank
+  let rank ← visit (← Expr.reduceStructure original)
+  ranks.modify (·.insert original rank)
+  return rank
+where
+  visit (expression : Expr) : MetaM Nat := do
+    if expression == point then return 1
+    if let .proj _ _ value := expression then return ← guardRank point ranks value
+    unless expression.isApp do
+      -- Local values and types can carry decision dependencies, including proofs.
+      return if ← Expr.depends point expression then 2 else 0
+    let head := expression.getAppFn
+    let args ← expression.getAppArgs.mapM (guardRank point ranks)
+    let argRank := args.foldl max 0
+    let rank := max argRank (← guardRank point ranks head)
+    if rank == 0 then return 0
+    let elementary := match head.constName? with
+      | some ``Prod.fst | some ``Prod.snd | some ``Neg.neg =>
+        args.size == 3 && (args.extract 0 2).all (· == 0)
+      | some ``HAdd.hAdd | some ``HSub.hSub =>
+        args.size == 6 && (args.extract 0 4).all (· == 0)
+      | some ``HMul.hMul | some ``HSMul.hSMul =>
+        args.size == 6 && (args.extract 0 4).all (· == 0) && (args[4]! == 0 || args[5]! == 0)
+      | some ``HDiv.hDiv => args.size == 6 && (args.extract 0 4).all (· == 0) && args[5]! == 0
+      -- Coordinate applications use decision-independent index expressions.
+      | none => argRank == 0
+      | _ => false
+    return if elementary then rank else rank + 1
+
+private partial def comparisonDepth? (point body : Expr) : MetaM (Option Nat) := do
+  let body ← Expr.reduceStructure body
+  if let .forallE name type rest info := body then
+    withLocalDecl name info type fun binding => comparisonDepth? point (rest.instantiate1 binding)
+  else if let some (_, _, left, right) := relation? body then
+    let ranks ← IO.mkRef ({} : ExprMap Nat)
+    return some (max (← guardRank point ranks left) (← guardRank point ranks right) - 1)
+  else return none
+
+/-- Use the depth of decision-dependent operations as a guard scheduling hint.
+Basic affine expressions have depth zero. Ordinary certification still checks
+canonical operations, support and domain conditions. -/
+def guardDepth? (predicate : Expr) : MetaM (Option Nat) := do
+  try
+    lambdaTelescope predicate fun parameters body => do
+      let some point := parameters[0]? | return none
+      comparisonDepth? point body
+  catch error =>
+    if error.isInterrupt || error.isMaxRecDepth || error.isMaxHeartbeat then throw error
+    return none
+
 private def canonicalRelation (body : Expr) (relation : Relation) (type : Expr) : MetaM Bool := do
   match relation with
   | .eq => return true
@@ -168,25 +222,26 @@ private def transport (point original certificate equivalence : Expr) : MetaM Ex
     throwError "constraint transport changed the original predicate"
   return result
 
-private partial def certify (session : AnalysisSession) (domain : DomainContext)
+private partial def certify (session : AnalysisSession) (prepared : PreparedDomain)
     (point original : Expr) : CheckM Expr := do
+  let domain := prepared.domain
   tick session original
   let body ← session.reduce point original
   if let .letE name type value rest _ := body then
     if (← Expr.depends point type) || (← Expr.depends point value) then
-      return ← certify session domain point (← session.reduce point body false)
+      return ← certify session prepared point (← session.reduce point body false)
     return ← withLetDecl name type value fun binding => do
-      let result ← certify session domain point (rest.instantiate1 binding)
+      let result ← certify session prepared point (rest.instantiate1 binding)
       mkLetFVars #[binding] result (generalizeNondepLet := false)
   if body.isConstOf ``True then
     return ← mkAppM ``Morew.DCP.ConstraintDerivation.truth #[domain.convexity]
   if body.isAppOfArity ``And 2 then
     let args := body.getAppArgs
-    let left ← certify session domain point args[0]!
-    let right ← certify session domain point args[1]!
+    let left ← certify session prepared point args[0]!
+    let right ← certify session prepared point args[1]!
     return ← mkAppM ``Morew.DCP.ConstraintDerivation.and #[left, right]
   if let some expanded ← interval? session point body then
-    return ← certify session domain point expanded
+    return ← certify session prepared point expanded
   if let some (relation, type, lhs, rhs) := relation? body then
     unless ← canonicalRelation body relation type do
       reject body (match relation with
@@ -201,8 +256,8 @@ private partial def certify (session : AnalysisSession) (domain : DomainContext)
         | .eq => (lhs, rhs, Curvature.affine, ``Morew.DCP.ConstraintDerivation.eq)
       let leftSource ← mkLambdaFVars #[point] left
       let rightSource ← mkLambdaFVars #[point] right
-      let left ← ExceptT.mk (session.derive leftSource domain curvature)
-      let right ← ExceptT.mk (session.derive rightSource domain
+      let left ← ExceptT.mk (session.derivePrepared leftSource prepared curvature)
+      let right ← ExceptT.mk (session.derivePrepared rightSource prepared
         (if curvature == .affine then .affine else .concave))
       return ← mkAppM constructor #[left, right]
     let .forallE _ index target _ ← whnf type
@@ -211,7 +266,7 @@ private partial def certify (session : AnalysisSession) (domain : DomainContext)
     let some finite ← finiteInstance? index
       | reject body "pointwise comparisons require a finite index type"
     let (expanded, equivalence) ← expandPointwise body relation lhs rhs index target
-    let result ← withInstances [finite] (certify session domain point expanded)
+    let result ← withInstances [finite] (certify session prepared point expanded)
     transport point original result (← mkAppM ``Iff.symm #[equivalence])
   else if let .forallE name index rest info := body then
     if ← Expr.depends point index then reject body "the family index type depends on a decision"
@@ -228,7 +283,7 @@ private partial def certify (session : AnalysisSession) (domain : DomainContext)
             return ← mkLambdaFVars #[i, hi] result
           if ← Expr.depends hi child then
             reject body "finite-support predicates may not depend on the membership proof"
-          let result ← certify session domain point child
+          let result ← certify session prepared point child
           mkLambdaFVars #[i, hi] result
         return ← mkAppM ``Morew.DCP.ConstraintDerivation.all #[set, domain.convexity, terms]
       let some finite ← finiteInstance? index
@@ -238,7 +293,7 @@ private partial def certify (session : AnalysisSession) (domain : DomainContext)
             #[domain.domain, ← mkLambdaFVars #[point] (rest.instantiate1 i)]
           let motive ← mkLambdaFVars #[i] target
           mkAppOptM ``isEmptyElim #[some index, some empty, some motive, some i]
-        else certify session domain point (rest.instantiate1 i)
+        else certify session prepared point (rest.instantiate1 i)
       let terms ← mkLambdaFVars #[i] term
       return ← withInstances [finite] <|
         mkAppM ``Morew.DCP.ConstraintDerivation.allOfFintype #[domain.convexity, terms]
@@ -255,6 +310,10 @@ private def conjunction (proofs : List Expr) : MetaM Expr := do
 private def quantify (bindings : Array Expr) (rows : List Expr) (proof : Expr) :
     MetaM (List Expr × Expr) := do
   let quantified ← rows.mapM (mkForallFVars bindings)
+  let mut proof := proof
+  for binding in bindings.reverse do
+    proof ← mkAppM ``forall_congr' #[← mkLambdaFVars #[binding] proof]
+  if let [_] := rows then return (quantified, proof)
   let source ← mkForallFVars bindings (mkAndN rows)
   let target := mkAndN quantified
   let forward ← withLocalDeclD `h source fun h => do
@@ -266,9 +325,6 @@ private def quantify (bindings : Array Expr) (rows : List Expr) (proof : Expr) :
     let joined ← conjunction (parts.toList.map (mkAppN · bindings))
     mkLambdaFVars #[h] (← mkLambdaFVars bindings joined)
   let distributed ← mkAppM ``Iff.intro #[forward, backward]
-  let mut proof := proof
-  for binding in bindings.reverse do
-    proof ← mkAppM ``forall_congr' #[← mkLambdaFVars #[binding] proof]
   return (quantified, ← mkAppM ``Iff.trans #[proof, distributed])
 
 private partial def split (session : AnalysisSession) (point original : Expr) :
@@ -346,11 +402,11 @@ def AnalysisSession.deriveConstraint (session : AnalysisSession) (predicate : Ex
     let prepared ← prepareDomain predicate domain
     let .ok prepared := prepared | return prepared.map fun _ => predicate
     let instances := ((← Expr.sourceFiniteInstancesSyntax predicate) ++
-      (← Expr.sourceFiniteInstancesSyntax domain.domain)).toList.eraseDups
+      (← session.finiteInstances domain.domain)).toList.eraseDups
     let result ← (prepared.withAlgebra (m := Constraint.CheckM) do
       Constraint.withInstances instances do
         withLocalDeclD `point prepared.input fun point =>
-          Constraint.certify session domain point (mkApp predicate point)).run
+          Constraint.certify session prepared point (mkApp predicate point)).run
     let .ok result := result | return result
     let result ← instantiateMVars result
     unless (← isDefEq (← inferType result) (← prepared.constraintType predicate)) &&
