@@ -216,9 +216,12 @@ def infer (session : AnalysisSession) (input feasible : Expr)
         expression := guard.source
         reason := ← addMessageContext m!"constraint `{guard.label}` ({guard.source}): {reason}" }
   let finalSubsets ← finalSubsets domains
-  let restricted ← checked.mapM fun cached => cached.mapM fun cached => do
-    mkAppM ``Morew.DCP.ConstraintDerivation.restrict
-      #[cached.proof, finalSubsets[cached.stage]!, current.convexity]
+  let restrict ← mkAppOptM ``Morew.DCP.ConstraintDerivation.restrict
+    #[some input, some group, some module]
+  -- Supply known domains and predicates without inferring them from growing proofs.
+  let restricted := (checked.zip guards).map fun (cached, guard) => cached.map fun cached =>
+    mkAppN restrict #[domains[cached.stage]!.domain, current.domain, guard.predicate,
+      cached.proof, finalSubsets[cached.stage]!, current.convexity]
   let subsets ← admitted.mapM fun cached => do
     let some cached := cached | throwError "an explicit certificate domain was not admitted"
     mkAppM ``Set.Subset.trans #[finalSubsets[cached.stage]!, cached.proof]
