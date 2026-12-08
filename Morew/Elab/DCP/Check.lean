@@ -193,13 +193,57 @@ private meta def finish (ctx : Context) (point body certificate : Expr)
     reject body "the derivation contains unresolved evidence"
   return result
 
+/-- Derive pointwise range facts from registered atoms when ordinary evidence is insufficient. -/
+private meta def rangeEvidence (ctx : Context) (goal : Expr)
+    (provePremise useFact : Expr → MetaM (Option Expr)) : MetaM (Option Expr) := do
+  -- Pointwise range proofs may use parameters depending on the bound evaluation point.
+  -- This fresh point is used only for matching, never for source reduction.
+  let result ← (withLocalDeclD `_rangePoint (mkConst ``Unit) fun point => do
+    let mut pending := goal.getAppArgs.toList
+    let mut seen : ExprSet := {}
+    while let expression :: rest := pending do
+      pending := rest
+      if seen.contains expression || expression.hasLooseBVars then continue
+      seen := seen.insert expression
+      if expression.isLambda || expression.isForall then continue
+      let type ← inferType expression
+      if (← isProp type) || (← isType expression) || (← isClass? type).isSome then continue
+      for name in ← Registry.candidates expression do
+        tick ctx expression
+        let candidate ← attempt expression do
+          let .ok app ← liftM (m := MetaM) <|
+              Match.declaration name point expression provePremise ctx.config.maxSearchSteps
+            | return none
+          let mut ranges ← whnf (← mkProjection app.atom `ranges)
+          unless ranges.isAppOf ``List.cons do return none
+          let membershipGoal ← mkAppM ``Set.Mem #[app.domain, app.argument]
+          let some membership ← provePremise membershipGoal | return none
+          for _ in [:ctx.config.maxSearchSteps + 1] do
+            unless ranges.isAppOf ``List.cons do break
+            tick ctx expression
+            let args := ranges.getAppArgs
+            let sound ← mkProjection args[1]! `sound
+            let fact := mkAppN sound #[app.argument, membership]
+            if let some proof ← useFact fact then return some proof
+            ranges ← whnf args[2]!
+          return none
+        if let .ok (some proof) := candidate then return some proof
+      match expression with
+      | .app function argument => pending := function :: argument :: pending
+      | .proj _ _ value | .mdata _ value => pending := value :: pending
+      | _ => pure ()
+    return none : CheckM (Option Expr)).run
+  match result with
+  | .ok proof => return proof
+  | .error error => throwError error.reason
+
 private meta def prove (ctx : Context) (goal : Expr) (facts : Array Expr := #[]) :
     MetaM (Option Expr) :=
   Evidence.prove? goal facts ctx.evidence.prove? ctx.config.maxSearchSteps (some do
     let state ← ctx.session.get
     if state.steps ≥ ctx.config.maxSearchSteps then return false
     ctx.session.modify fun state => { state with steps := state.steps + 1 }
-    return true)
+    return true) (rangeEvidence ctx)
 
 private meta def mapsTo (ctx : Context) (point argument target : Expr)
     (facts : Array Expr := #[]) : CheckM Expr := do

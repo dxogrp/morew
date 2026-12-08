@@ -147,4 +147,63 @@ run_elab do
     letI : HSMul ℝ ℝ ℝ := ⟨fun a b => a - b⟩
     (2 : ℝ) • (x ^ 2))) .convex
 
+noncomputable section
+
+open Morew.DCP
+
+private def rangeRise (x : ℝ) : ℝ := Real.exp x
+
+@[morew_dcp] private def zRangeRise : Atom Set.univ .convex rangeRise where
+  sound := convexOn_exp
+  ranges := [{ target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }]
+
+private def aRangeRise : Atom Set.univ .convex rangeRise where
+  sound := convexOn_exp
+
+-- Range metadata works before and after an earlier-sorting curvature atom is registered.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (rangeRise x) ^ 2))
+  let domain ← univDomain source
+  check source domain .convex
+  check source domain .convex true (some { maxExpansionDepth := 0 })
+
+attribute [morew_dcp] aRangeRise
+
+run_elab do
+  for term in #[
+      ← `(fun x : ℝ => (rangeRise x) ^ 2),
+      ← `(fun x : ℝ => (2 * rangeRise x + rangeRise (-x)) ^ 2),
+      ← `(fun x : Fin 2 → ℝ => (∑ i, rangeRise (x i)) ^ 2)] do
+    let source ← MorewTest.Affine.elaborate term
+    let domain ← univDomain source
+    check source domain .convex
+    check source domain .convex true (some { maxExpansionDepth := 0 })
+
+private def guardedRise (_a x : ℝ) : ℝ := Real.exp x
+
+@[morew_dcp] private def aGuardedRise (a : ℝ) :
+    Atom Set.univ .convex (guardedRise a) where
+  sound := convexOn_exp
+
+@[morew_dcp] private def zGuardedRise (a : ℝ) (_ha : 0 < a) :
+    Atom (Set.Iic 0) .convex (guardedRise a) where
+  sound := convexOn_exp.subset (fun _ _ => Set.mem_univ _) (convex_Iic (0 : ℝ))
+  ranges := [{
+    target := Set.Ioc 0 1 ∩ Set.univ
+    sound := fun x hx => ⟨⟨Real.exp_pos x, Real.exp_le_one_iff.mpr hx⟩, Set.mem_univ _⟩ }]
+
+-- Range facts retain interval bounds and conjunctions, and require every premise.
+run_elab do
+  let domain ← MorewTest.Affine.elaborate (← `(Set.Iic (0 : ℝ)))
+  let convexity ← MorewTest.Affine.elaborate (← `(convex_Iic (𝕜 := ℝ) (0 : ℝ)))
+  for (term, parameterCount, success) in #[
+      (← `(fun (a : ℝ) (_ha : 0 < a) (x : ℝ) => (guardedRise a x) ^ 2), 2, true),
+      (← `(fun (a : ℝ) (x : ℝ) => (guardedRise a x) ^ 2), 1, false)] do
+    let expression ← MorewTest.Affine.elaborate term
+    lambdaBoundedTelescope expression parameterCount fun _ source => do
+      check source { domain, convexity } .convex success (some { maxExpansionDepth := 0 })
+      check source (← univDomain source) .convex false (some { maxExpansionDepth := 0 })
+
+end
+
 end MorewTest.DCP.Expressions

@@ -145,10 +145,16 @@ public meta section
 
 open Lean Lean.Meta Qq
 
+/-- Additional proof rules using the current search. `prove` discharges premises;
+`useFact` specializes a complete fact to the requested goal. -/
+abbrev RuleProvider := (goal : Expr) → (prove : Expr → MetaM (Option Expr)) →
+  (useFact : Expr → MetaM (Option Expr)) → MetaM (Option Expr)
+
 private structure Context where
   facts : Array Expr
   extra : Expr → MetaM (Option Expr)
   spend? : Option (MetaM Bool)
+  rules : RuleProvider
   active : ExprSet := {}
 
 private abbrev SearchM := ReaderT Context (StateRefT Nat MetaM)
@@ -269,6 +275,13 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
     -- Try structural rules before unrestricted fact matching unfolds unrelated
     -- real-valued expressions. Such comparisons can exhaust the whole allowance.
     if let some proof ← attempt goal <| proveStructural goal depth then return some proof
+    let rules := (← read).rules
+    if let some proof ← attempt goal <| controlAt MetaM fun run =>
+        rules goal (fun premise => run (proveCore premise (depth + 1))) (fun fact => run do
+          unless (← isProp (← inferType fact)) &&
+              (← Morew.Elab.Evidence.complete fact) do return none
+          fromFact goal fact depth .default) then
+      return some proof
     for fact in facts do
       if let some proof ← fromFact goal fact depth .default then return some proof
     return none
@@ -513,10 +526,12 @@ Facts must be complete proofs; atom ranges must already be lifted to the supplie
 domain. Search shares `maxSteps` across fact matching and recursive obligations,
 uses at most 64 nested obligations and 2,000,000 internal heartbeats, and preserves
 caller metavariables. The optional evidence callback is checked like every other
-proof. `spend?`, when supplied, also charges each search step to the caller's budget. -/
+proof. `spend?`, when supplied, also charges each search step to the caller's budget.
+Additional `rules` share recursive search, cycle detection, and the same budget. -/
 def prove? (goal : Expr) (facts : Array Expr := #[])
     (extra : Expr → MetaM (Option Expr) := fun _ => pure none)
-    (maxSteps : Nat := 4096) (spend? : Option (MetaM Bool) := none) : MetaM (Option Expr) := do
+    (maxSteps : Nat := 4096) (spend? : Option (MetaM Bool) := none)
+    (rules : RuleProvider := fun _ _ _ => pure none) : MetaM (Option Expr) := do
   let saved ← saveState
   let result : Except Unit Expr ← tryCatchRuntimeEx
     (State.withIsolatedMVars do
@@ -530,7 +545,7 @@ def prove? (goal : Expr) (facts : Array Expr := #[])
         let limit := if context.maxHeartbeats == 0 then localLimit
           else min context.maxHeartbeats localLimit
         withTheReader Core.Context (fun context => { context with maxHeartbeats := limit }) do
-          let some proof ← ((proveCore goal 0).run { facts, extra, spend? }).run' maxSteps
+          let some proof ← ((proveCore goal 0).run { facts, extra, spend?, rules }).run' maxSteps
             | return .error ()
           let proof ← instantiateMVars proof
           unless (← Morew.Elab.Evidence.complete proof) &&
