@@ -93,6 +93,12 @@ example (x : ℝ) : (∀ i, (boundedForm.data.rows i).Holds x) ↔ boundedProble
   change boundedForm.data.toProblem.feasible x ↔ boundedProblem.feasible x
   rw [boundedForm.represents]
 
+run_elab do
+  let presentation ← presentationFor (← Affine.elaborate (← `(boundedProblem)))
+  let type ← mkAppM ``PartialOrder #[mkConst ``Real]
+  withLocalDecl `foreignOrder .instImplicit type fun _ => do
+    discard <| requireForm presentation
+
 def logProblem : Problem ℝ (OrderDual ℝ) where
   objective := Real.log
   feasible x := 1 ≤ x
@@ -143,6 +149,11 @@ def supportedLogForm (n : Nat) (s : Finset (Fin n)) := max_dcp_form_for%
     ⟨fun x => ∑ i ∈ s, Real.log (x i),
       fun x => ∀ i, let support := s; i ∈ support → 1 ≤ x i ∧ 0 ≤ Real.log (x i)⟩)
 
+def finiteSumArgumentLogForm (n : ℕ) (s : Fin n → Finset (Fin n)) := max_dcp_form_for%
+  (show Problem ((Fin n → ℝ) × (Fin n → ℝ)) (OrderDual ℝ) from
+    ⟨fun x => ∑ i, ∑ j ∈ s i, Real.log (x.1 i + x.2 j),
+      fun x => ∀ i, ∀ j ∈ s i, 1 ≤ x.1 i + x.2 j⟩)
+
 def abstractFamilyForm (ι : Type) [Fintype ι] := max_dcp_form_for%
   (show Problem (ι → ℝ) (OrderDual ℝ) from
     ⟨fun x => ∑ i, Real.log (x i), fun x => ∀ i, 1 ≤ x i⟩)
@@ -158,9 +169,18 @@ def finiteTransitiveLogForm := max_dcp_form_for%
   (show Problem ((Fin 2 → ℝ) × ℝ) (OrderDual ℝ) from
     ⟨fun x => Real.log x.2, fun x => (∀ i, 1 ≤ x.1 i) ∧ x.1 0 ≤ x.2⟩)
 
+def reindexedLogForm (j : Fin 2 → Fin 3) := max_dcp_form_for%
+  (show Problem (((Fin 3 → ℝ) × (Fin 2 → ℝ)) × ℝ) (OrderDual ℝ) from
+    ⟨fun x => Real.log x.2, fun x =>
+      (∀ k, 1 ≤ x.1.1 k) ∧ (∀ i, x.1.1 (j i) ≤ x.1.2 i) ∧ x.1.2 0 ≤ x.2⟩)
+
 def fixedCoordinatesLogForm := max_dcp_form_for%
   (show Problem (Fin 2 → ℝ) (OrderDual ℝ) from
-    ⟨fun x => Real.log (x 0), fun x => ∀ i, ![1, 2] i ≤ x i⟩)
+    ⟨fun x => Real.log (x 0), fun x => ∀ i, 1 + ![1, 2] i ≤ x i⟩)
+
+def matrixCoordinatesLogForm := max_dcp_form_for%
+  (show Problem (Fin 2 → Fin 2 → ℝ) (OrderDual ℝ) from
+    ⟨fun x => Real.log (x 0 0), fun x => x = ![![1, 2], ![3, 4]]⟩)
 
 def emptyFamilyForm := dcp_form_for%
   (show Problem ℝ ℝ from

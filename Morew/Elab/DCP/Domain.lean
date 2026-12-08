@@ -91,7 +91,8 @@ Explicit domain inclusion may inspect original feasibility; curvature checks may
 def infer (session : AnalysisSession) (input feasible : Expr)
     (guards : Array Guard) (manuals : Array Manual) : MetaM (Except Expr.Error Result) := do
   let univ ← mkAppOptM ``Set.univ #[some input]
-  let convex ← mkAppOptM ``convex_univ #[some q(ℝ), some input, none, none, none, none]
+  let convex ← mkAppOptM ``convex_univ #[some q(ℝ), some input,
+    some q(inferInstance : Semiring ℝ), some q(inferInstance : PartialOrder ℝ), none, none]
   let mut current : DomainContext := { domain := univ, convexity := convex }
   let mut included ← withLocalDeclD `point input fun point =>
     withLocalDeclD `feasible (mkApp feasible point) fun hypothesis =>
