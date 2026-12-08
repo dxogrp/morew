@@ -212,7 +212,7 @@ private def canonical (source expected : Expr) (operands : Nat) : MetaM Bool := 
 /-- Reduce a literal coordinate of an explicitly constructed vector, preserving
 named mathematical operations in the selected coordinate. Symbolic indices and
 arbitrary vector functions remain unchanged. -/
-partial def reduceCoordinates (expression : Expr) : MetaM Expr := do
+private partial def reduceCoordinates (expression : Expr) : MetaM Expr := do
   let expression ← Expr.reduceStructure expression (preserveLets := true)
   let args := expression.getAppArgs
   if expression.isAppOfArity ``Matrix.vecCons 5 then

@@ -232,11 +232,9 @@ def unfoldHead? (config : Config) (expression : Expr) (depth : Nat) :
   let expanded ← unfoldHelper expression helper config depth
   return some { expression := expanded, helper := expression }
 
--- Charge higher-order beta substitutions exposed by helper unfolding.
-/-- Reduce expressions exposed by helper expansion, charging substitutions before construction.
-Before the first helper unfolding, native structural reduction is uncharged.
-Preserve lets and named `Problem` definitions. Apply the supplied structural reduction
-first; callers visit operands of standard operations separately. -/
+/-- Before the first helper unfolding, use `reduce` without charging substitutions.
+Afterward, preserve lets and named `Problem` definitions and charge structural substitutions
+before construction. Callers visit operands of standard operations separately. -/
 partial def reduceChecked (source : Expr) (reduce : Expr → Bool → MetaM Expr)
     (bounds : Config) : ExpandM Expr := do
   if (← get).steps == 0 then return ← reduce source true

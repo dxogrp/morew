@@ -30,7 +30,7 @@ def create (config : Expansion.Config) : MetaM Reduction :=
   return { config, session := ← IO.mkRef {} }
 
 /-- Run a reduction action, preserving accounting on failure. -/
-def run (reduction : Reduction) (action : Expansion.ExpandM α) :
+private def run (reduction : Reduction) (action : Expansion.ExpandM α) :
     MetaM (Except Expr.Error α) := do
   match ← Expansion.runWithSession action reduction.session with
   | .ok value => return .ok value

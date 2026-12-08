@@ -54,7 +54,7 @@ structure ReductionPolicy where
   substituteLet : Expr → Expr → Expr → Expr → MetaM Expr :=
     fun _ _ value body => pure (body.instantiate1 value)
   /-- Discover finite instances used in the source function. -/
-  finiteInstances : Expr → MetaM (Array Expr) := fun source => Expr.sourceFiniteInstances source
+  finiteInstances : Expr → MetaM (Array Expr) := Expr.sourceFiniteInstances
 
 /-- A real affine map and its pointwise agreement with the supplied function. -/
 structure AffineResult where
