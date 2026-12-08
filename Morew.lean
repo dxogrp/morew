@@ -57,7 +57,10 @@ public import Morew.Elab.Conic.Objective
 public import Morew.Elab.Conic.Terminal
 public import Morew.Elab.DCP.Atoms
 public import Morew.Elab.DCP.Check
+public import Morew.Elab.DCP.Constraint
+public import Morew.Elab.DCP.Domain
 public import Morew.Elab.DCP.Evidence
+public import Morew.Elab.DCP.Form
 public import Morew.Elab.DCP.Match
 public import Morew.Elab.DCP.Reduction
 public import Morew.Elab.DCP.Registry

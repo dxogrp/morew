@@ -66,9 +66,11 @@ public import MorewTest.DCP.Atoms
 public import MorewTest.DCP.Basic
 public import MorewTest.DCP.CheckSupport
 public import MorewTest.DCP.Composition
+public import MorewTest.DCP.Constraints
 public import MorewTest.DCP.Custom
 public import MorewTest.DCP.Evidence
 public import MorewTest.DCP.Expressions
+public import MorewTest.DCP.Form
 public import MorewTest.DCP.Registry
 public import MorewTest.DCP.Registry.Source
 public import MorewTest.DCP.Rules
