@@ -29,6 +29,8 @@ structure Entry where
   curvature? : Option Curvature := none
   /-- Canonical natural literals by argument position. -/
   natLiterals : Array (Nat × Nat) := #[]
+  /-- False only when a direct atom constructor has a syntactically empty range list. -/
+  mayHaveRanges : Bool := true
   deriving BEq, Inhabited
 
 /-- Read the input type, domain, curvature, and function of an indexed atom. -/
@@ -58,9 +60,19 @@ private def natLiteral? (expression : Expr) : Option Nat := do
   guard (getRawNatValue? ofNat.appArg! == some value)
   return value
 
+-- Do not evaluate arbitrary certificate constructors merely to obtain discovery metadata.
+private def mayHaveRanges (declaration : ConstantInfo) : Bool := Id.run do
+  let .defnInfo definition := declaration | return true
+  let mut value := definition.value.consumeMData
+  while value.isLambda do value := value.bindingBody!.consumeMData
+  unless value.isAppOfArity ``Morew.DCP.Atom.mk 9 do return true
+  return !value.getAppArgs.back!.consumeMData.isAppOf ``List.nil
+
 private def entry (declaration : Name) : MetaM Entry := do
-  forallTelescopeReducing (← getConstInfo declaration).type fun _ type => do
+  let information ← getConstInfo declaration
+  forallTelescopeReducing information.type fun _ type => do
     let (inputType, _, curvature, function) ← atom type
+    let mayHaveRanges := mayHaveRanges information
     withLocalDeclD `input inputType fun input => do
       let body ← Morew.Elab.Rewrite.Registry.structural (mkApp function input)
       let some head := body.getAppFn.constName?
@@ -71,7 +83,9 @@ private def entry (declaration : Name) : MetaM Entry := do
         if let some n := natLiteral? arguments[i]! then
           natLiterals := natLiterals.push (i, n)
       let curvature? ← knownCurvature? curvature
-      return { declaration, head, arity? := some arguments.size, curvature?, natLiterals }
+      return {
+        declaration, head, curvature?, natLiterals, mayHaveRanges
+        arity? := some arguments.size }
 
 /-- Active atom declarations and their operation-head index. -/
 structure State where

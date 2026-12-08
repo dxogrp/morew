@@ -290,6 +290,7 @@ private meta def rangeFacts (ctx : Context) (sources : Array Expr)
       let type ← inferType expression
       if (← isProp type) || (← isType expression) || (← isClass? type).isSome then continue
       for entry in ← Registry.candidateEntries expression do
+        unless entry.mayHaveRanges do continue
         tick ctx expression .atom
         let candidate : CheckM (Option Expr) := do
           let .ok app ← liftM (m := MetaM) <|
