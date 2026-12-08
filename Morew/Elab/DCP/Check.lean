@@ -341,8 +341,8 @@ private meta partial def reify (ctx : Context) (point original : Expr) (required
       return ← withLetDecl name type value (nondep := nondep) fun binding => do
         let result ← reify ctx point (rest.instantiate1 binding) required depth selection?
         return {
-          derivation := ← mkLetFVars #[binding] result.derivation
-          facts := ← result.facts.mapM (mkLetFVars #[binding] ·) }
+          derivation := ← mkLetFVars #[binding] result.derivation (generalizeNondepLet := false)
+          facts := ← result.facts.mapM (mkLetFVars #[binding] · (generalizeNondepLet := false)) }
     let expand (selection? : Option AtomSelection) : CheckM (Option Result) := do
       let some expanded ← ExceptT.mk (ctx.reduction.unfold? body depth) | return none
       let instances ← Expr.sourceFiniteInstancesSyntax expanded

@@ -314,6 +314,21 @@ run_elab do
 private theorem nonnegative {a : ℝ} (h : 0 ≤ a ∨ False) : 0 ≤ a :=
   h.elim id False.elim
 
+private noncomputable def proofLetHelper (a : ℝ) (h : 0 ≤ a ∨ False) (x : ℝ) : ℝ :=
+  let _ha : 0 ≤ a := nonnegative h
+  a * x ^ 2
+
+private noncomputable def scaledExp (a x : ℝ) : ℝ := a * Real.exp x
+
+@[morew_dcp] private noncomputable def scaledExpAtom (a : ℝ) (ha : 0 ≤ a) :
+    Morew.DCP.Atom Set.univ .convex (scaledExp a) where
+  sound := Morew.DCP.Atoms.exp.sound.smul_nonneg a ha
+  ranges := [{ target := Set.Ici 0, sound := fun x _ => mul_nonneg ha (Real.exp_pos x).le }]
+
+private noncomputable def proofRangeHelper (a : ℝ) (h : 0 ≤ a ∨ False) (x : ℝ) : ℝ :=
+  let _ha : 0 ≤ a := nonnegative h
+  scaledExp a x
+
 -- Independent proof lets remain available to discharge scalar-sign obligations.
 run_elab do
   let expression ← MorewTest.Affine.elaborate (←
@@ -323,6 +338,18 @@ run_elab do
       a * y))
   lambdaBoundedTelescope expression 2 fun _ source => do
     check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
+
+-- Compiled proof lets and `have` bindings retain their values in certificates and range facts.
+run_elab do
+  for term in #[
+      ← `(fun (a : ℝ) (h : 0 ≤ a ∨ False) (x : ℝ) => proofLetHelper a h x),
+      ← `(fun (a : ℝ) (h : 0 ≤ a ∨ False) (x : ℝ) =>
+        have _ha : 0 ≤ a := nonnegative h
+        a * x ^ 2),
+      ← `(fun (a : ℝ) (h : 0 ≤ a ∨ False) (x : ℝ) => (proofRangeHelper a h x) ^ 2)] do
+    let expression ← MorewTest.Affine.elaborate term
+    lambdaBoundedTelescope expression 2 fun _ source => do
+      check source (← univDomain source) .convex true (some { maxExpansionDepth := 1 })
 
 private meta def checkAuxiliary (success : Bool) : TermElabM Unit := do
   let term ← if success then
