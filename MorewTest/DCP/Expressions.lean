@@ -90,6 +90,42 @@ run_elab do
       withLocalDecl `ambientOrder .instImplicit type fun _ => do
         check source domain .convex
 
+-- Supplied canonical domains fix the algebra independently of unrelated local instances.
+run_elab do
+  for term in #[
+      ← `(fun x : ℝ => Real.exp x),
+      ← `(fun x : ℝ × ℝ => Real.exp (x.1 + x.2)),
+      ← `(fun x : Fin 2 → ℝ => ∑ i, Real.exp (x i))] do
+    let source ← MorewTest.Affine.elaborate term
+    let domain ← univDomain source
+    let expected ← mkAppM ``Morew.DCP.Derivation
+      #[domain.domain, mkConst ``Morew.DCP.Curvature.convex, source]
+    let .forallE _ input _ _ ← whnf (← inferType source)
+      | throwError "expected a source function"
+    let (group, module) ← Morew.Elab.Affine.Space.canonicalSpace input
+    let verify := fun (unrelated : Array Expr) => do
+      let before ← getMCtx
+      let result ← Morew.Elab.DCP.derive source domain .convex
+      assertExprMVarStateUnchanged before "DCP algebra selection"
+      let certificate ← match result with
+        | .ok certificate => pure certificate
+        | .error error => throwError "canonical DCP source failed under unrelated algebra: {error.reason}"
+      checkCompleteWithKernel certificate "DCP algebra selection returned incomplete evidence"
+      unless ← isDefEq (← inferType certificate) expected do
+        throwError "DCP algebra selection changed the supplied structure"
+      for inst in unrelated do
+        if certificate.containsFVar inst.fvarId! then
+          throwError "DCP certification captured an unrelated algebraic instance"
+    withLocalDecl `ambientGroup .instImplicit (← inferType group) fun ambientGroup => do
+      verify #[ambientGroup]
+      let monoid ← mkAppOptM ``AddCommGroup.toAddCommMonoid #[some input, some ambientGroup]
+      let moduleType ← inferType module
+      let ambientModuleType := mkAppN moduleType.getAppFn (moduleType.getAppArgs.set! 3 monoid)
+      withLocalDecl `ambientModule .instImplicit ambientModuleType fun ambientModule =>
+        verify #[ambientGroup, ambientModule]
+    withLocalDecl `ambientModule .instImplicit (← inferType module) fun ambientModule =>
+      verify #[ambientModule]
+
 run_elab do
   assertDCP (← `(fun x : Fin 3 → ℝ => ∑ i, (x i) ^ 2)) .convex
   assertDCP (← `(fun x : Fin 0 → ℝ => ∑ i, (x i) ^ 2)) .convex
@@ -150,6 +186,37 @@ run_elab do
 noncomputable section
 
 open Morew.DCP
+
+private def abstractValue {X : Type*} (_ : X) : ℝ := 1
+
+private def abstractAtom {X : Type*} [AddCommGroup X] [Module ℝ X] :
+    Atom Set.univ .constant (abstractValue : X → ℝ) where
+  sound := Curvature.Holds.const .constant convex_univ 1
+
+-- Abstract decision spaces use their supplied algebra without affine-space recognition.
+run_elab do
+  let expression ← MorewTest.Affine.elaborate (←
+    `(fun (X : Type) [AddCommGroup X] [Module ℝ X] => (abstractValue : X → ℝ)))
+  lambdaBoundedTelescope expression 3 fun _ source => do
+    check source (← univDomain source) .constant true (some { maxExpansionDepth := 0 })
+      (selection? := some (.declaration ``abstractAtom))
+
+-- An explicitly supplied nonstandard algebra is retained and cannot justify standard atoms.
+run_elab do
+  let constantSource ← MorewTest.Affine.elaborate (← `(fun _ : ℝ => (1 : ℝ)))
+  let customSource ← MorewTest.Affine.elaborate (← `((abstractValue : ℝ → ℝ)))
+  let exponentialSource ← MorewTest.Affine.elaborate (← `(fun x : ℝ => Real.exp x))
+  let (group, module) ← Morew.Elab.Affine.Space.canonicalSpace (mkConst ``Real)
+  let monoid ← mkAppOptM ``AddCommGroup.toAddCommMonoid #[some (mkConst ``Real), some group]
+  withLocalDecl `actualModule .instImplicit (← inferType module) fun actualModule => do
+    let domain ← mkAppOptM ``Set.univ #[some (mkConst ``Real)]
+    let convexity ← mkAppOptM ``convex_univ #[some (mkConst ``Real), some (mkConst ``Real),
+      none, none, some monoid, some (← mkProjection actualModule `toSMul)]
+    let domain : Morew.Elab.DCP.DomainContext := { domain, convexity }
+    check constantSource domain .constant
+    check customSource domain .constant true (some { maxExpansionDepth := 0 })
+      (selection? := some (.declaration ``abstractAtom))
+    check exponentialSource domain .convex false
 
 private def rangeRise (x : ℝ) : ℝ := Real.exp x
 

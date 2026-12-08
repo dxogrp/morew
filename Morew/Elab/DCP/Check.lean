@@ -643,14 +643,52 @@ meta def derive (source : Expr) (domain : DomainContext) (required : Curvature)
           return .error {
             expression := term
             reason := (← addMessageContext m!"DCP input contains unresolved terms or proof placeholders: {term}") }
-      let expectedConvex ← RealOrder.convex domain.domain
-      unless ← isDefEq (← inferType domain.convexity) expectedConvex do
-        throwError "the supplied convexity proof has the wrong domain"
-      checkWithKernel domain.convexity
       let type ← whnf (← inferType source)
       let .forallE _ input output _ := type | throwError "expected a real-valued function"
       unless !output.hasLooseBVars && (← isDefEq output (mkConst ``Real)) do
         throwError "expected a real-valued function"
+      let convexType := fun group module => do
+        mkAppOptM ``Convex #[some q(ℝ), some input,
+          some q(inferInstance : Semiring ℝ), some q(inferInstance : PartialOrder ℝ),
+          some (← mkAppOptM ``AddCommGroup.toAddCommMonoid #[some input, some group]),
+          some (← mkProjection module `toSMul),
+          some domain.domain]
+      let domainType ← inferType domain.convexity
+      let domainShape? ← whnfUntil domainType ``Convex
+      let matchesAlgebra := fun group module => do
+        let expected ← convexType group module
+        if let some actual := domainShape? then
+          -- Convexity on `univ` can erase its algebra under definitional reduction.
+          return (← Expr.operationPrefixMismatch? actual expected 0).isNone
+        isDefEq domainType expected
+      -- Prefer the standard algebra when it describes the supplied domain. An abstract
+      -- or explicitly nonstandard domain retains its compatible ambient structure.
+      let canonical ← State.withIsolatedMVars do
+        try
+          let algebra ← Affine.Space.canonicalSpace input
+          unless ← matchesAlgebra algebra.1 algebra.2 do
+            return .error ()
+          return .ok algebra
+        catch error =>
+          if error.isInterrupt || error.isMaxRecDepth || error.isMaxHeartbeat then throw error
+          return .error ()
+      let (group, module) ← match canonical with
+        | .ok algebra => pure algebra
+        | .error _ => do
+          let group ← synthInstance (← mkAppM ``AddCommGroup #[input])
+          let moduleType ← mkAppOptM ``_root_.Module #[some q(ℝ), some input,
+            some q(inferInstance : Semiring ℝ),
+            some (← mkAppOptM ``AddCommGroup.toAddCommMonoid #[some input, some group])]
+          pure (group, ← synthInstance moduleType)
+      unless ← matchesAlgebra group module do
+        throwError "the supplied convexity proof has the wrong domain or vector-space structure"
+      checkWithKernel domain.convexity
+      let (realGroup, realModule) ← Affine.Space.canonicalSpace q(ℝ)
+      let rec withAlgebra (instances : List Expr) (action : CheckM Expr) : CheckM Expr :=
+        match instances with
+        | [] => action
+        | inst :: rest => do
+          mapLetDeclZeta `_dcpAlgebra (← inferType inst) inst fun _ => withAlgebra rest action
       let session ← IO.mkRef ({} : Session)
       let config := config?.getD (Config.ofOptions (← getOptions))
       let ctx : Context := {
@@ -658,14 +696,16 @@ meta def derive (source : Expr) (domain : DomainContext) (required : Curvature)
         reduction := ← Reduction.create config.expansion }
       let instances := ((← Expr.sourceFiniteInstancesSyntax source) ++
         (← Expr.sourceFiniteInstancesSyntax domain.domain)).toList.eraseDups
-      let result ← (withFiniteInstances instances do
-        withLocalDeclD `point input fun point => do
-          return (← reify ctx point (mkApp source point) required 0 selection?).derivation).run
+      let result ← (withAlgebra [realGroup, realModule, group, module] do
+        withFiniteInstances instances do
+          withLocalDeclD `point input fun point => do
+            return (← reify ctx point (mkApp source point) required 0 selection?).derivation).run
       let result ← match result with
         | .error error => return .error error
         | .ok result => pure result
       let result ← instantiateMVars result
-      let expected ← mkAppM ``Morew.DCP.Derivation #[domain.domain, curvatureExpr required, source]
+      let expected ← mkAppOptM ``Morew.DCP.Derivation #[some input, some group, some module,
+        some domain.domain, some (curvatureExpr required), some source]
       unless (← isDefEq (← inferType result) expected) && (← Morew.Elab.Evidence.complete result) do
         throwError "DCP analysis returned incomplete or mismatched evidence"
       checkWithKernel result
