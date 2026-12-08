@@ -10,6 +10,7 @@ public import Mathlib.Analysis.Convex.Mul
 public import Mathlib.Analysis.Convex.SpecificFunctions.Basic
 public import Mathlib.Analysis.Convex.SpecificFunctions.Pow
 public import Mathlib.Algebra.Order.Group.PosPart
+public import Mathlib.LinearAlgebra.Matrix.ToLin
 
 /-!
 # Elementary DCP atoms
@@ -23,6 +24,26 @@ monotonicity, and output ranges on its stated evaluation domain.
 namespace Morew.DCP.Atoms
 
 noncomputable section
+
+/-- A dot product with a fixed left vector is affine. -/
+def dotProductConstLeft {ι : Type*} [Fintype ι] (c : ι → ℝ) :
+    Atom Set.univ .affine (fun x : ι → ℝ => dotProduct c x) where
+  sound := Curvature.Holds.affineMap (dotProductBilin ℝ ℝ c).toAffineMap convex_univ
+
+/-- A dot product with a fixed right vector is affine. -/
+def dotProductConstRight {ι : Type*} [Fintype ι] (c : ι → ℝ) :
+    Atom Set.univ .affine (fun x : ι → ℝ => dotProduct x c) where
+  sound := Curvature.Holds.affineMap ((dotProductBilin ℝ ℝ).flip c).toAffineMap convex_univ
+
+/-- Each coordinate of multiplication by a fixed matrix is affine. -/
+def mulVecCoord {m n : Type*} [Fintype n] (A : Matrix m n ℝ) (i : m) :
+    Atom Set.univ .affine (fun x : n → ℝ => Matrix.mulVec A x i) where
+  sound := (dotProductConstLeft (A i)).sound
+
+/-- Each coordinate of a row vector multiplied by a fixed matrix is affine. -/
+def vecMulCoord {m n : Type*} [Fintype m] (A : Matrix m n ℝ) (i : n) :
+    Atom Set.univ .affine (fun x : m → ℝ => Matrix.vecMul x A i) where
+  sound := (dotProductConstRight (fun j => A j i)).sound
 
 /-- Absolute value is convex on the real line and has nonnegative outputs. -/
 def abs : Atom Set.univ .convex (fun x : ℝ => |x|) where
