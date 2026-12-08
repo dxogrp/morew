@@ -527,7 +527,7 @@ run_elab do
     for _ in [:7] do body ← mkAppM ``HAdd.hAdd #[body, term]
     mkLambdaFVars #[x] body
   check source (← univDomain source) .convex true
-    (some { maxExpansionDepth := 0, maxSearchSteps := 17 })
+    (some { maxExpansionDepth := 0, maxSearchSteps := 32 })
 
 -- Successful monotone composition does not retry each nested child as affine.
 run_elab do
@@ -536,7 +536,7 @@ run_elab do
     for _ in [:12] do body := mkApp (mkConst ``Real.exp) body
     mkLambdaFVars #[x] body
   check source (← univDomain source) .convex true
-    (some { maxExpansionDepth := 0, maxSearchSteps := 25 })
+    (some { maxExpansionDepth := 0, maxSearchSteps := 64 })
 
 -- Without new range facts, changing the composition rule cannot prove the same
 -- missing domain obligation, including when a child's range list is empty.

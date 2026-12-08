@@ -155,10 +155,10 @@ run_elab do
   let session ← AnalysisSession.create (some config)
   let .ok helperProof ← session.derive helper domain .convex
     | throwError "expected helper certification within the node limit"
-  MorewTest.checkCompleteWithKernel helperProof "incomplete helper certification"
+  checkCertificate helper domain .convex helperProof
   let .ok nativeProof ← session.derive native domain .affine
     | throwError "a previous helper changed native substitution accounting"
-  MorewTest.checkCompleteWithKernel nativeProof "incomplete native certification"
+  checkCertificate native domain .affine nativeProof
 
 -- Metadata inspection closes independent lets and never opens a named helper.
 run_elab do

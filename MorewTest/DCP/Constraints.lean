@@ -118,6 +118,13 @@ private meta def checkGuards (source : Expr) (expected : Array Expr) : MetaM Uni
   unless guards.predicates.size == expected.size do throwError "guard count changed"
   for (actual, expected) in guards.predicates.zip expected do
     unless ← isDefEq actual expected do throwError "guard predicate or order changed"
+  let .forallE _ input _ _ ← whnf (← inferType source)
+    | throwError "expected a source predicate"
+  withLocalDeclD `point input fun point => do
+    let target ← mkForallFVars #[point] (mkApp2 (mkConst ``Iff) (mkApp source point)
+      (mkAndN (expected.toList.map (mkApp · point))))
+    unless ← isDefEq (← inferType guards.equivalence) target do
+      throwError "guard equivalence changed the original predicate or its ordered conjunction"
 
 run_elab do
   let source ← Affine.elaborate (← `(fun x : Fin 2 → ℝ =>

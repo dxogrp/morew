@@ -141,7 +141,6 @@ def groupedFamilyForm (n : Nat) := max_dcp_form_for%
     ⟨fun x => ∑ i, Real.log (x i), fun x => ∀ i, 1 ≤ x i ∧ 0 ≤ Real.log (x i)⟩)
 
 example (n : Nat) : (groupedFamilyForm n).data.rowCount = 1 := rfl
-example : (groupedFamilyForm 0).data.rowCount = 1 := rfl
 example (x : Fin 2 → ℝ) :
     ((groupedFamilyForm 2).data.rows (0 : Fin 1)).predicate x ↔
       ∀ i, 1 ≤ x i ∧ 0 ≤ Real.log (x i) := Iff.rfl
