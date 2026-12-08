@@ -236,6 +236,38 @@ def unfoldHead? (config : Config) (expression : Expr) (depth : Nat) :
   let expanded ← unfoldHelper expression helper config depth
   return some { expression := expanded, helper := expression }
 
+-- Visit only the head and its projected container; callers schedule operand traversal.
+private partial def visitProjected? {m : Type → Type} [Monad m]
+    (visitHead : Expr → m (Option Expr)) (expression : Expr) : m (Option Expr) := do
+  if let some result ← visitHead expression then return some result
+  let head := expression.getAppFn
+  let arguments := expression.getAppArgs
+  if (head.isConstOf ``Morew.Problem.objective ||
+      head.isConstOf ``Morew.Problem.feasible) && arguments.size ≥ 3 then
+    return (← visitProjected? visitHead arguments[2]!).map fun container =>
+      mkAppN head (arguments.set! 2 container)
+  match expression with
+  | .proj name index value =>
+    return (← visitProjected? visitHead value).map (.proj name index ·)
+  | .app function argument =>
+    if !head.isConst then
+      return (← visitProjected? visitHead function).map (mkApp · argument)
+  | _ => pure ()
+  return none
+
+/-- Inspect helper eligibility at the head or in its projected container without
+unfolding, substituting, or charging expansion resources. -/
+def canUnfoldProjected (expression : Expr) : MetaM Bool := do
+  return (← visitProjected? (fun head => do
+    return if ← canUnfoldHead head then some head else none) expression).isSome
+
+/-- Unfold one helper at the head or in its projected container, preserving the
+inner helper's accounting and diagnostics. Callers advance lexical depth afterward. -/
+def unfoldProjected? (config : Config) (expression : Expr) (depth : Nat) :
+    ExpandM (Option Expr) :=
+  visitProjected? (fun head => do
+    return (← unfoldHead? config head depth).map (·.expression)) expression
+
 /-- Before the first helper unfolding, use `reduce` without charging substitutions.
 Afterward, preserve lets and named `Problem` definitions and charge structural substitutions
 before construction. Callers visit operands of standard operations separately. -/

@@ -70,26 +70,9 @@ partial def reduce (reduction : Reduction) (point expression : Expr)
   return expression
 
 /-- Unfold one helper head, including a helper supplying a projected problem field. -/
-partial def unfold? (reduction : Reduction) (expression : Expr) (depth : Nat) :
-    MetaM (Except Expr.Error (Option Expr)) := do
-  match ← reduction.run (Expansion.unfoldHead? reduction.config expression depth) with
-  | .error error => return .error error
-  | .ok (some step) => return .ok (some step.expression)
-  | .ok none => pure ()
-  let head := expression.getAppFn
-  let arguments := expression.getAppArgs
-  if (head.isConstOf ``Morew.Problem.objective || head.isConstOf ``Morew.Problem.feasible) &&
-      arguments.size ≥ 3 then
-    return (← reduction.unfold? arguments[2]! depth).map (·.map fun problem =>
-      mkAppN head (arguments.set! 2 problem))
-  match expression with
-  | .proj name index value =>
-    return (← reduction.unfold? value depth).map (·.map (.proj name index ·))
-  | .app function argument =>
-    if !head.isConst then
-      return (← reduction.unfold? function depth).map (·.map (mkApp · argument))
-  | _ => pure ()
-  return .ok none
+def unfold? (reduction : Reduction) (expression : Expr) (depth : Nat) :
+    MetaM (Except Expr.Error (Option Expr)) :=
+  reduction.run (Expansion.unfoldProjected? reduction.config expression depth)
 
 end Reduction
 end Morew.Elab.DCP
