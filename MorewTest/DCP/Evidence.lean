@@ -84,6 +84,21 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x : Fin 2 → Fin 2 → ℝ)
     (_ : ∀ i j, x i j = ![![1, 2], ![3, 4]] i j) => 0 < x 0 0))
 
+-- Match the coordinate in a requested comparison before exploring other indices.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (n : ℕ) (s : Fin n → Finset (Fin n)) (i j : Fin n)
+    (_ : j ∈ s i) => Set.MapsTo (fun x : Fin n → Fin n → ℝ => x i j)
+      (Set.univ ∩ {x | ∀ i, ∀ j ∈ s i, 0 ≤ x i j} ∩ {x | ∀ i, ∀ j ∈ s i, x i j ≤ 2})
+      (Set.Iio 3))) (maxSteps := 512)
+  checkEvidence (← `(fun (n : ℕ) (s : Fin n → Finset (Fin n)) (i j : Fin n) =>
+    Set.MapsTo (fun x : Fin n → Fin n → ℝ => x i j)
+      {x | ∀ i, ∀ j ∈ s i, x i j ≤ 2} (Set.Iio 3))) false
+  checkEvidence (← `(fun (n : ℕ) (s : Fin n → Finset (Fin n)) (i j : Fin n)
+    (_ : j ∈ s i) => Set.MapsTo (fun x : Fin n → Fin n → ℝ => x i j)
+      {x | ∀ i, ∀ j ∈ s i, x i j ≤ 3} (Set.Iio 3))) false
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (x : ℕ → ℝ)
+    (_ : ∀ j ∈ s, 2 < x j) (_ : i ∈ s) => 1 ≤ x i))
+
 -- Checking one bound's sign must leave room for subsequent candidate bounds.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (j : Fin 2 → Fin 2)

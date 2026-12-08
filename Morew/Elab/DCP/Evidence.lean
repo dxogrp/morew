@@ -91,13 +91,32 @@ private inductive Sign where
   | nonneg | nonpos | positive | negative
   deriving BEq
 
-private def signGoal (sign : Sign) (value : Expr) : Expr :=
-  let value : Q(ℝ) := value
+private structure OrderGoal where
+  left : Expr
+  right : Expr
+  strict : Bool
+
+private def OrderGoal.expr (goal : OrderGoal) : Expr :=
+  let left : Q(ℝ) := goal.left
+  let right : Q(ℝ) := goal.right
+  if goal.strict then RealOrder.lt left right else RealOrder.le left right
+
+private def OrderGoal.endpoint (goal : OrderGoal) (left : Bool) : Expr :=
+  if left then goal.left else goal.right
+
+private def OrderGoal.replace (goal : OrderGoal) (left : Bool) (value : Expr) : OrderGoal :=
+  if left then { goal with left := value } else { goal with right := value }
+
+private def OrderGoal.ofSign (sign : Sign) (value : Expr) : OrderGoal :=
+  let zero : Q(ℝ) := q(0)
   match sign with
-  | .nonneg => RealOrder.le q(0) value
-  | .nonpos => RealOrder.le value q(0)
-  | .positive => RealOrder.lt q(0) value
-  | .negative => RealOrder.lt value q(0)
+  | .nonneg => ⟨zero, value, false⟩
+  | .nonpos => ⟨value, zero, false⟩
+  | .positive => ⟨zero, value, true⟩
+  | .negative => ⟨value, zero, true⟩
+
+private def signGoal (sign : Sign) (value : Expr) : Expr :=
+  (OrderGoal.ofSign sign value).expr
 
 private def signView? (goal : Expr) : MetaM (Option (Sign × Expr)) := do
   let args := goal.getAppArgs
@@ -371,6 +390,18 @@ private partial def proveLinear (goal : Expr) (facts : Array Expr)
       sources := sources.push type
     comparisons := comparisons ++ direct
   if let some proof ← tryLinearArithmetic goal comparisons then return some proof
+  if goal.isAppOfArity ``LE.le 4 || goal.isAppOfArity ``LT.lt 4 then
+    -- Keep zero-sided goals on the sign path, which already picks their nonzero side.
+    if (← signView? goal).isNone then
+      let args := goal.getAppArgs
+      let target : OrderGoal := ⟨args[2]!, args[3]!, goal.isAppOf ``LT.lt⟩
+      let priority (e : Expr) : Nat :=
+        if !e.hasFVar then 0 else if e.isApp || e.isProj then 2 else 1
+      let left := priority target.left
+      let right := priority target.right
+      let sides := if left ≥ right then #[true, false] else #[false, true]
+      let sides := sides.filter fun side => (if side then left else right) > 0
+      if let some proof ← proveOrderThroughBound target facts sides depth then return some proof
   for declaration in ← getLCtx do
     unless ← spend do break
     unless declaration.isImplementationDetail || (← isProp declaration.type) do
@@ -552,61 +583,66 @@ private partial def rule (goal : Expr) (name : Name) (values : Array Expr)
       fact := fact.apply argument
     return none
 
-private partial def proveSignThroughEquality (goal : Expr) (sign : Sign) (value : Expr)
+private partial def proveOrderThroughEquality (goal : OrderGoal) (left : Bool)
     (comparison : Expr) (fact : ScopedFact) (depth : Nat) : SearchM (Option Expr) := do
-  for matchLeft in #[true, false] do
-    if let some result ← attempt goal do
+  for eqLeft in #[true, false] do
+    if let some result ← attempt goal.expr do
         let args := comparison.getAppArgs
-        unless ← withReducible (isDefEq value args[if matchLeft then 1 else 2]!) do
+        unless ← withReducible (isDefEq (goal.endpoint left) args[if eqLeft then 1 else 2]!) do
           return none
         let some proof ← solveArguments comparison fact depth | return none
         let comparison ← instantiateMVars comparison
-        let bound := comparison.getAppArgs[if matchLeft then 2 else 1]!
-        let some margin ← proveCore (signGoal sign bound) (depth + 1) | return none
-        let proof ← if matchLeft then mkAppM ``Eq.symm #[proof] else pure proof
-        let predicate ← withLocalDeclD `a q(ℝ) fun a => mkLambdaFVars #[a] (signGoal sign a)
+        let bound := comparison.getAppArgs[if eqLeft then 2 else 1]!
+        let some margin ← proveCore (goal.replace left bound).expr (depth + 1) | return none
+        let proof ← if eqLeft then mkAppM ``Eq.symm #[proof] else pure proof
+        let predicate ← withLocalDeclD `a q(ℝ) fun a =>
+          mkLambdaFVars #[a] (goal.replace left a).expr
         let equality ← mkAppM ``congrArg #[predicate, proof]
         return some (← mkAppM ``Eq.mp #[equality, margin]) then
       return some result
   return none
 
--- When a scoped comparison bounds the whole expression, proving the bound's
--- sign can be much cheaper than attempting to prove signs for both operands.
-private partial def proveSignThroughBound (goal : Expr) (sign : Sign) (value : Expr)
-    (depth : Nat) : SearchM (Option Expr) := do
-  unless (← read).comparisonSearch == .full do return none
+-- Match a goal endpoint before solving a scoped fact's premises. Only the
+-- other endpoint comparison remains, with no new scoped comparison search.
+private partial def proveOrderThroughBound (goal : OrderGoal) (facts : Array Expr)
+    (sides : Array Bool) (depth : Nat) : SearchM (Option Expr) := do
+  if sides.isEmpty || (← read).comparisonSearch != .full then return none
   -- A candidate may use direct comparisons without starting another scoped search.
   withComparisonSearch .direct do
-    let lower := sign == .nonneg || sign == .positive
-    let strict := sign == .positive || sign == .negative
-    for proof in ← availableFacts do
-      if let some result ← attempt goal <| visitFact goal { proof } .scoped (requireGoal := false)
-          fun fact => do
-            let some comparison ← realComparison? (← inferType fact.proof) | return none
-            if comparison.isAppOf ``Eq then
-              return ← proveSignThroughEquality goal sign value comparison fact depth
-            let args := comparison.getAppArgs
-            unless ← withReducible (isDefEq value args[if lower then 3 else 2]!) do
-              return none
-            let some proof ← solveArguments comparison fact depth | return none
-            let comparison ← instantiateMVars comparison
-            let bound := comparison.getAppArgs[if lower then 2 else 3]!
-            let strictComparison := comparison.isAppOf ``LT.lt
-            let boundSign := if strictComparison then
-                (if lower then Sign.nonneg else .nonpos)
-              else sign
-            let some margin ← proveCore (signGoal boundSign bound) (depth + 1) | return none
-            let result ← RealOrder.withInstances do
-              let proof ← mkAppOptM ``id #[some comparison, some proof]
-              let proof ← if strictComparison && !strict then
-                  mkAppM ``le_of_lt #[proof]
-                else pure proof
-              let trans := if !strict then ``le_trans
-                else if lower != strictComparison then ``lt_of_lt_of_le else ``lt_of_le_of_lt
-              mkAppM trans (if lower then #[margin, proof] else #[proof, margin])
-            return some result then
-        return some result
+    let expected := goal.expr
+    for left in sides do
+      for proof in facts do
+        if let some result ← attempt expected <|
+            visitFact expected { proof } .scoped (requireGoal := false) fun fact => do
+              let some comparison ← realComparison? (← inferType fact.proof) | return none
+              if comparison.isAppOf ``Eq then
+                return ← proveOrderThroughEquality goal left comparison fact depth
+              let args := comparison.getAppArgs
+              unless ← withReducible (isDefEq (goal.endpoint left) args[if left then 2 else 3]!) do
+                return none
+              let some proof ← solveArguments comparison fact depth | return none
+              let comparison ← instantiateMVars comparison
+              let bound := comparison.getAppArgs[if left then 3 else 2]!
+              let strictComparison := comparison.isAppOf ``LT.lt
+              let residual := { goal.replace left bound with strict := goal.strict && !strictComparison }
+              let some margin ← proveCore residual.expr (depth + 1) | return none
+              let result ← RealOrder.withInstances do
+                let proof ← mkAppOptM ``id #[some comparison, some proof]
+                let proof ← if strictComparison && !goal.strict then
+                    mkAppM ``le_of_lt #[proof]
+                  else pure proof
+                let trans := if !goal.strict then ``le_trans
+                  else if left == strictComparison then ``lt_of_lt_of_le else ``lt_of_le_of_lt
+                mkAppM trans (if left then #[proof, margin] else #[margin, proof])
+              return some result then
+          return some result
     return none
+
+private partial def proveSignThroughBound (sign : Sign) (value : Expr)
+    (depth : Nat) : SearchM (Option Expr) := do
+  unless (← read).comparisonSearch == .full do return none
+  let left := sign == .nonpos || sign == .negative
+  proveOrderThroughBound (OrderGoal.ofSign sign value) (← availableFacts) #[left] depth
 
 private partial def proveDifferenceSign (sign : Sign) (a b : Q(ℝ))
     (depth : Nat) : SearchM (Option Expr) := do
@@ -637,7 +673,7 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
     if let some proof ← proveCore (signGoal sign value) (depth + 1) then return some proof
   let function := value.getAppFn
   if value.isApp && (function.isFVar || function.isProj) || value.isProj then
-    if let some proof ← proveSignThroughBound goal sign value depth then return some proof
+    if let some proof ← proveSignThroughBound sign value depth then return some proof
   let args := value.getAppArgs
   let head := function.constName?
   let mut rules : Array (Name × Array Expr) := #[]
@@ -652,13 +688,13 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
     let b : Q(ℝ) := args[5]!
     let mut names : Array Name := #[]
     if head == some ``HAdd.hAdd && (← canonical value q($a + $b) 2) then
-      if let some proof ← proveSignThroughBound goal sign value depth then return some proof
+      if let some proof ← proveSignThroughBound sign value depth then return some proof
       names := match sign with
         | .nonneg => #[``nonnegAdd] | .nonpos => #[``nonposAdd]
         | .positive => #[``positiveAddLeft, ``positiveAddRight]
         | .negative => #[``negativeAddLeft, ``negativeAddRight]
     if head == some ``HSub.hSub && (← canonical value q($a - $b) 2) then
-      if let some proof ← proveSignThroughBound goal sign value depth then return some proof
+      if let some proof ← proveSignThroughBound sign value depth then return some proof
       names := match sign with
         | .nonneg => #[``nonnegSub] | .nonpos => #[``nonposSub]
         | .positive => #[``positiveSubLeft, ``positiveSubRight]

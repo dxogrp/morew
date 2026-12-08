@@ -172,6 +172,22 @@ def finiteShiftedLogForm (n : ℕ) (s : Fin n → Finset (Fin n)) := max_dcp_for
     ⟨fun x => ∑ i, ∑ j ∈ s i, Real.log (3 - x i j),
       fun x => ∀ i, ∀ j ∈ s i, x i j ≤ 2⟩)
 
+def finiteShiftedIntervalLogProblem (n : ℕ) (s : Fin n → Finset (Fin n)) :
+    Problem (Fin n → Fin n → ℝ) (OrderDual ℝ) where
+  objective x := ∑ i, ∑ j ∈ s i, Real.log (3 - x i j)
+  feasible x := ∀ i, let support := s i; ∀ j ∈ support, x i j ∈ Set.Icc 0 2
+
+def finiteShiftedIntervalLogForm (n : ℕ) (s : Fin n → Finset (Fin n)) :
+    DCP.Form (finiteShiftedIntervalLogProblem n s) :=
+  max_dcp_form_for% (finiteShiftedIntervalLogProblem n s)
+
+example (n : ℕ) (s : Fin n → Finset (Fin n)) :
+    (finiteShiftedIntervalLogForm n s).data.rowCount = 1 := rfl
+
+example (n : ℕ) (s : Fin n → Finset (Fin n)) :
+    (finiteShiftedIntervalLogForm n s).data.toProblem = finiteShiftedIntervalLogProblem n s :=
+  (finiteShiftedIntervalLogForm n s).represents
+
 def abstractFamilyForm (ι : Type) [Fintype ι] := max_dcp_form_for%
   (show Problem (ι → ℝ) (OrderDual ℝ) from
     ⟨fun x => ∑ i, Real.log (x i), fun x => ∀ i, 1 ≤ x i⟩)
