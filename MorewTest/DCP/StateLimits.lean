@@ -70,6 +70,33 @@ private noncomputable def divisionAffineHelper (c : ℝ) (hc : c ≠ 0) (x : ℝ
   let _nonzero : c ≠ 0 := hc
   (x + x) / c
 
+private opaque inventorySpace (ι : Type) (_finite : Finite ι) : Type := ι → ℝ
+
+-- Intersection inventories retain scoped input-type evidence before operand evidence.
+run_elab do
+  withLocalDeclD `ι (mkSort (Level.succ Level.zero)) fun index => do
+    withLocalDeclD `finite (← mkAppM ``Finite #[index]) fun finite => do
+      let input ← mkAppM ``inventorySpace #[index, finite]
+      let sets ← mkAppM ``Set #[input]
+      let leftType ← mkAppM ``Finite #[← mkAppM ``Fin #[mkNatLit 2]]
+      let rightType ← mkAppM ``Finite #[← mkAppM ``Fin #[mkNatLit 3]]
+      withLocalDeclD `leftFinite leftType fun leftFinite =>
+        withLocalDeclD `rightFinite rightType fun rightFinite => do
+          withLocalDeclD `left (← mkArrow leftType sets) fun left => do
+            withLocalDeclD `right (← mkArrow rightType sets) fun right => do
+              let left := mkApp left leftFinite
+              let right := mkApp right rightFinite
+              let inventory ← DomainFiniteInventory.create
+              let combined ← inventory.intersect left right
+              let repeated ← inventory.intersect combined left
+              let reversed ← inventory.intersect right repeated
+              for (domain, expected) in #[(combined, #[finite, leftFinite, rightFinite]),
+                  (repeated, #[finite, leftFinite, rightFinite]),
+                  (reversed, #[finite, rightFinite, leftFinite])] do
+                let scanned ← Morew.Elab.Expr.sourceFiniteInstancesSyntax domain
+                unless scanned == expected && (← inventory.finiteInstances domain) == expected do
+                  throwError "intersection inventory changed finite evidence, order, or deduplication"
+
 -- Failed alternatives retain resource charges, including cached helper occurrences.
 run_elab do
   let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => squareHelper x))

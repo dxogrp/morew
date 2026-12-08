@@ -61,17 +61,23 @@ meta def DomainFiniteInventory.finiteInstances (inventory : DomainFiniteInventor
     MetaM (Array Expr) :=
   return (← inventory.inspect domain).1
 
-/-- Extend a growing domain's inventory in left-to-right syntax order. -/
+/-- Extend a growing domain's inventory in syntax order, including its input type. -/
 meta def DomainFiniteInventory.intersect (inventory : DomainFiniteInventory) (left right : Expr) :
     MetaM Expr := do
   let domain ← instantiateMVars (← mkAppM ``Set.inter #[left, right])
   unless domain.hasMVar do
+    let (inputInstances, inputLocals?) ← inventory.inspect domain.getAppArgs[0]!
     let (leftInstances, leftLocals?) ← inventory.inspect left
     let (rightInstances, rightLocals?) ← inventory.inspect right
-    if let (some leftLocals, some rightLocals) := (leftLocals?, rightLocals?) then
-      let instances := (leftInstances ++ rightInstances).toList.eraseDups.toArray
-      let seen : FVarIdSet := leftLocals.foldl (fun seen decl => seen.insert decl.fvarId) {}
-      let locals := leftLocals ++ rightLocals.filter (fun decl => !seen.contains decl.fvarId)
+    if let (some inputLocals, some leftLocals, some rightLocals) :=
+        (inputLocals?, leftLocals?, rightLocals?) then
+      let instances := (inputInstances ++ leftInstances ++ rightInstances).toList.eraseDups.toArray
+      let mut seen : FVarIdSet := {}
+      let mut locals := #[]
+      for declaration in inputLocals ++ leftLocals ++ rightLocals do
+        unless seen.contains declaration.fvarId do
+          seen := seen.insert declaration.fvarId
+          locals := locals.push declaration
       inventory.entries.modify (·.insert domain (instances, locals))
   return domain
 
