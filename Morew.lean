@@ -61,6 +61,7 @@ public import Morew.Elab.DCP.Constraint
 public import Morew.Elab.DCP.Context
 public import Morew.Elab.DCP.Domain
 public import Morew.Elab.DCP.Evidence
+public import Morew.Elab.DCP.Evidence.Comparison
 public import Morew.Elab.DCP.Evidence.Rules
 public import Morew.Elab.DCP.Form
 public import Morew.Elab.DCP.Match

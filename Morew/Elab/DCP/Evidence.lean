@@ -9,6 +9,7 @@ public import Morew.Elab.Evidence
 public import Mathlib.Data.Fin.VecNotation
 public import Mathlib.Tactic.Linarith
 
+public meta import Morew.Elab.DCP.Evidence.Comparison
 public meta import Morew.Elab.Finite
 public meta import Morew.Elab.RealOrder
 
@@ -20,7 +21,7 @@ public meta section
 
 namespace Morew.Elab.DCP.Evidence
 
-open Lean Lean.Meta Qq
+open Lean Lean.Meta Qq Comparison
 
 /-- Additional proof rules using the current search. `prove` discharges premises;
 `useFact` specializes a complete fact to the requested goal. -/
@@ -87,68 +88,8 @@ private def attemptProof (goal? : Option Expr) (action : SearchM (Option Expr)) 
 private def attempt (goal : Expr) (action : SearchM (Option Expr)) : SearchM (Option Expr) :=
   attemptProof (some goal) action
 
-private inductive Sign where
-  | nonneg | nonpos | positive | negative
-  deriving BEq
-
-private structure OrderGoal where
-  left : Expr
-  right : Expr
-  strict : Bool
-
-private def OrderGoal.expr (goal : OrderGoal) : Expr :=
-  let left : Q(ℝ) := goal.left
-  let right : Q(ℝ) := goal.right
-  if goal.strict then RealOrder.lt left right else RealOrder.le left right
-
-private def OrderGoal.endpoint (goal : OrderGoal) (left : Bool) : Expr :=
-  if left then goal.left else goal.right
-
-private def OrderGoal.replace (goal : OrderGoal) (left : Bool) (value : Expr) : OrderGoal :=
-  if left then { goal with left := value } else { goal with right := value }
-
-private def OrderGoal.ofSign (sign : Sign) (value : Expr) : OrderGoal :=
-  let zero : Q(ℝ) := q(0)
-  match sign with
-  | .nonneg => ⟨zero, value, false⟩
-  | .nonpos => ⟨value, zero, false⟩
-  | .positive => ⟨zero, value, true⟩
-  | .negative => ⟨value, zero, true⟩
-
-private def signGoal (sign : Sign) (value : Expr) : Expr :=
-  (OrderGoal.ofSign sign value).expr
-
-private def signView? (goal : Expr) : MetaM (Option (Sign × Expr)) := do
-  let args := goal.getAppArgs
-  let strict := goal.isAppOfArity ``LT.lt 4
-  unless strict || goal.isAppOfArity ``LE.le 4 do return none
-  unless ← isDefEq args[0]! q(ℝ) do return none
-  if ← isDefEq args[2]! q((0 : ℝ)) then
-    let sign := if strict then Sign.positive else Sign.nonneg
-    if ← isDefEq goal (signGoal sign args[3]!) then return some (sign, args[3]!)
-  if ← isDefEq args[3]! q((0 : ℝ)) then
-    let sign := if strict then Sign.negative else Sign.nonpos
-    if ← isDefEq goal (signGoal sign args[2]!) then return some (sign, args[2]!)
-  return none
-
 private def canonical (source expected : Expr) (operands : Nat) : MetaM Bool := do
   return (← Expr.operationPrefixMismatch? source expected operands).isNone
-
-/-- Reduce a literal coordinate of an explicitly constructed vector, preserving
-named mathematical operations in the selected coordinate. Symbolic indices and
-arbitrary vector functions remain unchanged. -/
-private partial def reduceCoordinates [Monad m] [MonadLiftT MetaM m]
-    (expression : Expr) (charge : m Bool := pure true) : m Expr := do
-  let expression ← Expr.reduceStructure expression (preserveLets := true)
-  let args := expression.getAppArgs
-  if expression.isAppOfArity ``Matrix.vecCons 5 then
-    unless ← charge do return expression
-    let some index ← getNatValue? (← whnf (← mkAppM ``Fin.val #[args[4]!]))
-      | return expression
-    if index == 0 then return ← reduceCoordinates args[2]! charge
-    let tailIndex ← mkAppM ``Fin.ofNat #[args[1]!, mkNatLit (index - 1)]
-    return ← reduceCoordinates (mkApp args[3]! tailIndex) charge
-  return expression
 
 private def membershipContext : MetaM Simp.Context := do
   let mut theorems : SimpTheorems := {}
@@ -185,50 +126,6 @@ private inductive FactMode where
   | scoped
   | complete
   deriving BEq
-
-private def realComparison? (proposition : Expr) : MetaM (Option Expr) := do
-  let proposition ← Expr.reduceStructure proposition
-  let args := proposition.getAppArgs
-  if proposition.isAppOfArity ``Eq 3 then
-    unless ← isDefEq args[0]! q(ℝ) do return none
-    return some proposition
-  let greater := proposition.isAppOfArity ``GT.gt 4
-  let greaterEqual := proposition.isAppOfArity ``GE.ge 4
-  let strict := greater || proposition.isAppOfArity ``LT.lt 4
-  unless strict || greaterEqual || proposition.isAppOfArity ``LE.le 4 do return none
-  unless ← isDefEq args[0]! q(ℝ) do return none
-  let reversed := greater || greaterEqual
-  let left : Q(ℝ) := args[if reversed then 3 else 2]!
-  let right : Q(ℝ) := args[if reversed then 2 else 3]!
-  let expected := if strict then RealOrder.lt left right else RealOrder.le left right
-  unless ← isDefEq proposition expected do return none
-  return some expected
-
--- Reduce fixed coordinates after specialization. A coordinate can occur in an
--- arithmetic operand, or be applied to another index in a matrix literal.
-private def reduceLinearCoordinates (expression : Expr) : SearchM Expr := do
-  let expression ← reduceCoordinates expression spend
-  if (expression.find? (·.isConstOf ``Matrix.vecCons)).isNone then return expression
-  let (result, _) ← transformWithCache expression {} (skipInstances := true) (pre := fun term => do
-    unless ← spend do return .done term
-    if term.isAppOf ``Matrix.vecCons then
-      let args := term.getAppArgs
-      if args.size ≥ 5 then
-        let coordinate := mkAppN term.getAppFn (args.extract 0 5)
-        let reduced ← reduceCoordinates coordinate spend
-        if reduced != coordinate then
-          return .visit (← Expr.reduceStructure (mkAppN reduced (args.extract 5 args.size)))
-    return .continue)
-  return result
-
--- Apply only to a comparison already checked by `realComparison?`.
-private def reduceComparisonCoordinates (comparison : Expr) : SearchM Expr := do
-  let args := comparison.getAppArgs
-  let leftIndex := args.size - 2
-  let rightIndex := args.size - 1
-  let left ← reduceLinearCoordinates args[leftIndex]!
-  let right ← reduceLinearCoordinates args[rightIndex]!
-  return mkAppN comparison.getAppFn ((args.set! leftIndex left).set! rightIndex right)
 
 -- Relevant source indices and indices already in scope may instantiate quantified
 -- evidence. Arbitrary real expressions are never enumerated as quantified arguments.
@@ -305,7 +202,7 @@ private partial def completeLinearFact (fact : ScopedFact) (arguments : Array Ex
   let some comparison ← realComparison? (← inferType fact.proof) | return none
   if let some proof ← attemptProof none do
       let some proof ← solveArguments comparison fact depth | return none
-      let comparison ← reduceComparisonCoordinates (← instantiateMVars comparison)
+      let comparison ← reduceComparisonCoordinates (← instantiateMVars comparison) spend
       if known.contains comparison then return none
       if (← inferType proof) == comparison then return some proof
       return some (← mkAppOptM ``id #[some comparison, some proof]) then
@@ -363,7 +260,7 @@ private partial def linearWithRanges (goal : Expr) (facts arguments : Array Expr
 private partial def proveLinear (goal : Expr) (facts : Array Expr)
     (depth : Nat) : SearchM (Option Expr) := do
   let some goal ← realComparison? goal | return none
-  let goal ← reduceComparisonCoordinates goal
+  let goal ← reduceComparisonCoordinates goal spend
   let mut comparisons := #[]
   if (← read).comparisonSearch == .direct then
     -- Speculative checks combine scalar facts from the given proofs and explicit conjunctions.
