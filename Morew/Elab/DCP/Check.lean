@@ -264,22 +264,29 @@ private meta def withInstances (name : Name) (instances : List Expr)
     mapLetDeclZeta name (← inferType inst) inst fun _ =>
       withInstances name rest action
 
-private meta def affine (ctx : Context) (source : Expr) (depth? : Option Nat := none) :
+private meta inductive AffineMode where
+  | direct
+  | expanding (depth : Nat)
+
+private meta def affine (ctx : Context) (source : Expr) (mode : AffineMode) :
     MetaM (Except Expr.Error Expr) :=
   (withInstances `_dcpFinite ctx.finiteInstances do
     let policy : Affine.ReductionPolicy := {
       reduce := fun point expression preserve => ctx.reduction.reduce point expression preserve
       substituteLet := fun _ => ctx.reduction.substituteLet
-      finiteInstances := Expr.sourceFiniteInstancesSyntax
-      expansionDepth := depth?.getD 0
-      unfold? := depth?.map fun _ => fun _ expression depth => do
-        match ← ctx.reduction.unfold? expression depth with
-        | .ok expression => return expression
-        | .error error => throwError error.reason
-      prepare? := depth?.map fun _ => fun point expression depth => do
-        return (← Affine.Expansion.prepareWithSession expression
-          (fun expression preserve => ctx.reduction.reduce point expression preserve)
-          ctx.reduction.config ctx.reduction.session depth).expression }
+      finiteInstances := Expr.sourceFiniteInstancesSyntax }
+    let policy := match mode with
+      | .direct => policy
+      | .expanding depth => { policy with
+          expansionDepth := depth
+          unfold? := some fun _ expression depth => do
+            match ← ctx.reduction.unfold? expression depth with
+            | .ok expression => return expression
+            | .error error => throwError error.reason
+          prepare? := some fun point expression depth => do
+            return (← Affine.Expansion.prepareWithSession expression
+              (fun expression preserve => ctx.reduction.reduce point expression preserve)
+              ctx.reduction.config ctx.reduction.session depth).expression }
     let result ← liftM (m := MetaM) <|
       Affine.reifyAffineWith source policy { nonzeroEvidence? := some (fun goal => prove ctx goal) }
     match result with
@@ -394,7 +401,7 @@ private meta partial def reify (ctx : Context) (point original : Expr) (required
     if (← weakening? .affine required).isSome then
       tick ctx body
       let source ← mkLambdaFVars #[point] body
-      match ← liftM (m := MetaM) (affine ctx source (some depth)) with
+      match ← liftM (m := MetaM) (affine ctx source (.expanding depth)) with
       | .ok certificate =>
         let certificate ← mkAppM ``Morew.DCP.Derivation.ofAffine
           #[certificate, ctx.domain.convexity]
@@ -440,7 +447,7 @@ where
           mkAppM ``Morew.DCP.Derivation.restrict
             #[← mkAppM ``Morew.DCP.Derivation.atom #[app.atom], smaller, ctx.domain.convexity]
         else
-          let .ok argument ← liftM (m := MetaM) (affine ctx source)
+          let .ok argument ← liftM (m := MetaM) (affine ctx source .direct)
             | reject app.argument "the atom argument is not affine"
           mkAppM ``Morew.DCP.Derivation.compCertifiedAffine
             #[app.atom, argument, ctx.domain.convexity, range]
@@ -566,7 +573,7 @@ where
       let certificate ← mkAppM ``Morew.DCP.Derivation.const #[ctx.domain.convexity, body]
       return { derivation := ← finish ctx point body certificate required }
     let source ← mkLambdaFVars #[point] body
-    if let .ok certificate ← liftM (m := MetaM) (affine ctx source) then
+    if let .ok certificate ← liftM (m := MetaM) (affine ctx source .direct) then
       let certificate ← mkAppM ``Morew.DCP.Derivation.ofAffine #[certificate, ctx.domain.convexity]
       if (← weakening? .affine required).isSome then
         return { derivation := ← finish ctx point body certificate required }
