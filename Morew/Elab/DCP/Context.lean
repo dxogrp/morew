@@ -27,6 +27,8 @@ meta structure DomainContext where
   deriving Inhabited
 
 /-- Finite-index evidence for domains inspected within one analysis session. -/
+-- The linter looks for public projection names, whereas the cache's only field is private.
+@[nolint structureInType]
 meta structure DomainFiniteInventory where
   private entries : IO.Ref (ExprMap (Array Expr × Array LocalDecl))
 
