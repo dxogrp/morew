@@ -135,21 +135,21 @@ private def exposeMembership? (proof type : Expr) : MetaM (Option Expr) := do
   if reduced != type then return some (← mkAppOptM ``id #[some reduced, some proof])
   return none
 
-private def availableFacts : SearchM (Array Expr) := do
+private def availableFacts : SearchM (Array Expr × ExprMap Expr) := do
   let mut facts := #[]
-  let mut seen : ExprSet := {}
+  let mut byType : ExprMap Expr := {}
   for proof in (← read).facts do
     let type ← inferType proof
-    unless seen.contains type do
-      seen := seen.insert type
+    unless byType.contains type do
+      byType := byType.insert type proof
       facts := facts.push proof
   for declaration in ← getLCtx do
-    if !declaration.isImplementationDetail && !seen.contains declaration.type &&
+    if !declaration.isImplementationDetail && !byType.contains declaration.type &&
         (← isProp declaration.type) &&
         (← Morew.Elab.Evidence.complete declaration.toExpr) then
-      seen := seen.insert declaration.type
+      byType := byType.insert declaration.type declaration.toExpr
       facts := facts.push declaration.toExpr
-  return facts
+  return (facts, byType)
 
 private structure ScopedFact where
   proof : Expr
@@ -318,7 +318,8 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
   let goal ← instantiateMVars goal
   if goal.hasMVar || (← read).active.contains goal then return none
   withReader (fun context => { context with active := context.active.insert goal }) do
-    let facts ← availableFacts
+    let (facts, byType) ← availableFacts
+    if let some proof := byType[goal]? then return some proof
     for fact in facts do
       if let some proof ← fromFact goal fact depth .reducible then return some proof
     if let some proof ← attempt goal do
@@ -723,7 +724,7 @@ private partial def solveArguments (goal : Expr) (fact : ScopedFact)
     if !argument.isMVar then continue
     let type ← instantiateMVars (← inferType argument)
     unless type.hasMVar && (← isProp type) do continue
-    for candidate in ← availableFacts do
+    for candidate in (← availableFacts).1 do
       if let some result ← visitFact goal { proof := candidate } .complete fun candidate => do
           unless ← withTransparency transparency
               (isDefEq (← inferType candidate.proof) (← inferType argument)) do return none
