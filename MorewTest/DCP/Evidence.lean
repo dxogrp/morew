@@ -344,12 +344,23 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   let some proof ← Evidence.prove? goal #[] callback | throwError "numeric evidence failed"
   MorewTest.checkCompleteWithKernel proof "callback placeholder escaped"
   MorewTest.assertExprMVarStateUnchanged before "invalid DCP evidence callback"
-  if (← Evidence.prove? goal #[] (fun _ => pure none) 0).isSome then
+  let chargeCalls ← IO.mkRef 0
+  let denied : MetaM Bool := do
+    chargeCalls.modify (· + 1)
+    return false
+  if (← Evidence.prove? goal #[] (fun _ => pure none) 0 (some denied)).isSome then
     throwError "zero evidence budget was ignored"
+  unless (← chargeCalls.get) == 0 do
+    throwError "exhausted local evidence budget consulted the external spender"
   let before ← getMCtx
-  let denied : MetaM Bool := pure false
-  if (← Evidence.prove? goal #[] (fun _ => pure none) 4096 (some denied)).isSome then
+  let providerCalls ← IO.mkRef 0
+  let provider (_ : Expr) : MetaM (Option Expr) := do
+    providerCalls.modify (· + 1)
+    return none
+  if (← Evidence.prove? goal #[] provider 4096 (some denied)).isSome then
     throwError "external evidence budget was ignored"
+  unless (← chargeCalls.get) == 1 && (← providerCalls.get) == 0 do
+    throwError "external evidence refusal did not stop the search"
   MorewTest.assertExprMVarStateUnchanged before "external DCP evidence budget"
 
 end MorewTest.DCP.Evidence

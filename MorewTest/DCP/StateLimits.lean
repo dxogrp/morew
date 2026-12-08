@@ -95,6 +95,49 @@ run_elab do
     unless consumedAgain.steps == 2 && consumedAgain.nodes == 2 * consumed.nodes do
       throwError "cached expansion did not incur its occurrence and size costs"
 
+-- Projected helpers retain inspection, accounting, and diagnostic attribution.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (pairHelper x).1))
+  lambdaTelescope source fun _ body => do
+    let projected ← Morew.Elab.Expr.reduceStructure body
+    let .proj _ _ helper := projected | throwError "expected a projected helper"
+    unless ← Morew.Elab.Affine.Expansion.canUnfold projected do
+      throwError "projected helper inspection failed"
+    let bounds : Morew.Elab.Expansion.Config := {
+      depth := 2, steps := 1, nodes := 10000
+      depthOption := `morew.dcp.maxExpansionDepth
+      stepsOption := `morew.dcp.maxExpansionSteps
+      nodesOption := `morew.dcp.maxExpansionNodes
+      label := "DCP" }
+    for disabled in #[{ bounds with depth := 0 }, { bounds with steps := 0 },
+        { bounds with nodes := 0 }] do
+      let reduction ← Reduction.create disabled
+      unless (← reduction.unfold? projected 0) matches .ok none do
+        throwError "zero budget unfolded a projected helper"
+      let state ← reduction.session.get
+      unless state.steps == 0 && state.nodes == 0 && state.helper?.isNone &&
+          state.cache[helper]?.isNone do
+        throwError "disabled unfolding changed expansion accounting"
+    let reduction ← Reduction.create bounds
+    let result ← Morew.Elab.State.withIsolatedMVars do
+      let .ok (some expanded) ← reduction.unfold? projected 0
+        | throwError "projected helper did not unfold"
+      unless ← isDefEq expanded projected do
+        throwError "projected unfolding changed the source expression"
+      reduction.unfold? projected 0
+    let .error error := result | throwError "expected projected occurrence exhaustion"
+    let consumed ← reduction.session.get
+    unless error.expression == helper && consumed.helper? == some helper do
+      throwError "projected exhaustion lost the responsible helper"
+    unless consumed.steps == 1 && consumed.nodes > 0 && consumed.cache[helper]?.isSome do
+      throwError "projected failure restored consumed expansion resources"
+    let reduction := { reduction with config := { bounds with steps := 2 } }
+    unless (← reduction.unfold? projected 0) matches .ok (some _) do
+      throwError "expected cached projected helper expansion"
+    let consumedAgain ← reduction.session.get
+    unless consumedAgain.steps == 2 && consumedAgain.nodes == 2 * consumed.nodes do
+      throwError "cached projected expansion did not incur its occurrence and size costs"
+
 -- Metadata inspection closes independent lets and never opens a named helper.
 run_elab do
   let source ← MorewTest.Affine.elaborate (←
