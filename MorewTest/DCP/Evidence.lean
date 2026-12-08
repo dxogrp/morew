@@ -99,6 +99,14 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (x : ℕ → ℝ)
     (_ : ∀ j ∈ s, 2 < x j) (_ : i ∈ s) => 1 ≤ x i))
 
+-- Local checks for candidate bounds must leave time for scoped linear facts.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (u v : ℕ → ℝ) (i : ℕ)
+    (_ : ∀ i, u i ≤ v i + 0) (_ : ∀ i, u i ≤ v i + 1) (_ : ∀ i, u i ≤ v i + 2)
+    (_ : ∀ i, u i ≤ v i + 3) (_ : ∀ i, u i ≤ v i + 4) (_ : ∀ i, u i ≤ v i + 5)
+    (_ : ∀ i, u i ≤ v i + 6) (_ : ∀ i, u i ≤ v i + 7) (_ : ∀ i, u i ≤ v i + 8)
+    (_ : ∀ i, u i ≤ v i + 9) (_ : ∀ i, v i ≤ 1) => u i < 3))
+
 -- Checking one bound's sign must leave room for subsequent candidate bounds.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (j : Fin 2 → Fin 2)

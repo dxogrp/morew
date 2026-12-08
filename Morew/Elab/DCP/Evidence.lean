@@ -87,6 +87,27 @@ private def attemptProof (goal? : Option Expr) (action : SearchM (Option Expr)) 
 private def attempt (goal : Expr) (action : SearchM (Option Expr)) : SearchM (Option Expr) :=
   attemptProof (some goal) action
 
+-- Give the focused shortcut a share of the remaining budget so scoped search can follow it.
+private def tryFocusedComparison (goal : Expr) (action : SearchM (Option Expr)) :
+    SearchM (Option Expr) := do
+  let remaining ← get
+  let steps := min 128 (remaining / 2)
+  let context ← readThe Core.Context
+  let elapsed := (← IO.getNumHeartbeats) - context.initHeartbeats
+  let heartbeats := (context.maxHeartbeats - elapsed) / 4
+  if steps == 0 || heartbeats == 0 then return none
+  set steps
+  let result ← attempt goal <| tryCatchRuntimeEx
+    (withTheReader Core.Context (fun context => { context with maxHeartbeats := elapsed + heartbeats })
+      action)
+    fun exception => do
+      unless exception.isMaxHeartbeat do throw exception
+      Core.checkMaxHeartbeats "DCP domain evidence"
+      return none
+  -- Restore the reserved steps. The shortcut's consumed steps remain charged.
+  modify (· + (remaining - steps))
+  return result
+
 private inductive Sign where
   | nonneg | nonpos | positive | negative
   deriving BEq
@@ -401,7 +422,9 @@ private partial def proveLinear (goal : Expr) (facts : Array Expr)
       let right := priority target.right
       let sides := if left ≥ right then #[true, false] else #[false, true]
       let sides := sides.filter fun side => (if side then left else right) > 0
-      if let some proof ← proveOrderThroughBound target facts sides depth then return some proof
+      unless sides.isEmpty do
+        if let some proof ← tryFocusedComparison target.expr
+            (proveOrderThroughBound target facts sides depth) then return some proof
   for declaration in ← getLCtx do
     unless ← spend do break
     unless declaration.isImplementationDetail || (← isProp declaration.type) do
