@@ -54,10 +54,20 @@ private noncomputable def exponentialDuplicate (x : ℝ) : ℝ :=
   Real.exp ((fun y : ℝ => y + y + y + y + y + y + y + y) x + 0)
 private noncomputable def dotDuplicate (x : Fin 2 → ℝ) : ℝ :=
   dotProduct ![1, 2] ((fun y : Fin 2 → ℝ => y + y + y + y + y + y + y + y) x)
+private noncomputable def nestedDotHelper (x : ℝ) : ℝ :=
+  dotProduct ![1, 2] ![affineHelper x, x]
 
 private noncomputable def finiteHelper {ι : Type} (e : Fin 2 ≃ ι) (x : ι → ℝ) : ℝ :=
   letI := Fintype.ofEquiv (Fin 2) e
   ∑ i, (x i) ^ 2
+private noncomputable def finiteAffineHelper {ι : Type} (e : Fin 2 ≃ ι) (x : ι → ℝ) : ℝ :=
+  letI := Fintype.ofEquiv (Fin 2) e
+  ∑ i, x i
+private noncomputable def nestedFiniteDotHelper {ι : Type} (e : Fin 2 ≃ ι) (i : ι)
+    (x : ι → ℝ) : ℝ := dotProduct ![1, 2] ![x i, finiteAffineHelper e x]
+private noncomputable def divisionAffineHelper (c : ℝ) (hc : c ≠ 0) (x : ℝ) : ℝ :=
+  let _nonzero : c ≠ 0 := hc
+  (x + x) / c
 
 -- Failed alternatives retain resource charges, including cached helper occurrences.
 run_elab do
@@ -266,6 +276,75 @@ run_elab do
     check source domain .affine false (some { maxExpansionSteps := 1 })
     check source domain .affine true (some { maxExpansionSteps := 2 })
     check source domain .affine false (some { maxSearchSteps := 1 })
+
+-- Helpers inside affine vector and matrix operands share the enclosing DCP budgets.
+run_elab do
+  for term in #[
+      ← `(fun x : ℝ => dotProduct ![(1 : ℝ), 2] ![affineHelper x, x]),
+      ← `(fun x : ℝ => Matrix.mulVec !![(1 : ℝ), 2; 3, 4] ![affineHelper x, x] 0)] do
+    let source ← MorewTest.Affine.elaborate term
+    let domain ← univDomain source
+    check source domain .affine
+    check source domain .affine false (some { maxExpansionDepth := 0 })
+    check source domain .affine false (some { maxExpansionSteps := 0 })
+    check source domain .affine false (some { maxExpansionNodes := 0 })
+    check source domain .affine true (some { maxExpansionDepth := 1, maxExpansionSteps := 1 })
+    check source domain .affine false (some { maxExpansionNodes := 1 })
+    check source domain .affine true (some { maxExpansionNodes := 10000 })
+  let nested ← MorewTest.Affine.elaborate (← `(fun x : ℝ => nestedDotHelper x))
+  let domain ← univDomain nested
+  check nested domain .affine false (some { maxExpansionDepth := 1 })
+  check nested domain .affine true (some { maxExpansionDepth := 2, maxExpansionSteps := 2 })
+  let repeated ← MorewTest.Affine.elaborate
+    (← `(fun x : ℝ => dotProduct ![(1 : ℝ), 2] ![affineHelper x, affineHelper x]))
+  check repeated domain .affine false (some { maxExpansionSteps := 1 })
+  check repeated domain .affine true (some { maxExpansionSteps := 2 })
+  -- The enclosing atom and unsuccessful affine checks must leave the single helper step available.
+  for term in #[
+      ← `(fun x : ℝ => Real.exp (dotProduct ![(1 : ℝ), 2] ![affineHelper x, x])),
+      ← `(fun x : ℝ => Real.exp (Real.exp (affineHelper x)))] do
+    let source ← MorewTest.Affine.elaborate term
+    check source domain .convex true (some { maxExpansionSteps := 1 })
+  assertRejected (← `(fun x : ℝ =>
+    letI : HAdd ℝ ℝ ℝ := ⟨fun a b => a - b⟩
+    dotProduct ![(1 : ℝ), 2] ![affineHelper x + x, x])) .affine
+
+-- Nested helper evidence remains independent of the decision point and inside its original scope.
+run_elab do
+  let expression ← MorewTest.Affine.elaborate (←
+    `(fun (ι : Type) (e : Fin 2 ≃ ι) (x : ι → ℝ) =>
+      dotProduct ![(1 : ℝ), 2] ![finiteAffineHelper e x, 0]))
+  lambdaBoundedTelescope expression 2 fun _ source => do
+    let domain ← univDomain source
+    check source domain .affine false (some { maxExpansionDepth := 0 })
+    check source domain .affine true (some { maxExpansionDepth := 1, maxExpansionSteps := 1 })
+  for term in #[
+      ← `(fun (ι : Type) (e : Fin 2 ≃ ι) (i : ι) (x : ι → ℝ) =>
+        dotProduct ![(1 : ℝ), 2] ![x i, finiteAffineHelper e x]),
+      ← `(fun (ι : Type) (e : Fin 2 ≃ ι) (i : ι) (x : ι → ℝ) =>
+        dotProduct ![(1 : ℝ), 2] ![finiteAffineHelper e x, x i])] do
+    let expression ← MorewTest.Affine.elaborate term
+    lambdaBoundedTelescope expression 3 fun _ source => do
+      let domain ← univDomain source
+      check source domain .affine false (some { maxExpansionDepth := 0 })
+      check source domain .affine true (some { maxExpansionDepth := 1, maxExpansionSteps := 1 })
+      check source domain .affine false (some { maxExpansionNodes := 1 })
+      check source domain .affine true (some { maxExpansionNodes := 10000 })
+  let expression ← MorewTest.Affine.elaborate (←
+    `(fun (ι : Type) (e : Fin 2 ≃ ι) (i : ι) (x : ι → ℝ) => nestedFiniteDotHelper e i x))
+  lambdaBoundedTelescope expression 3 fun _ source => do
+    let domain ← univDomain source
+    check source domain .affine false (some { maxExpansionDepth := 1 })
+    check source domain .affine true (some { maxExpansionDepth := 2, maxExpansionSteps := 2 })
+    check source domain .affine false (some { maxExpansionSteps := 1 })
+  let expression ← MorewTest.Affine.elaborate (←
+    `(fun (ι : Type) (e : Fin 2 ≃ ι) (x : ι → ℝ) =>
+      Real.exp (Real.exp (finiteAffineHelper e x))))
+  lambdaBoundedTelescope expression 2 fun _ source => do
+    check source (← univDomain source) .convex true (some { maxExpansionSteps := 1 })
+  assertDCP (← `(fun (c : ℝ) (hc : c ≠ 0) (x : ℝ) =>
+    dotProduct ![(1 : ℝ), 2] ![divisionAffineHelper c hc x, x])) .affine 2
+  assertRejected (← `(fun x : ℕ → ℝ => dotProduct ![(1 : ℝ), 2] ![x 0, x 1])) .affine
 
 -- Decision-dependent aliases remain inside the certified function's point binder.
 run_elab do

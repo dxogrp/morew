@@ -129,6 +129,20 @@ private partial def unfoldContainer? (expression : Expr) (bounds : Morew.Elab.Ex
   | _ => pure ()
   return none
 
+/-- Whether preparation can open a helper at this head or in its projected structure. -/
+partial def canUnfold (expression : Expr) : MetaM Bool := do
+  if ← Morew.Elab.Expansion.canUnfoldHead expression then return true
+  let head := expression.getAppFn
+  let arguments := expression.getAppArgs
+  if (head.isConstOf ``Morew.Problem.objective ||
+      head.isConstOf ``Morew.Problem.feasible) && arguments.size ≥ 3 then
+    return ← canUnfold arguments[2]!
+  match expression with
+  | .proj _ _ value => return ← canUnfold value
+  | .app function _ => if !head.isConst then return ← canUnfold function
+  | _ => pure ()
+  return false
+
 private partial def visit (source : Expr) (reduce : Expr → Bool → MetaM Expr)
     (bounds : Morew.Elab.Expansion.Config) (depth : Nat) : ExpandM Expr := do
   let expression ← reduceChecked source reduce bounds
@@ -211,6 +225,17 @@ def prepareWithConfig (source : Expr) (reduce : Expr → Bool → MetaM Expr)
     return { expression := source, expansions := 0 }
   match ← Morew.Elab.Expansion.run (visit source reduce bounds 0) with
   | .ok (expression, state) => return { expression, expansions := state.steps }
+  | .error error => throwError error.toMessageData bounds.label
+
+/-- Prepare with the caller's persistent accounting and current lexical helper depth. -/
+def prepareWithSession (source : Expr) (reduce : Expr → Bool → MetaM Expr)
+    (bounds : Morew.Elab.Expansion.Config) (session : IO.Ref Morew.Elab.Expansion.Session)
+    (depth : Nat) : MetaM Result := do
+  if !Morew.Elab.Expansion.enabled bounds then
+    return { expression := source, expansions := 0 }
+  let before := (← session.get).steps
+  match ← Morew.Elab.Expansion.runWithSession (visit source reduce bounds depth) session with
+  | .ok expression => return { expression, expansions := (← session.get).steps - before }
   | .error error => throwError error.toMessageData bounds.label
 
 /-- Expand affine helpers with one shared budget and the supplied structural reducer. -/

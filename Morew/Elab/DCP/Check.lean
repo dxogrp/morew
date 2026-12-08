@@ -262,12 +262,22 @@ private meta def withFiniteInstances (instances : List Expr) (action : CheckM Ex
     mapLetDeclZeta `_dcpFinite (← inferType inst) inst fun _ =>
       withFiniteInstances rest action
 
-private meta def affine (ctx : Context) (source : Expr) : MetaM (Except Expr.Error Expr) :=
+private meta def affine (ctx : Context) (source : Expr) (depth? : Option Nat := none) :
+    MetaM (Except Expr.Error Expr) :=
   (withFiniteInstances ctx.finiteInstances do
     let policy : Affine.ReductionPolicy := {
       reduce := fun point expression preserve => ctx.reduction.reduce point expression preserve
       substituteLet := fun _ => ctx.reduction.substituteLet
-      finiteInstances := Expr.sourceFiniteInstancesSyntax }
+      finiteInstances := Expr.sourceFiniteInstancesSyntax
+      expansionDepth := depth?.getD 0
+      unfold? := depth?.map fun _ => fun _ expression depth => do
+        match ← ctx.reduction.unfold? expression depth with
+        | .ok expression => return expression
+        | .error error => throwError error.reason
+      prepare? := depth?.map fun _ => fun point expression depth => do
+        return (← Affine.Expansion.prepareWithSession expression
+          (fun expression preserve => ctx.reduction.reduce point expression preserve)
+          ctx.reduction.config ctx.reduction.session depth).expression }
     let result ← liftM (m := MetaM) <|
       Affine.reifyAffineWith source policy { nonzeroEvidence? := some (fun goal => prove ctx goal) }
     match result with
@@ -377,6 +387,18 @@ private meta partial def reify (ctx : Context) (point original : Expr) (required
     if let .error error := native then
       if failure?.isNone then failure? := some error
     if let some result ← expand none then return result
+    -- Nested helpers in native affine operations become available only after ordinary DCP rules.
+    -- Earlier affine shortcuts remain non-expanding so failed nonlinear alternatives consume no helpers.
+    if (← weakening? .affine required).isSome then
+      tick ctx body
+      let source ← mkLambdaFVars #[point] body
+      match ← liftM (m := MetaM) (affine ctx source (some depth)) with
+      | .ok certificate =>
+        let certificate ← mkAppM ``Morew.DCP.Derivation.ofAffine
+          #[certificate, ctx.domain.convexity]
+        return { derivation := ← finish ctx point original certificate required }
+      | .error error =>
+        failure? := some error
     if let some error := failure? then throwThe Expr.Error error
     reject body "no applicable registered atom or arithmetic rule"
   finally

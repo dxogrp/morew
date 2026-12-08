@@ -28,6 +28,9 @@ private noncomputable def duplicateLet (x : ℝ) : ℝ :=
   y + y + y + y
 
 private def applyHelper (f : ℝ → ℝ) (x : ℝ) : ℝ := f x
+private def emptyCoordinate (i : Empty) (x : ℕ → ℝ) : ℝ :=
+  letI : Finite ℕ := Empty.elim i
+  x 0
 
 private noncomputable def projectedDuplicate : (ℝ → ℝ) × ℝ :=
   ((fun y => y + y + y + y), 0)
@@ -192,6 +195,34 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   }
   if (← reifyAffineWith source changedSource).isOk then
     throwError "recognition certified a reduction that changed the original function"
+  let helper ← elaborate (← `(fun x : ℝ => cost 2 1 x))
+  let changedHelper : ReductionPolicy := {
+    unfold? := some (fun point _ _ => pure (some point)) }
+  if (← reifyAffineWith helper changedHelper).isOk then
+    throwError "recognition certified helper expansion that changed the original function"
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let expression ← elaborate (← `(fun (ι : Type) (h : Finite ι ∧ True) (i : ι) =>
+    fun x : ι → ℝ => dotProduct ![(1 : ℝ), 2] ![finiteCoordinate h i x, 0]))
+  lambdaBoundedTelescope expression 3 fun _ source => do
+    let policy : ReductionPolicy := {
+      finiteInstances := Morew.Elab.Expr.sourceFiniteInstancesSyntax
+      unfold? := some (fun _ expression _ => unfoldDefinition? expression)
+      prepare? := some (fun _ expression _ => Expansion.expand expression
+        (fun expression preserve => Morew.Elab.Expr.reduceStructure expression preserve)) }
+    match ← reifyAffineWith source policy with
+    | .ok result => checkResult source result
+    | .error error => throwError "helper-local finite evidence was rejected: {error.reason}"
+    if (← reifyAffineWith source { policy with finiteInstances := fun _ => pure #[] }).isOk then
+      throwError "helper expansion bypassed the supplied finite-instance policy"
+  let source ← elaborate (← `(fun x : ℕ → ℝ => fun i : Empty => emptyCoordinate i x))
+  let policy : ReductionPolicy := {
+    finiteInstances := Morew.Elab.Expr.sourceFiniteInstancesSyntax
+    unfold? := some (fun _ expression _ => unfoldDefinition? expression)
+    prepare? := some (fun _ expression _ => Expansion.expand expression
+      (fun expression preserve => Morew.Elab.Expr.reduceStructure expression preserve)) }
+  if (← reifyAffineWith source policy).isOk then
+    throwError "helper-local finite evidence escaped its coordinate binder"
 
 set_option morew.affine.maxExpansionDepth 0 in
 run_cmd Lean.Elab.Command.liftTermElabM do

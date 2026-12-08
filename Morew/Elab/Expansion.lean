@@ -142,7 +142,7 @@ private def applicationSize (value : Expr) (arguments : Array Expr) (cap : Nat) 
 private def nativeBoundary (name : Name) : Bool :=
   [``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``HDiv.hDiv, ``HSMul.hSMul,
     ``HPow.hPow, ``Neg.neg, ``Prod.mk, ``Matrix.vecCons, ``Matrix.vecEmpty, ``Fin.elim0,
-    ``Finset.sum, `Finset.sup', `Finset.inf',
+    ``Finset.sum, ``Finset.univ, `Finset.sup', `Finset.inf',
     ``dotProduct, ``Matrix.mulVec, ``Matrix.vecMul, ``WithLp.toLp, ``WithLp.ofLp,
     ``Matrix.of, ``Matrix.transpose, ``Matrix.diagonal, ``Matrix.submatrix, `Matrix.trace,
     `Matrix.det,
@@ -185,6 +185,10 @@ private def helperValue? (expression : Expr) : MetaM (Option Helper) := do
     return (← whnf result).isSort
   if returnsType then return none
   return some { value := declaration.value, levelParams := declaration.levelParams, levels }
+
+/-- Inspect helper eligibility without unfolding or charging expansion resources. -/
+def canUnfoldHead (expression : Expr) : MetaM Bool := do
+  return (← helperValue? expression).isSome
 
 private def exhausted (source : Expr) (option : Name) (limit : Nat) : ExpandM α := do
   let expressionMessage ← addMessageContext m!"{source}"
