@@ -134,6 +134,8 @@ public import MorewTest.Imports.Conic
 public import MorewTest.Imports.ConicBackend
 public import MorewTest.Imports.ConicNLP
 public import MorewTest.Imports.ConicSuites
+public import MorewTest.Imports.DCPBackend
+public import MorewTest.Imports.DCPSemantic
 public import MorewTest.Imports.Library
 public import MorewTest.Imports.Matrix
 public import MorewTest.Imports.NLP
