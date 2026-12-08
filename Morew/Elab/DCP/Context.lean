@@ -127,7 +127,7 @@ private meta def prepareDomainCore (source : Expr) (domain : DomainContext) :
   let type ← whnf (← inferType source)
   let .forallE _ input output _ := type | throwError "expected a real-valued function or predicate"
   unless !output.hasLooseBVars &&
-      ((← isDefEq output (mkConst ``Real)) || output == mkSort .zero) do
+      ((← isDefEq output q(ℝ)) || (← isDefEq output q(Prop))) do
     throwError "expected a real-valued function or predicate"
   let domainType ← inferType domain.convexity
   let domainShape? ← whnfUntil domainType ``Convex

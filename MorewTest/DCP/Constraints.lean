@@ -45,7 +45,10 @@ private meta def assertOn (term domain convexity : TSyntax `term)
   check (← Affine.elaborate term)
     { domain := ← Affine.elaborate domain, convexity := ← Affine.elaborate convexity } success
 
+private def Proposition := Prop
+
 run_elab do
+  assertConstraint (← `(let predicate : ℝ → Proposition := fun x => x ≤ 1; predicate))
   for term in #[
       ← `(fun _ : ℝ => True),
       ← `(fun x : ℝ => x ^ 2 ≤ 1),
@@ -85,6 +88,10 @@ run_elab do
   assertConstraint (← `(fun (ι : Type) [Finite ι] (x : ι → ℝ) => ∀ i, x i ≤ 1)) 2
   assertConstraint (← `(fun (s : Finset ℕ) (a : ℕ → ℝ) (x : ℝ) =>
     ∀ i ∈ s, a i * x ≤ 1)) 2
+  assertConstraint (← `(fun (s : Finset ℕ) (x : ℝ) =>
+    ∀ i : ℕ, let support := s; i ∈ support → x ≤ 1)) 1
+  assertConstraint (← `(fun (s : Finset ℕ) (x : ℝ) =>
+    ∀ i : ℕ, (let support := s; i ∈ support) → x ≤ 1)) 1
   assertConstraint (← `(fun x : Fin 0 → ℝ => ∀ i, x i < 0))
   assertConstraint (← `(fun x : ℝ => ∀ i : Fin 0, Real.log x ≤ (i : ℕ)))
   assertConstraint (← `(fun x : ℝ => ∀ i ∈ (∅ : Finset ℕ), Real.log x ≤ (i : ℝ)))
@@ -125,6 +132,15 @@ run_elab do
     ← `(fun (s : Finset ℕ) (x : ℝ) => ∀ _i ∈ s, 0 ≤ Real.log x)].mapM Affine.elaborate
   lambdaBoundedTelescope sources[0]! 1 fun bindings source => do
     checkGuards source ((sources.extract 1 sources.size).map (mkAppN · bindings))
+  let interval ← Affine.elaborate (← `(fun x : ℝ => (0 : ℝ) ∈ Set.Icc (1 - x) (Real.log x)))
+  checkGuards interval #[
+    ← Affine.elaborate (← `(fun x : ℝ => 1 - x ≤ 0)),
+    ← Affine.elaborate (← `(fun x : ℝ => 0 ≤ Real.log x))]
+  let pointwise ← Affine.elaborate (← `(fun x : Fin 2 → ℝ => x = fun _ => 1))
+  checkGuards pointwise #[← Affine.elaborate (← `(fun x : Fin 2 → ℝ => ∀ i, x i = 1))]
+  let customMembership ← Affine.elaborate (← `(fun x : ℝ =>
+    @Membership.mem ℝ (Set ℝ) ⟨fun _ _ => True⟩ (Set.Ici 0) x))
+  checkGuards customMembership #[customMembership]
 
 -- Relation and finite-support instances are checked before definitional reduction.
 run_elab do

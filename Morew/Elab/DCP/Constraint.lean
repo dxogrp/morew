@@ -31,7 +31,8 @@ structure Guards where
 private abbrev CheckM := ExceptT Expr.Error MetaM
 
 private def reject {α : Type} (expression : Expr) (reason : MessageData) : CheckM α := do
-  throwThe Expr.Error { expression, reason := ← addMessageContext reason }
+  let reason ← addMessageContext m!"cannot certify DCP constraint {expression}: {reason}"
+  throwThe Expr.Error { expression, reason }
 
 private def tick (session : AnalysisSession) (expression : Expr) : CheckM Unit := do
   unless ← session.spend do
@@ -51,11 +52,26 @@ private def finiteInstance? (index : Expr) : MetaM (Option Expr) := do
   return some (← mkAppOptM ``Fintype.ofFinite #[some index, some finite])
 
 -- Preserve the actual finite carrier and membership instance before any unfolding.
-private def support? (session : AnalysisSession) (point index body : Expr) :
+private partial def support? (session : AnalysisSession) (point index body : Expr) :
     MetaM (Option (Expr × Expr)) := do
   let body ← session.reduce point body
+  if let .letE name type value rest _ := body then
+    unless ← session.spend do
+      throwError "exhausted morew.dcp.maxSearchSteps (limit {session.config.maxSearchSteps})"
+    return ← withLetDecl name type value fun binding => do
+      let some (set, .forallE name membership child info) ←
+          support? session point index (rest.instantiate1 binding) | return none
+      -- Move the let into the child while closing it in the support and premise.
+      let close := fun expression => mkLetFVars #[binding] expression (generalizeNondepLet := false)
+      let set ← close set
+      let membership ← close membership
+      let family ← withLocalDecl name info membership fun hi => do
+        let child ← mkLetFVars #[binding] (child.instantiate1 hi)
+          (usedLetOnly := false) (generalizeNondepLet := false)
+        mkForallFVars #[hi] child
+      return some (set, family)
   let .forallE _ membership _ _ := body | return none
-  let membership ← session.reduce point membership
+  let membership ← session.reduce point membership false
   unless membership.isAppOfArity ``Membership.mem 5 do return none
   let args := membership.getAppArgs
   unless (← whnf args[1]!).isAppOfArity ``Finset 1 do return none
@@ -66,16 +82,15 @@ private def support? (session : AnalysisSession) (point index body : Expr) :
   unless ← isDefEq args[2]! expected.getAppArgs[2]! do return none
   return some (args[3]!, body)
 
-private partial def canonicalLE (type : Expr) : MetaM Expr := do
-  if ← isDefEq type q(ℝ) then return q(inferInstance : LE ℝ)
-  let .forallE _ index target _ ← whnf type
-    | throwError "expected a real scalar or finite pointwise space"
+private partial def canonicalLE? (type : Expr) : MetaM (Option Expr) := do
+  if ← isDefEq type q(ℝ) then return some q(inferInstance : LE ℝ)
+  let .forallE _ index target _ ← whnf type | return none
   unless !target.hasLooseBVars && (← finiteInstance? index).isSome do
-    throwError "expected a nondependent finite pointwise space"
-  let order ← canonicalLE target
+    return none
+  let some order ← canonicalLE? target | return none
   let family ← withLocalDeclD `i index fun i => mkLambdaFVars #[i] target
   let orders ← withLocalDeclD `i index fun i => mkLambdaFVars #[i] order
-  mkAppOptM ``Pi.hasLe #[some index, some family, some orders]
+  return some (← mkAppOptM ``Pi.hasLe #[some index, some family, some orders])
 
 private inductive Relation where
   | le | ge | lt | gt | eq
@@ -89,16 +104,15 @@ private def relation? (body : Expr) : Option (Relation × Expr × Expr × Expr) 
   if body.isAppOfArity ``GT.gt 4 then return (.gt, args[0]!, args[2]!, args[3]!)
   none
 
-private def checkRelation (body : Expr) (relation : Relation) (type : Expr) : CheckM Unit := do
+private def canonicalRelation (body : Expr) (relation : Relation) (type : Expr) : MetaM Bool := do
   match relation with
-  | .eq => pure ()
+  | .eq => return true
   | .le | .ge =>
-    unless ← isDefEq body.getAppArgs[1]! (← canonicalLE type) do
-      reject body "unsupported pointwise order instance"
+    let some canonical ← canonicalLE? type | return false
+    isDefEq body.getAppArgs[1]! canonical
   | .lt | .gt =>
-    unless (← isDefEq type q(ℝ)) &&
-        (← isDefEq body.getAppArgs[1]! q(inferInstance : LT ℝ)) do
-      reject body "strict comparisons require canonical real order"
+    return (← isDefEq type q(ℝ)) &&
+      (← isDefEq body.getAppArgs[1]! q(inferInstance : LT ℝ))
 
 private def interval? (session : AnalysisSession) (point body : Expr) : MetaM (Option Expr) := do
   unless body.isAppOfArity ``Membership.mem 5 do return none
@@ -109,8 +123,7 @@ private def interval? (session : AnalysisSession) (point body : Expr) : MetaM (O
         (set.getAppFn.constName?.getD Name.anonymous) do
     return none
   let expected ← mkAppOptM ``Set.instMembership #[some args[0]!]
-  unless ← isDefEq args[2]! expected do
-    throwError "unsupported interval membership instance"
+  unless ← isDefEq args[2]! expected do return none
   -- Keep comparison heads visible, including the interval's actual order operations.
   let values := set.getAppArgs
   let order := values[1]!
@@ -128,6 +141,23 @@ private def interval? (session : AnalysisSession) (point body : Expr) : MetaM (O
   let left ← compare (name == ``Set.Ioc || name == ``Set.Ioo) values[2]! value
   let right ← compare (name == ``Set.Ico || name == ``Set.Ioo) value values[3]!
   return some (mkApp2 (mkConst ``And) left right)
+
+private def expandPointwise (body : Expr) (relation : Relation)
+    (lhs rhs index target : Expr) : MetaM (Expr × Expr) :=
+  withLocalDeclD `i index fun i => do
+    let term ← match relation with
+      | .eq => mkEq (mkApp lhs i) (mkApp rhs i)
+      | .le | .ge => do
+        let some order ← canonicalLE? target | throwError "unsupported pointwise order"
+        let (lhs, rhs) := if let .ge := relation then (rhs, lhs) else (lhs, rhs)
+        mkAppOptM ``LE.le #[some target, some order, some (mkApp lhs i), some (mkApp rhs i)]
+      | _ => throwError "strict pointwise comparisons are unsupported"
+    let expanded ← mkForallFVars #[i] term
+    let equivalence ← if let .eq := relation then
+        mkAppOptM ``funext_iff #[some index, some (← mkLambdaFVars #[i] target),
+          some lhs, some rhs]
+      else pure (mkApp (mkConst ``Iff.rfl) body)
+    return (expanded, equivalence)
 
 private def transport (point original certificate equivalence : Expr) : MetaM Expr := do
   let original ← mkLambdaFVars #[point] original
@@ -158,7 +188,10 @@ private partial def certify (session : AnalysisSession) (domain : DomainContext)
   if let some expanded ← interval? session point body then
     return ← certify session domain point expanded
   if let some (relation, type, lhs, rhs) := relation? body then
-    checkRelation body relation type
+    unless ← canonicalRelation body relation type do
+      reject body (match relation with
+        | .lt | .gt => "strict comparisons require canonical real order"
+        | _ => "unsupported pointwise order instance")
     if ← isDefEq type q(ℝ) then
       let (left, right, curvature, constructor) := match relation with
         | .le => (lhs, rhs, Curvature.convex, ``Morew.DCP.ConstraintDerivation.le)
@@ -177,19 +210,7 @@ private partial def certify (session : AnalysisSession) (domain : DomainContext)
     unless !target.hasLooseBVars do reject body "dependent pointwise comparisons are unsupported"
     let some finite ← finiteInstance? index
       | reject body "pointwise comparisons require a finite index type"
-    let (expanded, equivalence) ← withLocalDeclD `i index fun i => do
-      let term ← match relation with
-        | .eq => mkEq (mkApp lhs i) (mkApp rhs i)
-        | .le | .ge => mkAppOptM ``LE.le #[some target, some (← canonicalLE target),
-            some (mkApp (if let .ge := relation then rhs else lhs) i),
-            some (mkApp (if let .ge := relation then lhs else rhs) i)]
-        | _ => reject body "strict pointwise comparisons are unsupported"
-      let expanded ← mkForallFVars #[i] term
-      let equivalence ← if let .eq := relation then
-          mkAppOptM ``funext_iff #[some index, some (← mkLambdaFVars #[i] target),
-            some lhs, some rhs]
-        else pure (mkApp (mkConst ``Iff.rfl) body)
-      return (expanded, equivalence)
+    let (expanded, equivalence) ← expandPointwise body relation lhs rhs index target
     let result ← withInstances [finite] (certify session domain point expanded)
     transport point original result (← mkAppM ``Iff.symm #[equivalence])
   else if let .forallE name index rest info := body then
@@ -262,6 +283,16 @@ private partial def split (session : AnalysisSession) (point original : Expr) :
       let proof ← mkLetFVars #[binding] proof
         (usedLetOnly := false) (generalizeNondepLet := false)
       return (rows, proof)
+  if let some expanded ← interval? session point body then
+    return ← split session point expanded
+  if let some (relation, type, lhs, rhs) := relation? body then
+    if let .forallE _ index target _ ← whnf type then
+      let supported ← if let .eq := relation then Option.isSome <$> canonicalLE? type
+        else canonicalRelation body relation type
+      if supported && !target.hasLooseBVars then
+        let (expanded, equivalence) ← expandPointwise body relation lhs rhs index target
+        let (rows, proof) ← split session point expanded
+        return (rows, ← mkAppM ``Iff.trans #[equivalence, proof])
   if body.isConstOf ``True then return ([], mkApp (mkConst ``Iff.rfl) body)
   if body.isAppOfArity ``And 2 then
     let args := body.getAppArgs
