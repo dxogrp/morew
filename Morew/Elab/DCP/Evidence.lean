@@ -62,6 +62,7 @@ private structure Context where
   rules : RuleProvider
   ranges : Option RangeProvider
   comparisonSearch : ComparisonSearch := .full
+  intrinsicOnly : Bool := false
   active : ExprSet := {}
 
 private abbrev SearchM := ReaderT Context (StateRefT SearchState MetaM)
@@ -312,12 +313,46 @@ private partial def fromRules (goal : Expr) (depth : Nat) : SearchM (Option Expr
           (← Morew.Elab.Evidence.complete fact) do return none
       fromFact goal fact depth .default)
 
+-- Intrinsic rules are speculative: reserve most of the caller's allowance for
+-- whole-expression bounds. Every attempted step still charges the shared budget.
+-- Local slice exhaustion is not a failure of the overall evidence search.
+private partial def tryIntrinsic (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
+  let context ← read
+  let allowance ← match context.remaining? with
+    | some remaining => pure (min 32 ((← remaining) / 4))
+    | none => pure 32
+  let core ← readThe Core.Context
+  let elapsed := (← IO.getNumHeartbeats) - core.initHeartbeats
+  let heartbeats := (core.maxHeartbeats - elapsed) / 8
+  if allowance == 0 || heartbeats == 0 then return none
+  let remaining ← IO.mkRef allowance
+  let charge : MetaM Bool := do
+    let steps ← remaining.get
+    if steps == 0 then return false
+    remaining.set (steps - 1)
+    context.charge
+  let action : MetaM (Option Expr) :=
+    ((proveStructural goal depth).run { context with
+      intrinsicOnly := true
+      charge := charge
+      remaining? := some remaining.get }).run' {}
+  attempt goal <| tryCatchRuntimeEx
+    (withTheReader Core.Context (fun core => { core with maxHeartbeats := elapsed + heartbeats })
+      (liftM (m := MetaM) action))
+    fun exception => do
+      if exception.isMaxRecDepth then return none
+      unless exception.isMaxHeartbeat do throw exception
+      Core.checkMaxHeartbeats "DCP intrinsic evidence"
+      return none
+
 private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
   unless ← spend do return none
   unless ← withinDepth depth do return none
   let goal ← instantiateMVars goal
   if goal.hasMVar || (← read).active.contains goal then return none
   withReader (fun context => { context with active := context.active.insert goal }) do
+    if (← read).intrinsicOnly then
+      return ← attempt goal <| proveStructural goal depth
     let (facts, byType) ← availableFacts
     if let some proof := byType[goal]? then return some proof
     for fact in facts do
@@ -554,6 +589,9 @@ private partial def prepareLinear (goal : Expr) (facts : Array Expr) (depth : Na
   let (result, linear') ← tryLinearFacts goal linear
   if result.isSome then return (result, linear')
   linear := linear'
+  -- Try intrinsic signs after direct scalar facts, before specializing quantified bounds.
+  if ← tryLinearBeforeSignRules goal then
+    if let some proof ← tryIntrinsic goal depth then return (some proof, linear)
   let args := goal.getAppArgs
   let targets := #[args[args.size - 2]!, args[args.size - 1]!].filter (·.hasFVar)
   unless targets.isEmpty do
@@ -943,8 +981,8 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
 
 end
 
-/-- Prove an obligation using the supplied step authority without a second local
-step counter. Failed alternatives retain their charges. Caller state is preserved,
+/-- Prove an obligation using the supplied step authority. Speculative scheduling
+slices and failed alternatives retain their shared charges. Caller state is preserved,
 and local resource failures are distinguished from unavailable evidence. The optional
 remaining allowance skips finite enumerations that cannot fit in the shared budget. -/
 def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[])

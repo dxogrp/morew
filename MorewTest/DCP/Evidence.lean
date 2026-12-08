@@ -60,6 +60,28 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => 0 < Real.sqrt x)) false
   checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ x) => 0 < x)) false
 
+-- Intrinsic signs must not spend their allowance specializing unrelated bounds.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let source ← MorewTest.Affine.elaborate (← `(fun (f : ℕ → ℝ) (x y : ℝ) =>
+    0 < Real.exp x + Real.exp y))
+  let bound ← MorewTest.Affine.elaborate (← `(fun (f : ℕ → ℝ) (k : ℕ) =>
+    ∀ i, f i + (k : ℝ) ≤ 1000))
+  lambdaTelescope source fun locals goal => do
+    let bounds := (Array.range 30).map fun k =>
+      (`bound, bound.beta #[locals[0]!, mkNatLit k])
+    withLocalDeclsDND bounds fun _ => checkEvidenceExpr goal (maxSteps := 256)
+
+-- A failed intrinsic pass leaves capacity for a bound on the whole expression.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (x : ℕ → ℝ) (i : ℕ)
+    (_ : ∀ j, 1 ≤ x j + x j + x j + x j + x j + x j + x j + x j + x j + x j) =>
+    0 < x i + x i + x i + x i + x i + x i + x i + x i + x i + x i)) (maxSteps := 256)
+  checkEvidence (← `(fun (x : ℕ → ℝ) (i : ℕ)
+    (_ : ∀ j, 1 ≤ Real.exp (x j) + Real.exp (x j) + Real.exp (x j) +
+      Real.exp (x j) + Real.exp (x j) + Real.exp (x j) + Real.exp (x j) + x j) =>
+    0 < Real.exp (x i) + Real.exp (x i) + Real.exp (x i) + Real.exp (x i) +
+      Real.exp (x i) + Real.exp (x i) + Real.exp (x i) + x i)) (maxSteps := 256)
+
 -- Linear evidence accepts both orientations of canonical real order.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => fun (_ : x ≥ 1) => 0 < x))
