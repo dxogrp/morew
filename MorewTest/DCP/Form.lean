@@ -141,7 +141,6 @@ def groupedFamilyForm (n : Nat) := max_dcp_form_for%
     ⟨fun x => ∑ i, Real.log (x i), fun x => ∀ i, 1 ≤ x i ∧ 0 ≤ Real.log (x i)⟩)
 
 example (n : Nat) : (groupedFamilyForm n).data.rowCount = 1 := rfl
-example : (groupedFamilyForm 0).data.rowCount = 1 := rfl
 example (x : Fin 2 → ℝ) :
     ((groupedFamilyForm 2).data.rows (0 : Fin 1)).predicate x ↔
       ∀ i, 1 ≤ x i ∧ 0 ≤ Real.log (x i) := Iff.rfl
@@ -224,14 +223,37 @@ def emptyFamilyForm := dcp_form_for%
   (show Problem ℝ ℝ from
     ⟨fun _ => 0, fun x => ∀ i ∈ (∅ : Finset ℕ), Real.log x ≤ (i : ℝ)⟩)
 
--- A blocked guard is retried after another original guard supplies its domain.
+-- A later affine guard supplies the square-root domain within the search limit.
+set_option morew.dcp.maxSearchSteps 1024 in
 def iterativeForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from
     ⟨fun x => Real.log (Real.sqrt x), fun x => 1 ≤ Real.sqrt x ∧ 0 ≤ x⟩)
 
+example (x : ℝ) : (iterativeForm.data.rows (0 : Fin 1)).predicate x ↔
+    1 ≤ Real.sqrt x ∧ 0 ≤ x := Iff.rfl
+
 def reorderedIterativeForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from
     ⟨fun x => Real.log (Real.sqrt x), fun x => 0 ≤ x ∧ 1 ≤ Real.sqrt x⟩)
+
+def chainedGuardProblem : Problem ℝ ℝ where
+  objective x := -Real.log (Real.sqrt x)
+  feasible x := 1 ≤ Real.log (Real.sqrt x) ∧ 1 ≤ Real.sqrt x ∧ 0 ≤ x
+
+-- Depth-prioritized admission preserves all named rows in source order.
+def chainedGuardForm : DCP.Form chainedGuardProblem := dcp_form_rows% chainedGuardProblem using
+  [fun x : ℝ => 1 ≤ Real.log (Real.sqrt x), fun x : ℝ => 1 ≤ Real.sqrt x, fun x : ℝ => 0 ≤ x]
+
+example (x : ℝ) : (chainedGuardForm.data.rows (0 : Fin 3)).predicate x ↔
+    1 ≤ Real.log (Real.sqrt x) := Iff.rfl
+example (x : ℝ) : (chainedGuardForm.data.rows (1 : Fin 3)).predicate x ↔
+    1 ≤ Real.sqrt x := Iff.rfl
+example (x : ℝ) : (chainedGuardForm.data.rows (2 : Fin 3)).predicate x ↔ 0 ≤ x := Iff.rfl
+
+-- A later guard of the same depth can supply a domain for a retry.
+def equalDepthRetryForm := max_dcp_form_for%
+  (show Problem ℝ (OrderDual ℝ) from
+    ⟨Real.log, fun x => 0 ≤ Real.log x ∧ 1 ≤ x - Real.exp (-x)⟩)
 
 def intervalGuardForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from
@@ -349,6 +371,18 @@ run_elab do
   withLocalDecl `foreignOrder .instImplicit type fun _ => do
     discard <| requireForm presentation { objective? := some objective }
 
+run_elab do
+  let source ← Affine.elaborate (← `(show Problem ℝ (OrderDual ℝ) from
+    ⟨Real.log, fun x => 1 ≤ x⟩))
+  let presentation ← presentationFor source .maximize
+  let objective ← Affine.elaborate (← `(manualObjective))
+  let .error error ← buildForm presentation { objective? := some objective }
+      (some { maxSearchSteps := 1 }) | throwError "manual inclusion exceeded the search budget"
+  unless ← isDefEq error.expression presentation.objective do
+    throwError "manual inclusion failure did not identify its source"
+  unless ((← error.reason.toString).splitOn "morew.dcp.maxSearchSteps").length > 1 do
+    throwError "manual inclusion did not report search exhaustion"
+
 private def manualMinObjective : CertifiedMin (fun x : ℝ => -Real.log x) where
   domain := Set.Ioi 0
   domain_convex := convex_Ioi 0
@@ -424,6 +458,22 @@ run_elab do
   let presentation ← presentationFor (← Affine.elaborate (← `(boundedProblem)))
   discard <| requireForm presentation
     { constraints := #[some (← Affine.elaborate (← `(groupedCertificate)))] }
+
+private def groupedInterval (x : ℝ) : Prop := x ∈ Set.Icc 1 4 ∧ Real.log x = Real.log x
+
+private def intervalCertificate : CertifiedConstraint groupedInterval where
+  domain := Set.univ
+  domain_convex := convex_univ
+  derivation := .convexSet (by
+    have same : {x | groupedInterval x} = Set.Icc (1 : ℝ) 4 := by ext x; simp [groupedInterval]
+    rw [same, Set.univ_inter]
+    exact convex_Icc _ _)
+
+run_elab do
+  let source ← Affine.elaborate (← `(show Problem ℝ (OrderDual ℝ) from
+    ⟨Real.log, fun x => x ∈ Set.Icc 1 4 ∧ Real.log x = Real.log x⟩))
+  let certificate ← Affine.elaborate (← `(intervalCertificate))
+  discard <| requireForm (← presentationFor source .maximize) { constraints := #[some certificate] }
 
 -- A supplied certificate can retain a complete named predicate outside automatic syntax.
 private def hiddenBoundCertificate : CertifiedConstraint hiddenBound where

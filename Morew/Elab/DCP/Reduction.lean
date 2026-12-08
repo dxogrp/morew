@@ -22,6 +22,8 @@ structure Reduction where
   config : Expansion.Config
   /-- Persistent accounting shared by all candidate attempts. -/
   session : IO.Ref Expansion.Session
+  /-- Helper whose expanded body is currently being reduced. -/
+  helper? : Option Expr := none
 
 namespace Reduction
 
@@ -43,12 +45,12 @@ private def checked (reduction : Reduction) (action : Expansion.ExpandM α) : Me
   | .ok value => return value
   | .error error => throwError error.reason
 
-/-- Substitute a dependent let, charging its size after helper expansion has started.
+/-- Substitute a dependent let, charging its size in an expanded helper body.
 Native source lets remain available when helper expansion is disabled. -/
 def substituteLet (reduction : Reduction) (type value body : Expr) : MetaM Expr := do
-  if (← reduction.session.get).steps > 0 then
+  if reduction.helper?.isSome then
     reduction.checked <| Expansion.chargeBeta (.lam `_dcpLet type body .default) #[value]
-      reduction.config
+      reduction.config reduction.helper?
   return body.instantiate1 value
 
 /-- Reduce source structure without unfolding named helpers. Coordinate selection and
@@ -56,7 +58,8 @@ substitution use the same accounting as helper expansion. -/
 partial def reduce (reduction : Reduction) (point expression : Expr)
     (preserveLets : Bool := true) : MetaM Expr := do
   let expression ← reduction.checked <| Expansion.reduceChecked expression
-    (fun expression preserve => Expr.reduceStructure expression preserve (some point)) reduction.config
+    (fun expression preserve => Expr.reduceStructure expression preserve (some point))
+    reduction.config reduction.helper?
   if !preserveLets then
     if let .letE _ type value body _ := expression then
       return ← reduction.reduce point (← reduction.substituteLet type value body) false
@@ -69,10 +72,15 @@ partial def reduce (reduction : Reduction) (point expression : Expr)
     return ← reduction.reduce point (mkApp arguments[3]! tailIndex) preserveLets
   return expression
 
+/-- Unfold one helper head and retain attribution, including for a projected problem field. -/
+def unfoldStep? (reduction : Reduction) (expression : Expr) (depth : Nat) :
+    MetaM (Except Expr.Error (Option Expansion.Step)) :=
+  reduction.run (Expansion.unfoldProjectedStep? reduction.config expression depth)
+
 /-- Unfold one helper head, including a helper supplying a projected problem field. -/
 def unfold? (reduction : Reduction) (expression : Expr) (depth : Nat) :
-    MetaM (Except Expr.Error (Option Expr)) :=
-  reduction.run (Expansion.unfoldProjected? reduction.config expression depth)
+    MetaM (Except Expr.Error (Option Expr)) := do
+  return (← reduction.unfoldStep? expression depth).map (·.map (·.expression))
 
 end Reduction
 end Morew.Elab.DCP

@@ -14,6 +14,7 @@ open Lean Lean.Meta Lean.Elab.Term
 open Morew.Elab.DCP MorewTest.DCP.Check
 
 private noncomputable def squareHelper (x : ℝ) : ℝ := x ^ 2
+private noncomputable def expHelper (x : ℝ) : ℝ := Real.exp x
 private noncomputable def nestedHelper (x : ℝ) : ℝ := squareHelper x
 private noncomputable def repeatedHelper (x : ℝ) : ℝ := squareHelper x + squareHelper x
 private noncomputable def duplicate (x : ℝ) : ℝ := x + x + x + x
@@ -69,6 +70,33 @@ private noncomputable def divisionAffineHelper (c : ℝ) (hc : c ≠ 0) (x : ℝ
   let _nonzero : c ≠ 0 := hc
   (x + x) / c
 
+private opaque inventorySpace (ι : Type) (_finite : Finite ι) : Type := ι → ℝ
+
+-- Intersection inventories retain scoped input-type evidence before operand evidence.
+run_elab do
+  withLocalDeclD `ι (mkSort (Level.succ Level.zero)) fun index => do
+    withLocalDeclD `finite (← mkAppM ``Finite #[index]) fun finite => do
+      let input ← mkAppM ``inventorySpace #[index, finite]
+      let sets ← mkAppM ``Set #[input]
+      let leftType ← mkAppM ``Finite #[← mkAppM ``Fin #[mkNatLit 2]]
+      let rightType ← mkAppM ``Finite #[← mkAppM ``Fin #[mkNatLit 3]]
+      withLocalDeclD `leftFinite leftType fun leftFinite =>
+        withLocalDeclD `rightFinite rightType fun rightFinite => do
+          withLocalDeclD `left (← mkArrow leftType sets) fun left => do
+            withLocalDeclD `right (← mkArrow rightType sets) fun right => do
+              let left := mkApp left leftFinite
+              let right := mkApp right rightFinite
+              let inventory ← DomainFiniteInventory.create
+              let combined ← inventory.intersect left right
+              let repeated ← inventory.intersect combined left
+              let reversed ← inventory.intersect right repeated
+              for (domain, expected) in #[(combined, #[finite, leftFinite, rightFinite]),
+                  (repeated, #[finite, leftFinite, rightFinite]),
+                  (reversed, #[finite, rightFinite, leftFinite])] do
+                let scanned ← Morew.Elab.Expr.sourceFiniteInstancesSyntax domain
+                unless scanned == expected && (← inventory.finiteInstances domain) == expected do
+                  throwError "intersection inventory changed finite evidence, order, or deduplication"
+
 -- Failed alternatives retain resource charges, including cached helper occurrences.
 run_elab do
   let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => squareHelper x))
@@ -115,19 +143,18 @@ run_elab do
       unless (← reduction.unfold? projected 0) matches .ok none do
         throwError "zero budget unfolded a projected helper"
       let state ← reduction.session.get
-      unless state.steps == 0 && state.nodes == 0 && state.helper?.isNone &&
-          state.cache[helper]?.isNone do
+      unless state.steps == 0 && state.nodes == 0 && state.cache[helper]?.isNone do
         throwError "disabled unfolding changed expansion accounting"
     let reduction ← Reduction.create bounds
     let result ← Morew.Elab.State.withIsolatedMVars do
-      let .ok (some expanded) ← reduction.unfold? projected 0
+      let .ok (some step) ← reduction.unfoldStep? projected 0
         | throwError "projected helper did not unfold"
-      unless ← isDefEq expanded projected do
+      unless step.helper == helper && (← isDefEq step.expression projected) do
         throwError "projected unfolding changed the source expression"
       reduction.unfold? projected 0
     let .error error := result | throwError "expected projected occurrence exhaustion"
     let consumed ← reduction.session.get
-    unless error.expression == helper && consumed.helper? == some helper do
+    unless error.expression == helper do
       throwError "projected exhaustion lost the responsible helper"
     unless consumed.steps == 1 && consumed.nodes > 0 && consumed.cache[helper]?.isSome do
       throwError "projected failure restored consumed expansion resources"
@@ -137,6 +164,28 @@ run_elab do
     let consumedAgain ← reduction.session.get
     unless consumedAgain.steps == 2 && consumedAgain.nodes == 2 * consumed.nodes do
       throwError "cached projected expansion did not incur its occurrence and size costs"
+
+-- A helper does not change how independent native substitutions are accounted for.
+run_elab do
+  let config : Morew.Elab.DCP.Config := { maxExpansionNodes := 100 }
+  for term in #[
+      ← `(fun x : ℝ => expHelper x + (fun y : ℝ => y + y + y + y + y + y + y + y)
+        (x + x + x + x)),
+      ← `(fun x : ℝ => (fun y : ℝ => y + y + y + y + y + y + y + y)
+        (x + x + x + x) + expHelper x)] do
+    let source ← MorewTest.Affine.elaborate term
+    check source (← univDomain source) .convex true (some config)
+  let helper ← MorewTest.Affine.elaborate (← `(fun x : ℝ => expHelper x))
+  let native ← MorewTest.Affine.elaborate (← `(fun x : ℝ =>
+    (fun y : ℝ => y + y + y + y + y + y + y + y) (x + x + x + x)))
+  let domain ← univDomain helper
+  let session ← AnalysisSession.create (some config)
+  let .ok helperProof ← session.derive helper domain .convex
+    | throwError "expected helper certification within the node limit"
+  checkCertificate helper domain .convex helperProof
+  let .ok nativeProof ← session.derive native domain .affine
+    | throwError "a previous helper changed native substitution accounting"
+  checkCertificate native domain .affine nativeProof
 
 -- Metadata inspection closes independent lets and never opens a named helper.
 run_elab do
@@ -293,6 +342,31 @@ run_elab do
   -- The affine reduction policy retains native vector operations and their exact certificates.
   let source ← MorewTest.Affine.elaborate (← `(fun x : Fin 2 → ℝ => dotDuplicate (x + x + x + x)))
   check source (← univDomain source) .affine true (some { maxExpansionNodes := 10000 })
+
+-- A failed enclosing probe keeps affine shortcuts for subtrees on either side.
+run_elab do
+  withLocalDeclD `a (mkConst ``Real) fun a =>
+    withLocalDeclD `x (mkConst ``Real) fun x => do
+      let term ← mkAppM ``HMul.hMul #[a, x]
+      let mut affine := x
+      for _ in [:32] do affine ← mkAppM ``HAdd.hAdd #[term, affine]
+      let nonlinear := mkApp (mkConst ``Real.exp) x
+      for body in #[affine, ← mkAppM ``HAdd.hAdd #[affine, nonlinear],
+          ← mkAppM ``HAdd.hAdd #[nonlinear, affine]] do
+        let source ← mkLambdaFVars #[x] body
+        check source (← univDomain source) .convex true
+          (some { maxExpansionDepth := 0, maxSearchSteps := 16 })
+
+-- Failure to prove a nonzero divisor does not discard the numerator's affine shortcut.
+run_elab do
+  let source ← withLocalDeclD `x (mkConst ``Real) fun x => do
+    let mut body := x
+    for _ in [:64] do body ← mkAppM ``HAdd.hAdd #[x, body]
+    let zero ← MorewTest.Affine.elaborate (← `((0 : ℝ)))
+    body ← mkAppM ``HDiv.hDiv #[body, zero]
+    mkLambdaFVars #[x] body
+  check source (← univDomain source) .convex true
+    (some { maxExpansionDepth := 0, maxSearchSteps := 192 })
 
 run_elab do
   assertDCP (← `(fun x : ℝ => (affineHelper x) ^ 2)) .convex
@@ -511,5 +585,56 @@ run_elab do
   checkAuxiliary true
   let source ← MorewTest.elaborateUnchecked (← `(fun x : ℝ => (_ : ℝ) * x ^ 2))
   check source (← univDomain source) .convex false
+
+private def rangeProbe (_parameter _x : ℝ) : ℝ := 1
+
+@[morew_dcp] private def aPremisedRange (a : ℝ) (_ha : 0 < a) :
+    Morew.DCP.Atom Set.univ .constant (rangeProbe a) where
+  sound := Morew.DCP.Curvature.Holds.const .constant convex_univ 1
+  ranges := [{
+    target := Set.Ici 0
+    sound := fun _ _ => by
+      change (0 : ℝ) ≤ 1
+      exact zero_le_one }]
+
+@[morew_dcp] private def zStrictRange (a : ℝ) :
+    Morew.DCP.Atom Set.univ .constant (rangeProbe a) where
+  sound := Morew.DCP.Curvature.Holds.const .constant convex_univ 1
+  ranges := [{
+    target := Set.Ioi 0
+    sound := fun _ _ => by
+      change (0 : ℝ) < 1
+      exact zero_lt_one }]
+
+section
+attribute [local irreducible] rangeProbe
+
+-- A declined range cannot leave auxiliary declarations when a later range closes the goal.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun (a x : ℝ) (_ : PLift (0 < a)) =>
+    0 < rangeProbe a x))
+  let domain ← univDomain source
+  lambdaTelescope source fun parameters goal => do
+    let names ← IO.mkRef (#[] : Array Name)
+    let evidence : EvidenceProvider := { prove? := fun condition => do
+      let premise ← mkProjection parameters[2]! `down
+      unless ← isDefEq condition (← inferType premise) do return none
+      let closed ← mkLambdaFVars parameters premise
+      let name ← mkAuxLemma [] (← inferType closed) closed (cache := false)
+      names.modify (·.push name)
+      return some (mkAppN (Lean.mkConst name) parameters) }
+    let session ← AnalysisSession.create (evidence := evidence)
+    let before ← getMCtx
+    let some proof ← session.prove domain goal | throwError "the strict range did not close the goal"
+    MorewTest.checkCompleteWithKernel proof "incomplete strict range proof"
+    unless ← isDefEq (← inferType proof) goal do throwError "incorrect strict range proof"
+    MorewTest.assertExprMVarStateUnchanged before "DCP range alternatives"
+    let created ← names.get
+    unless !created.isEmpty do throwError "the earlier range did not request its premise"
+    for name in created do
+      if (← getEnv).contains name then
+        throwError "a declined range retained an auxiliary declaration"
+
+end
 
 end MorewTest.DCP.StateLimits

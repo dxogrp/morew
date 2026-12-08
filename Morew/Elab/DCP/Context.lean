@@ -26,6 +26,61 @@ meta structure DomainContext where
   convexity : Expr
   deriving Inhabited
 
+/-- Finite-index evidence for domains inspected within one analysis session. -/
+-- The linter looks for public projection names, whereas the cache's only field is private.
+@[nolint structureInType]
+meta structure DomainFiniteInventory where
+  private entries : IO.Ref (ExprMap (Array Expr × Array LocalDecl))
+
+/-- Start an inventory for a new analysis. -/
+meta def DomainFiniteInventory.create : MetaM DomainFiniteInventory :=
+  return ⟨← IO.mkRef {}⟩
+
+private meta def DomainFiniteInventory.inspect (inventory : DomainFiniteInventory) (domain : Expr) :
+    MetaM (Array Expr × Option (Array LocalDecl)) := do
+  let domain ← instantiateMVars domain
+  let lctx ← getLCtx
+  if let some (instances, locals) := (← inventory.entries.get)[domain]? then
+    if locals.all fun saved =>
+        (lctx.find? saved.fvarId).any fun current =>
+          current.type == saved.type && current.value? (allowNondep := true) ==
+            saved.value? (allowNondep := true) then
+      return (instances, some locals)
+  let instances ← Expr.sourceFiniteInstancesSyntax domain
+  if domain.hasMVar then return (instances, none)
+  let dependencies ← (Lean.collectFVars {} domain).addDependencies
+  let locals := dependencies.fvarIds.filterMap lctx.find?
+  if locals.size != dependencies.fvarIds.size || locals.any (fun decl =>
+      decl.type.hasMVar || (decl.value? (allowNondep := true)).any (·.hasMVar)) then
+    return (instances, none)
+  inventory.entries.modify (·.insert domain (instances, locals))
+  return (instances, some locals)
+
+/-- Read finite-index evidence in source order from the instantiated domain. -/
+meta def DomainFiniteInventory.finiteInstances (inventory : DomainFiniteInventory) (domain : Expr) :
+    MetaM (Array Expr) :=
+  return (← inventory.inspect domain).1
+
+/-- Extend a growing domain's inventory in syntax order, including its input type. -/
+meta def DomainFiniteInventory.intersect (inventory : DomainFiniteInventory) (left right : Expr) :
+    MetaM Expr := do
+  let domain ← instantiateMVars (← mkAppM ``Set.inter #[left, right])
+  unless domain.hasMVar do
+    let (inputInstances, inputLocals?) ← inventory.inspect domain.getAppArgs[0]!
+    let (leftInstances, leftLocals?) ← inventory.inspect left
+    let (rightInstances, rightLocals?) ← inventory.inspect right
+    if let (some inputLocals, some leftLocals, some rightLocals) :=
+        (inputLocals?, leftLocals?, rightLocals?) then
+      let instances := (inputInstances ++ leftInstances ++ rightInstances).toList.eraseDups.toArray
+      let mut seen : FVarIdSet := {}
+      let mut locals := #[]
+      for declaration in inputLocals ++ leftLocals ++ rightLocals do
+        unless seen.contains declaration.fvarId do
+          seen := seen.insert declaration.fvarId
+          locals := locals.push declaration
+      inventory.entries.modify (·.insert domain (instances, locals))
+  return domain
+
 /-- Optional evidence for obligations on the supplied domain. -/
 meta structure EvidenceProvider where
   /-- Return a proof of the exact obligation, or leave it to the built-in rules.

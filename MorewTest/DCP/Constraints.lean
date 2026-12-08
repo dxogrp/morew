@@ -118,13 +118,20 @@ private meta def checkGuards (source : Expr) (expected : Array Expr) : MetaM Uni
   unless guards.predicates.size == expected.size do throwError "guard count changed"
   for (actual, expected) in guards.predicates.zip expected do
     unless ← isDefEq actual expected do throwError "guard predicate or order changed"
+  let .forallE _ input _ _ ← whnf (← inferType source)
+    | throwError "expected a source predicate"
+  withLocalDeclD `point input fun point => do
+    let target ← mkForallFVars #[point] (mkApp2 (mkConst ``Iff) (mkApp source point)
+      (mkAndN (expected.toList.map (mkApp · point))))
+    unless ← isDefEq (← inferType guards.equivalence) target do
+      throwError "guard equivalence changed the original predicate or its ordered conjunction"
 
 run_elab do
   let source ← Affine.elaborate (← `(fun x : Fin 2 → ℝ =>
-    ∀ i, 1 ≤ x i ∧ 0 ≤ Real.log (x i)))
+    ∀ i, 0 ≤ Real.log (x i) ∧ 1 ≤ x i))
   checkGuards source #[
-    ← Affine.elaborate (← `(fun x : Fin 2 → ℝ => ∀ i, 1 ≤ x i)),
-    ← Affine.elaborate (← `(fun x : Fin 2 → ℝ => ∀ i, 0 ≤ Real.log (x i)))]
+    ← Affine.elaborate (← `(fun x : Fin 2 → ℝ => ∀ i, 0 ≤ Real.log (x i))),
+    ← Affine.elaborate (← `(fun x : Fin 2 → ℝ => ∀ i, 1 ≤ x i))]
   let sources ← #[
     ← `(fun (s : Finset ℕ) (x : ℝ) =>
       let support := s; ∀ i ∈ support, (i : ℝ) ≤ x ∧ 0 ≤ Real.log x),
@@ -141,6 +148,39 @@ run_elab do
   let customMembership ← Affine.elaborate (← `(fun x : ℝ =>
     @Membership.mem ℝ (Set ℝ) ⟨fun _ _ => True⟩ (Set.Ici 0) x))
   checkGuards customMembership #[customMembership]
+
+run_elab do
+  let source ← Affine.elaborate (← `(fun x : ℝ => x))
+  let fullDomain ← univDomain source
+  let left ← Affine.elaborate (← `(Set.ofPred fun _ : ℝ =>
+    let _finite := (inferInstance : Finite (Fin 2)); True))
+  let right ← Affine.elaborate (← `(Set.ofPred fun _ : ℝ =>
+    let _finite := (inferInstance : Finite (Fin 3)); True))
+  let original : DomainContext := ⟨left, fullDomain.convexity⟩
+  let inventory ← DomainFiniteInventory.create
+  let combined ← inventory.intersect original.domain right
+  let scanned ← Elab.Expr.sourceFiniteInstancesSyntax combined
+  unless !scanned.isEmpty && (← inventory.finiteInstances combined) == scanned do
+    throwError "incremental domain inventory changed finite evidence or its order"
+  let rightEvidence ← Elab.Expr.sourceFiniteInstancesSyntax right
+  let pending ← mkFreshExprMVar (← inferType right)
+  unless (← inventory.finiteInstances pending).isEmpty do
+    throwError "an unresolved domain supplied finite evidence"
+  pending.mvarId!.assign right
+  unless rightEvidence != scanned && (← inventory.finiteInstances pending) == rightEvidence do
+    throwError "instantiating the domain retained stale finite evidence"
+  let pendingType ← mkFreshExprMVar (mkSort .zero)
+  withLocalDeclD `evidence pendingType fun evidence => do
+    unless (← inventory.finiteInstances evidence).isEmpty do
+      throwError "a local with an unresolved type supplied finite evidence"
+    let saved ← saveState
+    pendingType.mvarId!.assign (← mkAppM ``Finite #[← mkAppM ``Fin #[mkNatLit 5]])
+    withLCtx' (← instantiateLCtxMVars (← getLCtx)) do
+      unless (← inventory.finiteInstances evidence) == #[evidence] do
+        throwError "a resolved local finite proof was not recognized"
+    saved.restore
+    unless (← inventory.finiteInstances evidence).isEmpty do
+      throwError "the inventory retained finite evidence from a rolled-back local type"
 
 -- Relation and finite-support instances are checked before definitional reduction.
 run_elab do

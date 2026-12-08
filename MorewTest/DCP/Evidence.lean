@@ -60,6 +60,28 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => 0 < Real.sqrt x)) false
   checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ x) => 0 < x)) false
 
+-- Intrinsic signs must not spend their allowance specializing unrelated bounds.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let source ← MorewTest.Affine.elaborate (← `(fun (f : ℕ → ℝ) (x y : ℝ) =>
+    0 < Real.exp x + Real.exp y))
+  let bound ← MorewTest.Affine.elaborate (← `(fun (f : ℕ → ℝ) (k : ℕ) =>
+    ∀ i, f i + (k : ℝ) ≤ 1000))
+  lambdaTelescope source fun locals goal => do
+    let bounds := (Array.range 30).map fun k =>
+      (`bound, bound.beta #[locals[0]!, mkNatLit k])
+    withLocalDeclsDND bounds fun _ => checkEvidenceExpr goal (maxSteps := 256)
+
+-- A failed intrinsic pass leaves capacity for a bound on the whole expression.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (x : ℕ → ℝ) (i : ℕ)
+    (_ : ∀ j, 1 ≤ x j + x j + x j + x j + x j + x j + x j + x j + x j + x j) =>
+    0 < x i + x i + x i + x i + x i + x i + x i + x i + x i + x i)) (maxSteps := 256)
+  checkEvidence (← `(fun (x : ℕ → ℝ) (i : ℕ)
+    (_ : ∀ j, 1 ≤ Real.exp (x j) + Real.exp (x j) + Real.exp (x j) +
+      Real.exp (x j) + Real.exp (x j) + Real.exp (x j) + Real.exp (x j) + x j) =>
+    0 < Real.exp (x i) + Real.exp (x i) + Real.exp (x i) + Real.exp (x i) +
+      Real.exp (x i) + Real.exp (x i) + Real.exp (x i) + x i)) (maxSteps := 256)
+
 -- Linear evidence accepts both orientations of canonical real order.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => fun (_ : x ≥ 1) => 0 < x))
@@ -86,6 +108,9 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 
 -- Match the coordinate in a requested comparison before exploring other indices.
 run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (s : ℕ → Finset ℕ) (u v : ℕ → ℕ → ℝ)
+    (a : ℝ) (i j : ℕ) (_ : j ∈ s i) (_ : ∀ i, ∀ j ∈ s i, u i j ≤ v i j)
+    (_ : ∀ i, ∀ j ∈ s i, v i j ≤ 2) (_ : 3 ≤ a) => u i j < a)) (maxSteps := 96)
   checkEvidence (← `(fun (n : ℕ) (s : Fin n → Finset (Fin n)) (i j : Fin n)
     (_ : j ∈ s i) => Set.MapsTo (fun x : Fin n → Fin n → ℝ => x i j)
       (Set.univ ∩ {x | ∀ i, ∀ j ∈ s i, 0 ≤ x i j} ∩ {x | ∀ i, ∀ j ∈ s i, x i j ≤ 2})
@@ -98,14 +123,32 @@ run_cmd Lean.Elab.Command.liftTermElabM do
       {x | ∀ i, ∀ j ∈ s i, x i j ≤ 3} (Set.Iio 3))) false
   checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (x : ℕ → ℝ)
     (_ : ∀ j ∈ s, 2 < x j) (_ : i ∈ s) => 1 ≤ x i))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (x : ℕ → ℝ)
+    (_ : ∀ j ∈ s, 2 = x j) (_ : i ∈ s) => x i < 3))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (x : ℕ → ℝ)
+    (_ : ∀ j ∈ s, 2 = x j) (_ : i ∈ s) => 2 < x i)) false
 
--- Local checks for candidate bounds must leave time for scoped linear facts.
+-- Scoped bounds can contribute facts before the other end of the chain is known.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (u v : ℕ → ℝ) (i : ℕ)
     (_ : ∀ i, u i ≤ v i + 0) (_ : ∀ i, u i ≤ v i + 1) (_ : ∀ i, u i ≤ v i + 2)
     (_ : ∀ i, u i ≤ v i + 3) (_ : ∀ i, u i ≤ v i + 4) (_ : ∀ i, u i ≤ v i + 5)
     (_ : ∀ i, u i ≤ v i + 6) (_ : ∀ i, u i ≤ v i + 7) (_ : ∀ i, u i ≤ v i + 8)
     (_ : ∀ i, u i ≤ v i + 9) (_ : ∀ i, v i ≤ 1) => u i < 3))
+  checkEvidence (← `(fun (u v : ℕ → ℝ) (i : ℕ)
+    (_ : ∀ i, v i - 0 ≤ u i) (_ : ∀ i, v i - 1 ≤ u i) (_ : ∀ i, v i - 2 ≤ u i)
+    (_ : ∀ i, 1 ≤ v i) => 0 < u i)) (maxSteps := 512)
+
+-- A specialized bound may expose a term with a structural sign.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (u : ℕ → ℝ) (a : ℝ) (i : ℕ)
+    (_ : ∀ j, Real.exp a ≤ u j) => 0 < u i))
+  checkEvidence (← `(fun (u : ℕ → ℝ) (a : ℝ) (i : ℕ)
+    (_ : ∀ j, a ^ 2 + 1 ≤ u j) => 0 < u i))
+  checkEvidence (← `(fun (u : ℕ → ℝ) (a : ℝ) (i : ℕ)
+    (_ : 1 ≤ a) (_ : ∀ j, a ^ 2 ≤ u j) => 0 < u i))
+  checkEvidence (← `(fun (u : ℕ → ℝ) (a : ℝ) (i : ℕ)
+    (_ : ∀ j, a ^ 2 ≤ u j) => 0 < u i)) false
 
 -- Checking one bound's sign must leave room for subsequent candidate bounds.
 run_cmd Lean.Elab.Command.liftTermElabM do
@@ -395,6 +438,131 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 private structure Nonnegative (x : ℝ) where
   proof : 0 ≤ x
 
+private meta def checkRangeEvidence (goal : Expr) (ranges : Evidence.RangeProvider)
+    (rules : Evidence.RuleProvider := fun _ _ _ => pure none) (maxSteps : Nat := 4096) :
+    MetaM Unit := do
+  let before ← getMCtx
+  let some proof ← Evidence.proveWithRanges? goal (ranges := ranges) (rules := rules)
+      (maxSteps := maxSteps) | throwError "missing range evidence for {goal}"
+  MorewTest.assertExprMVarStateUnchanged before "DCP range search"
+  MorewTest.checkCompleteWithKernel proof "incomplete DCP range proof"
+  unless ← isDefEq (← inferType proof) goal do throwError "range evidence proves the wrong goal"
+
+-- A quantified range gets a turn before enumerating every unrelated index.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (x : ℕ → ℝ) (t : ℝ) (_ : ∀ i, Nonnegative (x i))
+      (_i0 _i1 _i2 _i3 _i4 _i5 _i6 _i7 _i8 _i9 _i10 _i11 _i12 _i13 _i14 _i15 : ℕ)
+      (j : ℕ) (_ : x j < t) => 0 < t))
+  lambdaTelescope statement fun parameters goal => do
+    let range ← withLocalDeclD `i (mkConst ``Nat) fun i => do
+      let proof ← mkProjection (mkApp parameters[2]! i) `proof
+      mkLambdaFVars #[i] proof
+    checkRangeEvidence goal (fun _ _ use => use range) (maxSteps := 512)
+
+-- A range can discharge the goal without another comparison, but cannot export
+-- a proof depending on a hypothesis introduced only inside its callback.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (x : ℝ) (_ : Nonnegative x) => 0 ≤ x))
+  lambdaTelescope statement fun parameters goal => do
+    let range ← mkProjection parameters[1]! `proof
+    checkRangeEvidence goal (fun _ _ use => use range)
+    let before ← getMCtx
+    let leaking : Evidence.RangeProvider := fun _ _ use =>
+      withLocalDeclD `unsupported goal fun hypothesis => use hypothesis
+    if (← Evidence.proveWithRanges? goal (ranges := leaking)).isSome then
+      throwError "range evidence escaped its local assumption"
+    MorewTest.assertExprMVarStateUnchanged before "range callback scope"
+
+-- Facts supplied by a range use the same structural producers and retry blocked signs.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (f : ℝ → ℝ) (x y : ℝ) (_ : f x ≤ y) (_ : PLift (Real.exp x ≤ f x)) => 0 < y))
+  lambdaTelescope statement fun parameters goal => do
+    let range ← mkProjection parameters[4]! `down
+    checkRangeEvidence goal (fun _ _ use => use range)
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (f : ℝ → ℝ) (x y : ℝ) (_ : Real.sqrt (f x) ≤ y)
+      (_ : PLift (∀ z : ℝ, 0 < f z)) => 0 < y))
+  lambdaTelescope statement fun parameters goal => do
+    let range ← mkProjection parameters[4]! `down
+    checkRangeEvidence goal (fun _ _ use => use range)
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (u v : ℕ → ℝ) (i : ℕ) (_ : ∀ j, Real.sqrt (v j) ≤ u j)
+      (_ : PLift (1 ≤ v i)) => 0 < u i))
+  lambdaTelescope statement fun parameters goal => do
+    let range ← mkProjection parameters[4]! `down
+    checkRangeEvidence goal (fun _ _ use => use range)
+
+-- A comparison obtained before a continuation starts can expose a new index.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (u v : ℕ → ℝ) (j : ℕ → ℕ) (t : ℝ)
+      (_ : u 0 < t) (_ : ∀ i, 0 ≤ v i) (_ : PLift (v (j 0) ≤ u 0)) => 0 < t))
+  lambdaTelescope statement fun parameters goal => do
+    let range ← mkProjection parameters[6]! `down
+    checkRangeEvidence goal (fun _ _ use => use range)
+
+-- A range continuation already scans deferred indices. Discovering another index
+-- without changing the comparison pool must not rediscover the same ranges.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (u : ℕ → ℝ) (t : ℝ) (_ : u 0 < t) => 0 < t))
+  lambdaTelescope statement fun _ goal => do
+    let calls ← IO.mkRef (0 : Nat)
+    let ranges : Evidence.RangeProvider := fun _ _ _ => do
+      calls.modify (· + 1)
+      return none
+    let before ← getMCtx
+    if (← Evidence.proveWithRanges? goal (ranges := ranges)).isSome then
+      throwError "unsupported comparison was proved"
+    unless (← calls.get) == 1 do
+      throwError "unchanged comparison pool rediscovered the same ranges"
+    MorewTest.assertExprMVarStateUnchanged before "range frontier retries"
+
+-- A provider's failed request is retried when another range supplies its premise.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (u v : ℕ → ℝ) (i : ℕ) (w : ℝ) (_ : ∀ j, u j ≤ v j)
+      (_ : PLift (w < 0)) (_ : PLift (w < 0 → v i < 3)) => u i < 3))
+  lambdaTelescope statement fun parameters goal => do
+    let range ← mkProjection parameters[5]! `down
+    let implication ← mkProjection parameters[6]! `down
+    let .forallE _ premise condition _ ← inferType implication
+      | throwError "expected a conditional comparison"
+    let rules : Evidence.RuleProvider := fun target prove _ => do
+      unless ← isDefEq target condition do return none
+      let some proof ← prove premise | return none
+      return some (mkApp implication proof)
+    if (← Evidence.prove? goal (rules := rules)).isSome then
+      throwError "conditional comparison succeeded without its range premise"
+    checkRangeEvidence goal (fun _ _ use => use range) rules
+
+-- A scoped bound can expose a comparison that only the caller knows how to prove.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (u v : ℕ → ℝ) (i : ℕ) (_ : ∀ j, u j ≤ v j) (_ : PLift (v i < 3)) => u i < 3))
+  lambdaTelescope statement fun parameters goal => do
+    let witness ← mkProjection parameters[4]! `down
+    let condition ← inferType witness
+    let extra (target : Expr) : MetaM (Option Expr) := do
+      return if ← isDefEq target condition then some witness else none
+    let rules : Evidence.RuleProvider := fun target _ use => do
+      if ← isDefEq target condition then use witness else pure none
+    let ranges : Evidence.RangeProvider := fun _ prove _ => do
+      for _ in [:128] do
+        let _ ← prove (mkConst ``False)
+      return none
+    let before ← getMCtx
+    for result in #[← Evidence.proveWithRanges? goal (extra := extra) (ranges := ranges) (maxSteps := 512),
+        ← Evidence.prove? goal (rules := rules)] do
+      let some proof := result | throwError "comparison search ignored a supplied bound"
+      MorewTest.checkCompleteWithKernel proof "incomplete supplied comparison proof"
+      unless ← isDefEq (← inferType proof) goal do
+        throwError "supplied comparison proof has the wrong type"
+    MorewTest.assertExprMVarStateUnchanged before "DCP supplied comparison evidence"
+
 /-! Callback proofs are checked, and generated declarations obey the transaction boundary. -/
 
 private meta def checkCallback (fail : Bool) : TermElabM Unit := do
@@ -422,6 +590,36 @@ private meta def checkCallback (fail : Bool) : TermElabM Unit := do
     for name in names do
       unless (← getEnv).contains name == !fail do
         throwError "DCP evidence retained or discarded the wrong callback declaration"
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (f : ℝ → ℝ) (x y : Fin 2 → ℝ)
+      (_ : ∀ i, f (x i) ≤ y i) (_ : Nonnegative (f (x 0))) => 0 ≤ y 0 ∧ 0 < y 0))
+  lambdaTelescope statement fun parameters goals => do
+    let args := goals.getAppArgs
+    if (← Evidence.prove? args[0]!).isSome then
+      throwError "the comparison unexpectedly succeeds without range evidence"
+    for (goal, success) in #[(args[0]!, true), (args[1]!, false)] do
+      let names ← IO.mkRef (#[] : Array Name)
+      let ranges : Evidence.RangeProvider := fun _ _ use => do
+        let proof ← mkProjection parameters[4]! `proof
+        let closed ← mkLambdaFVars parameters proof
+        let name ← mkAuxLemma [] (← inferType closed) closed (cache := false)
+        names.modify (·.push name)
+        use (mkAppN (mkConst name) parameters)
+      let before ← getMCtx
+      let proof? ← Evidence.proveWithRanges? goal (ranges := ranges)
+      MorewTest.assertExprMVarStateUnchanged before "DCP range callback"
+      unless proof?.isSome == success do throwError "unexpected range callback evidence result"
+      if let some proof := proof? then
+        MorewTest.checkCompleteWithKernel proof "incomplete range callback evidence"
+        unless ← isDefEq (← inferType proof) goal do
+          throwError "range callback evidence proves the wrong proposition"
+      let created ← names.get
+      unless !created.isEmpty do throwError "DCP range callback was not exercised"
+      for name in created do
+        unless (← getEnv).contains name == success do
+          throwError "DCP evidence retained or discarded the wrong range callback declaration"
 
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkCallback false
@@ -465,5 +663,39 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   unless (← chargeCalls.get) == 1 && (← providerCalls.get) == 0 do
     throwError "external evidence refusal did not stop the search"
   MorewTest.assertExprMVarStateUnchanged before "external DCP evidence budget"
+
+-- An impossible coordinate enumeration preserves enough budget for a supplied rule.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (_ : PLift (∀ i : Fin 100, i.val ≤ 98)) => ∀ i : Fin 100, i.val ≤ 98))
+  lambdaTelescope statement fun parameters goal => do
+    let supplied ← mkProjection parameters[0]! `down
+    let rules : Evidence.RuleProvider := fun target _ use => do
+      if target == goal then use supplied else pure none
+    let before ← getMCtx
+    let some proof ← Evidence.prove? goal (maxSteps := 64) (rules := rules)
+      | throwError "impossible enumeration exhausted the supplied rule's allowance"
+    MorewTest.checkCompleteWithKernel proof "invalid finite evidence fallback"
+    MorewTest.assertExprMVarStateUnchanged before "finite evidence preflight"
+
+-- The shared-budget entry distinguishes failed proof search from resource limits.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let goal ← MorewTest.Affine.elaborate (← `((0 : ℝ) < 0))
+  let before ← getMCtx
+  let .error .steps ← Evidence.proveWithBudget goal (pure false)
+    | throwError "shared evidence step refusal was not reported"
+  let .error .unavailable ← Evidence.proveWithBudget goal (pure true)
+    | throwError "unsupported evidence was reported as a resource failure"
+  let mut deep := Lean.mkConst ``True
+  for _ in [:65] do
+    deep ← mkArrow (mkConst ``Real) deep
+  let .error .depth ← Evidence.proveWithBudget deep (pure true)
+    | throwError "evidence obligation depth limit was not reported"
+  let timeout (_ : Expr) : MetaM (Option Expr) := do
+    Core.throwMaxHeartbeat `evidenceTest `maxHeartbeats (← readThe Core.Context).maxHeartbeats
+    return none
+  let .error .heartbeats ← Evidence.proveWithBudget goal (pure true) (extra := timeout)
+    | throwError "local evidence heartbeat limit was not reported"
+  MorewTest.assertExprMVarStateUnchanged before "detailed evidence failure"
 
 end MorewTest.DCP.Evidence

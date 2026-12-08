@@ -33,6 +33,23 @@ Premises use the current search; a fact is retained only when its continuation s
 abbrev RangeProvider := (sources : Array Expr) → (prove : Expr → MetaM (Option Expr)) →
   (useFact : Expr → MetaM (Option Expr)) → MetaM (Option Expr)
 
+/-- Why a bounded evidence search ended without a proof. A limit records that
+some branch reached it; successful alternatives still take precedence. -/
+inductive Failure where
+  /-- No applicable proof was found. -/
+  | unavailable
+  /-- The available step allowance prevented a branch from completing. -/
+  | steps
+  /-- An obligation or Lean recursion depth limit was reached. -/
+  | depth
+  /-- The evidence search reached its internal heartbeat limit. -/
+  | heartbeats
+  deriving Inhabited, BEq
+
+private structure SearchState where
+  exhausted : Bool := false
+  depthLimited : Bool := false
+
 private inductive ComparisonSearch where
   | disabled | direct | full
   deriving BEq
@@ -40,25 +57,29 @@ private inductive ComparisonSearch where
 private structure Context where
   facts : Array Expr
   extra : Expr → MetaM (Option Expr)
-  spend? : Option (MetaM Bool)
+  charge : MetaM Bool
+  remaining? : Option (MetaM Nat)
   rules : RuleProvider
   ranges : Option RangeProvider
   comparisonSearch : ComparisonSearch := .full
+  intrinsicOnly : Bool := false
   active : ExprSet := {}
 
-private abbrev SearchM := ReaderT Context (StateRefT Nat MetaM)
+private abbrev SearchM := ReaderT Context (StateRefT SearchState MetaM)
 
 -- Restrict comparison search without disabling structural rules or supplied proofs.
 private def withComparisonSearch (mode : ComparisonSearch) (action : SearchM α) : SearchM α :=
   withReader (fun context => { context with comparisonSearch := mode }) action
 
 private def spend : SearchM Bool := do
-  let remaining ← get
-  if remaining == 0 then return false
-  if let some charge := (← read).spend? then
-    unless ← charge do return false
-  set (remaining - 1)
-  return true
+  if ← (← read).charge then return true
+  modify fun state => { state with exhausted := true }
+  return false
+
+private def withinDepth (depth : Nat) : SearchM Bool := do
+  if depth < 64 then return true
+  modify fun state => { state with depthLimited := true }
+  return false
 
 -- Restore failed unification and auxiliary declarations without restoring the search budget.
 private def attemptProof (goal? : Option Expr) (action : SearchM (Option Expr)) :
@@ -88,27 +109,6 @@ private def attemptProof (goal? : Option Expr) (action : SearchM (Option Expr)) 
 private def attempt (goal : Expr) (action : SearchM (Option Expr)) : SearchM (Option Expr) :=
   attemptProof (some goal) action
 
--- Give the focused shortcut a share of the remaining budget so scoped search can follow it.
-private def tryFocusedComparison (goal : Expr) (action : SearchM (Option Expr)) :
-    SearchM (Option Expr) := do
-  let remaining ← get
-  let steps := min 128 (remaining / 2)
-  let context ← readThe Core.Context
-  let elapsed := (← IO.getNumHeartbeats) - context.initHeartbeats
-  let heartbeats := (context.maxHeartbeats - elapsed) / 4
-  if steps == 0 || heartbeats == 0 then return none
-  set steps
-  let result ← attempt goal <| tryCatchRuntimeEx
-    (withTheReader Core.Context (fun context => { context with maxHeartbeats := elapsed + heartbeats })
-      action)
-    fun exception => do
-      unless exception.isMaxHeartbeat do throw exception
-      Core.checkMaxHeartbeats "DCP domain evidence"
-      return none
-  -- Restore the reserved steps. The shortcut's consumed steps remain charged.
-  modify (· + (remaining - steps))
-  return result
-
 private def canonical (source expected : Expr) (operands : Nat) : MetaM Bool := do
   return (← Expr.operationPrefixMismatch? source expected operands).isNone
 
@@ -128,13 +128,29 @@ private def reduceMembership (expression : Expr) : MetaM Expr :=
     pure (!(expression.isForall || #[``And, ``Or, ``Not, ``Eq, ``Ne, ``LE.le, ``LT.lt,
       ``True, ``False].any expression.isAppOf))
 
-private def availableFacts : SearchM (Array Expr) := do
-  let mut facts := (← read).facts
+private def exposeMembership? (proof type : Expr) : MetaM (Option Expr) := do
+  unless type.isAppOf ``Membership.mem do return none
+  let simplified ← simp type (← membershipContext)
+  if simplified.1.expr != type then return some (← simplified.1.mkEqMP proof)
+  let reduced ← reduceMembership type
+  if reduced != type then return some (← mkAppOptM ``id #[some reduced, some proof])
+  return none
+
+private def availableFacts : SearchM (Array Expr × ExprMap Expr) := do
+  let mut facts := #[]
+  let mut byType : ExprMap Expr := {}
+  for proof in (← read).facts do
+    let type ← inferType proof
+    unless byType.contains type do
+      byType := byType.insert type proof
+      facts := facts.push proof
   for declaration in ← getLCtx do
-    if !declaration.isImplementationDetail && (← isProp declaration.type) &&
+    if !declaration.isImplementationDetail && !byType.contains declaration.type &&
+        (← isProp declaration.type) &&
         (← Morew.Elab.Evidence.complete declaration.toExpr) then
+      byType := byType.insert declaration.type declaration.toExpr
       facts := facts.push declaration.toExpr
-  return facts
+  return (facts, byType)
 
 private structure ScopedFact where
   proof : Expr
@@ -147,6 +163,97 @@ private inductive FactMode where
   | scoped
   | complete
   deriving BEq
+
+-- Open comparison templates use local binders while discovering the leaves.
+-- Close each leaf before retaining it for reuse across specialization rounds.
+private structure LinearTemplate where
+  proof : Expr
+  arity : Nat
+
+private partial def linearTemplates (proof : Expr) (parameters : Array Expr := #[]) :
+    SearchM (Array LinearTemplate) := do
+  unless ← spend do return #[]
+  let type ← inferType proof
+  if let some comparison ← realComparison? type then
+    let proof ← if type == comparison then pure proof
+      else mkAppOptM ``id #[some comparison, some proof]
+    return #[{ proof := ← mkLambdaFVars parameters proof, arity := parameters.size }]
+  if let some exposed ← exposeMembership? proof type then
+    return ← linearTemplates exposed parameters
+  let type ← whnf type
+  if let .forallE name domain _ info := type then
+    return ← withLocalDecl name info domain fun argument =>
+      linearTemplates (mkApp proof argument) (parameters.push argument)
+  if type.isAppOfArity ``And 2 then
+    let left ← linearTemplates (← mkAppM ``And.left #[proof]) parameters
+    let right ← linearTemplates (← mkAppM ``And.right #[proof]) parameters
+    return left ++ right
+  return #[]
+
+private def LinearTemplate.openFact (template : LinearTemplate) : MetaM ScopedFact := do
+  let (pending, _, _) ← lambdaMetaTelescope template.proof (some template.arity)
+  return { proof := template.proof.beta pending, pending }
+
+-- Failed requests are retried only after the pool contains another proved fact.
+private structure SignRequest where
+  sign : Sign
+  value : Expr
+  attemptedAt : Option (Nat × Nat) := none
+
+private structure SuppliedRequest where
+  goal : Expr
+  attemptedAt : Option (Nat × Nat) := none
+
+-- These complete proofs and suspended requests belong to this goal's local scope.
+private structure LinearFacts where
+  proofs : Array Expr := #[]
+  types : ExprSet := {}
+  sourceTypes : ExprSet := {}
+  families : Array (Array LinearTemplate) := #[]
+  arithmeticAt : Nat := 0
+  structuralSeen : ExprSet := {}
+  structuralCursor : Nat := 0
+  structuralPending : Array SignRequest := #[]
+  suppliedSeen : ExprSet := {}
+  suppliedCursor : Nat := 0
+  suppliedPending : Array SuppliedRequest := #[]
+
+private def LinearFacts.add (facts : LinearFacts) (proof : Expr) : MetaM LinearFacts := do
+  let type ← inferType proof
+  if facts.types.contains type then return facts
+  return { facts with proofs := facts.proofs.push proof, types := facts.types.insert type }
+
+private def LinearFacts.revision (facts : LinearFacts) : Nat × Nat :=
+  (facts.proofs.size, facts.families.size)
+
+private def LinearFacts.targets (facts : LinearFacts) (goal : Expr) : MetaM (Array Expr) := do
+  let mut seen : ExprSet := {}
+  let mut targets := #[]
+  for comparison in #[goal] ++ (← facts.proofs.mapM inferType) do
+    let args := comparison.getAppArgs
+    for endpoint in #[args[args.size - 2]!, args[args.size - 1]!] do
+      unless !endpoint.hasFVar || seen.contains endpoint do
+        seen := seen.insert endpoint
+        targets := targets.push endpoint
+  return targets
+
+-- Keep the same frontier when a range callback resumes search in its transaction.
+private structure LinearWork where
+  facts : LinearFacts
+  sources : Array Expr := #[]
+  deferred : Array Expr := #[]
+  proofCursor : Nat := 0
+  seen : ExprSet := {}
+  arguments : Array Expr := #[]
+  pending : Array (Array LinearTemplate) := #[]
+  familyRevision : Nat × Nat := (0, 0)
+  rangeRevision : Option (Nat × Nat) := none
+
+private def LinearWork.enqueueProofs (work : LinearWork) : MetaM LinearWork := do
+  let mut sources := work.sources
+  for proof in work.facts.proofs.extract work.proofCursor work.facts.proofs.size do
+    sources := sources.push (← inferType proof)
+  return { work with sources, proofCursor := work.facts.proofs.size }
 
 -- Relevant source indices and indices already in scope may instantiate quantified
 -- evidence. Arbitrary real expressions are never enumerated as quantified arguments.
@@ -164,6 +271,8 @@ private def linearArguments (sources : Array Expr) (seen : ExprSet) (arguments :
     unless expression.isSort || (← isProp type) || (← isType expression) ||
         (← isDefEq type q(ℝ)) || !(← Morew.Elab.Evidence.complete expression) do
       arguments := arguments.push expression
+    -- A real coefficient's representation does not provide an index.
+    if expression.isAppOfArity ``OfNat.ofNat 3 && (← isDefEq type q(ℝ)) then continue
     match expression with
     | .app function argument => pending := function :: argument :: pending
     | .proj _ _ value | .mdata _ value => pending := value :: pending
@@ -186,44 +295,101 @@ private def tryLinearArithmetic (goal : Expr) (facts : Array Expr) : SearchM (Op
   attempt goal do
     return some (← linearArithmetic goal facts)
 
+-- Whole-expression bounds can avoid recursive sign searches for operands.
+private def tryLinearBeforeSignRules (goal : Expr) : MetaM Bool := do
+  let some (sign, value) ← signView? goal | return false
+  let function := value.getAppFn
+  return value.isProj || (value.isApp && (function.isFVar || function.isProj)) ||
+    function.isConstOf ``HAdd.hAdd || function.isConstOf ``HSub.hSub ||
+    (function.isConstOf ``Real.sqrt && sign == .positive)
+
 mutual
+
+private partial def fromRules (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
+  let rules := (← read).rules
+  attempt goal <| controlAt MetaM fun run =>
+    rules goal (fun premise => run (proveCore premise (depth + 1))) (fun fact => run do
+      unless (← isProp (← inferType fact)) &&
+          (← Morew.Elab.Evidence.complete fact) do return none
+      fromFact goal fact depth .default)
+
+-- Intrinsic rules are speculative: reserve most of the caller's allowance for
+-- whole-expression bounds. Every attempted step still charges the shared budget.
+-- Local slice exhaustion is not a failure of the overall evidence search.
+private partial def tryIntrinsic (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
+  let context ← read
+  let allowance ← match context.remaining? with
+    | some remaining => pure (min 32 ((← remaining) / 4))
+    | none => pure 32
+  let core ← readThe Core.Context
+  let elapsed := (← IO.getNumHeartbeats) - core.initHeartbeats
+  let heartbeats := (core.maxHeartbeats - elapsed) / 8
+  if allowance == 0 || heartbeats == 0 then return none
+  let remaining ← IO.mkRef allowance
+  let charge : MetaM Bool := do
+    let steps ← remaining.get
+    if steps == 0 then return false
+    remaining.set (steps - 1)
+    context.charge
+  let action : MetaM (Option Expr) :=
+    ((proveStructural goal depth).run { context with
+      intrinsicOnly := true
+      charge := charge
+      remaining? := some remaining.get }).run' {}
+  attempt goal <| tryCatchRuntimeEx
+    (withTheReader Core.Context (fun core => { core with maxHeartbeats := elapsed + heartbeats })
+      (liftM (m := MetaM) action))
+    fun exception => do
+      if exception.isMaxRecDepth then return none
+      unless exception.isMaxHeartbeat do throw exception
+      Core.checkMaxHeartbeats "DCP intrinsic evidence"
+      return none
 
 private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
   unless ← spend do return none
-  if depth ≥ 64 then return none
+  unless ← withinDepth depth do return none
   let goal ← instantiateMVars goal
   if goal.hasMVar || (← read).active.contains goal then return none
   withReader (fun context => { context with active := context.active.insert goal }) do
-    let facts ← availableFacts
+    if (← read).intrinsicOnly then
+      return ← attempt goal <| proveStructural goal depth
+    let (facts, byType) ← availableFacts
+    if let some proof := byType[goal]? then return some proof
     for fact in facts do
       if let some proof ← fromFact goal fact depth .reducible then return some proof
     if let some proof ← attempt goal do
         (← read).extra goal then
       return some proof
+    let mut linear? := none
+    if (← read).comparisonSearch == .full && (← tryLinearBeforeSignRules goal) then
+      let comparison ← reduceComparisonCoordinates goal spend
+      let (result, linear) ← prepareLinear comparison facts depth
+      if let some proof := result then return some proof
+      linear? := some linear
     -- Try structural rules before unrestricted fact matching unfolds unrelated
     -- real-valued expressions. Such comparisons can exhaust the whole allowance.
     if let some proof ← attempt goal <| proveStructural goal depth then return some proof
-    let rules := (← read).rules
-    if let some proof ← attempt goal <| controlAt MetaM fun run =>
-        rules goal (fun premise => run (proveCore premise (depth + 1))) (fun fact => run do
-          unless (← isProp (← inferType fact)) &&
-              (← Morew.Elab.Evidence.complete fact) do return none
-          fromFact goal fact depth .default) then
-      return some proof
+    if let some proof ← fromRules goal depth then return some proof
     for fact in facts do
       if let some proof ← fromFact goal fact depth .default then return some proof
     if (← read).comparisonSearch == .disabled then return none
-    return ← proveLinear goal facts depth
+    return ← proveLinear goal facts depth linear?
 
 -- Complete a scoped comparison using the existing premise solver. Its remaining
 -- non-proof arguments may only come from relevant expressions or the current scope.
 private partial def completeLinearFact (fact : ScopedFact) (arguments : Array Expr)
     (known : ExprSet) (depth : Nat) : SearchM (Option Expr) := do
-  if depth ≥ 64 || !(← spend) then return none
-  let some comparison ← realComparison? (← inferType fact.proof) | return none
+  if !(← withinDepth depth) || !(← spend) then return none
+  let comparison ← instantiateMVars (← inferType fact.proof)
+  let normalized? ← if comparison.hasMVar then pure none
+    else some <$> reduceComparisonCoordinates comparison spend
+  if let some normalized := normalized? then
+    if known.contains normalized then return none
   if let some proof ← attemptProof none do
       let some proof ← solveArguments comparison fact depth | return none
-      let comparison ← reduceComparisonCoordinates (← instantiateMVars comparison) spend
+      let comparison ← match normalized? with
+        | some normalized => pure normalized
+        | none => reduceComparisonCoordinates (← instantiateMVars comparison) spend
       if known.contains comparison then return none
       if (← inferType proof) == comparison then return some proof
       return some (← mkAppOptM ``id #[some comparison, some proof]) then
@@ -243,48 +409,218 @@ private partial def completeLinearFact (fact : ScopedFact) (arguments : Array Ex
     return none
   return none
 
-private partial def collectLinearFacts (proof : Expr) (arguments : Array Expr)
-    (depth : Nat) (mode : FactMode := .scoped) (initialKnown : ExprSet := {}) :
-    SearchM (Array Expr) := do
-  let mut result := #[]
-  let mut known := initialKnown
-  repeat
-    let some comparison ← visitFact (mkConst ``True) { proof } mode
-        (fun fact => completeLinearFact fact arguments known depth)
-        (requireGoal := false) | break
-    known := known.insert (← inferType comparison)
-    result := result.push comparison
-  return result
+private partial def specializeLinearFamily (templates : Array LinearTemplate)
+    (arguments : Array Expr) (known : ExprSet) (depth : Nat) : SearchM (Option Expr) := do
+  for template in templates do
+    if let some proof ← attemptProof none do
+        completeLinearFact (← template.openFact) arguments known depth then
+      return some proof
+  return none
 
-private partial def linearWithRanges (goal : Expr) (facts arguments : Array Expr)
+private partial def linearWithRanges (goal : Expr) (work : LinearWork)
     (depth : Nat) : SearchM (Option Expr) := do
   let some ranges := (← read).ranges | return none
-  if facts.isEmpty || depth ≥ 64 || !(← spend) then return none
-  let mut known : ExprSet := {}
+  if !(← withinDepth depth) || !(← spend) then return none
   let mut sources := #[goal]
+  for fact in work.facts.proofs do
+    sources := sources.push (← inferType fact)
+  attempt goal <| withReader
+      (fun context => { context with facts := context.facts ++ work.facts.proofs }) <|
+    controlAt MetaM fun run =>
+      ranges sources (fun premise => run (proveCore premise (depth + 1))) (fun fact => run do
+        let type ← inferType fact
+        unless (← isProp type) && (← Morew.Elab.Evidence.complete fact) do return none
+        if work.facts.sourceTypes.contains type || work.facts.types.contains type then return none
+        let templates ← linearTemplates fact
+        if templates.isEmpty then return none
+        let mut facts := { work.facts with
+          sourceTypes := work.facts.sourceTypes.insert type
+          families := work.facts.families.push templates }
+        -- Use coordinates already present in the goal and its bounds before
+        -- enumerating unrelated local indices supplied to the callback.
+        let targets ← facts.targets goal
+        if let some comparison ← withComparisonSearch .direct do
+            for template in templates do
+              if let some proof ← attemptProof none do
+                  matchLinearFact targets (← template.openFact) facts.types depth then
+                return some proof
+            return none then
+          facts ← facts.add comparison
+        -- The callback owns any auxiliary declarations used by this fact. Resume
+        -- all producers before returning, so failed continuations retain nothing.
+        withReader (fun context => { context with facts := context.facts.push fact }) do
+          continueLinear goal { work with facts, pending := work.pending.push templates } (depth + 1))
+
+-- Discover nonlinear terms once; keep failed sign requests for a later fact revision.
+private partial def collectStructuralFacts (linear : LinearFacts) (depth : Nat) :
+    SearchM LinearFacts := do
+  let mut linear := linear
+  let mut pending := []
+  for proof in linear.proofs.extract linear.structuralCursor linear.proofs.size do
+    let args := (← inferType proof).getAppArgs
+    pending := args[args.size - 2]! :: args[args.size - 1]! :: pending
+  while let value :: rest := pending do
+    pending := rest
+    if value.hasLooseBVars || linear.structuralSeen.contains value then continue
+    unless ← spend do return linear
+    linear := { linear with structuralSeen := linear.structuralSeen.insert value }
+    pending := value.getAppArgs.toList ++ pending
+    let head := value.getAppFn.constName?
+    let nonnegative := #[``Real.exp, ``Real.sqrt, ``abs, ``PosPart.posPart, ``HPow.hPow]
+    let other := #[``HMul.hMul, ``HSMul.hSMul, ``HDiv.hDiv, ``Inv.inv, ``Min.min,
+      ``Max.max, ``Finset.sum]
+    let intrinsicallyNonnegative := nonnegative.any (some · == head)
+    unless intrinsicallyNonnegative || other.any (some · == head) do continue
+    unless ← isDefEq (← inferType value) q(ℝ) do continue
+    let signs := if intrinsicallyNonnegative then #[Sign.positive, .nonneg]
+      else #[Sign.positive, .nonneg, .negative, .nonpos]
+    for sign in signs do
+      linear := { linear with structuralPending := linear.structuralPending.push { sign, value } }
+  linear := { linear with structuralCursor := linear.proofs.size }
+  let requests := linear.structuralPending
+  linear := { linear with structuralPending := #[] }
+  for request in requests do
+    let goal := signGoal request.sign request.value
+    if linear.types.contains goal ||
+        linear.types.contains (signGoal .positive request.value) ||
+        linear.types.contains (signGoal .negative request.value) then continue
+    let revision := linear.revision
+    if request.attemptedAt == some revision then
+      linear := { linear with structuralPending := linear.structuralPending.push request }
+      continue
+    unless ← spend do return linear
+    let proof? ← attempt goal <| withComparisonSearch .direct <|
+      withReader (fun context => { context with facts := context.facts ++ linear.proofs }) <|
+        proveSign goal request.sign request.value (depth + 1)
+    if let some proof := proof? then
+      let proof ← if (← inferType proof) == goal then pure proof
+        else mkAppOptM ``id #[some goal, some proof]
+      linear ← linear.add proof
+    else
+      linear := { linear with structuralPending :=
+        linear.structuralPending.push { request with attemptedAt := some revision } }
+  return linear
+
+-- A supplied comparison can become available after another producer adds its premises.
+private partial def collectSuppliedFacts (goal : Expr) (linear : LinearFacts) (depth : Nat) :
+    SearchM LinearFacts := do
+  unless goal.isAppOf ``LE.le || goal.isAppOf ``LT.lt do return linear
+  let args := goal.getAppArgs
+  let target : OrderGoal := ⟨args[2]!, args[3]!, goal.isAppOf ``LT.lt⟩
+  let mut linear := linear
+  for proof in linear.proofs.extract linear.suppliedCursor linear.proofs.size do
+    let comparison ← inferType proof
+    let args := comparison.getAppArgs
+    let lhs := args[args.size - 2]!
+    let rhs := args[args.size - 1]!
+    for left in #[true, false] do
+      let endpoint := target.endpoint left
+      unless endpoint.hasFVar do continue
+      let pairs := if comparison.isAppOf ``Eq then #[(lhs, rhs), (rhs, lhs)]
+        else if left then #[(lhs, rhs)] else #[(rhs, lhs)]
+      for (source, bound) in pairs do
+        unless ← spend do return linear
+        unless ← withReducible (isDefEq source endpoint) do continue
+        let residual := { target.replace left bound with
+          strict := target.strict && !comparison.isAppOf ``LT.lt }
+        let condition := residual.expr
+        if condition == goal || linear.types.contains condition ||
+            linear.suppliedSeen.contains condition || (← read).active.contains condition then continue
+        linear := { linear with
+          suppliedSeen := linear.suppliedSeen.insert condition
+          suppliedPending := linear.suppliedPending.push { goal := condition } }
+  linear := { linear with suppliedCursor := linear.proofs.size }
+  let requests := linear.suppliedPending
+  linear := { linear with suppliedPending := #[] }
+  for request in requests do
+    let condition := request.goal
+    if linear.types.contains condition then continue
+    let revision := linear.revision
+    if request.attemptedAt == some revision then
+      linear := { linear with suppliedPending := linear.suppliedPending.push request }
+      continue
+    unless ← spend do return linear
+    let proof? ← withComparisonSearch .direct <|
+      withReader (fun context => { context with
+          facts := context.facts ++ linear.proofs
+          active := context.active.insert condition }) do
+        if let some proof ← attempt condition ((← read).extra condition) then return some proof
+        fromRules condition (depth + 1)
+    if let some proof := proof? then
+      let proof ← if (← inferType proof) == condition then pure proof
+        else mkAppOptM ``id #[some condition, some proof]
+      linear ← linear.add proof
+    else
+      linear := { linear with suppliedPending :=
+        linear.suppliedPending.push { request with attemptedAt := some revision } }
+  return linear
+
+private partial def tryLinearFacts (goal : Expr) (linear : LinearFacts) :
+    SearchM (Option Expr × LinearFacts) := do
+  if linear.arithmeticAt == linear.proofs.size then return (none, linear)
+  let linear := { linear with arithmeticAt := linear.proofs.size }
+  return (← tryLinearArithmetic goal linear.proofs, linear)
+
+-- Arithmetic sees each distinct pool once. Structural producers share the same pool.
+private partial def proveLinearFacts (goal : Expr) (linear : LinearFacts)
+    (depth : Nat) : SearchM (Option Expr × LinearFacts) := do
+  let (result, linear) ← tryLinearFacts goal linear
+  if result.isSome then return (result, linear)
+  tryLinearFacts goal (← collectStructuralFacts linear depth)
+
+-- First use facts already specialized in this scope, then ask for bounds on
+-- the goal's endpoints. A proved bound stays available to further search.
+private partial def prepareLinear (goal : Expr) (facts : Array Expr) (depth : Nat) :
+    SearchM (Option Expr × LinearFacts) := do
+  let mut linear : LinearFacts := {}
   for fact in facts do
     let type ← inferType fact
-    known := known.insert type
-    sources := sources.push type
-  attempt goal <| controlAt MetaM fun run =>
-    ranges sources (fun premise => run (proveCore premise (depth + 1))) (fun fact => run do
-      unless (← isProp (← inferType fact)) &&
-          (← Morew.Elab.Evidence.complete fact) do return none
-      let extra ← collectLinearFacts fact arguments (depth + 1)
-      let extra ← extra.filterM fun proof => return !known.contains (← inferType proof)
-      if extra.isEmpty then return none
-      withReader (fun context => { context with facts := context.facts ++ extra }) do
-        let facts := facts ++ extra
-        if let some proof ← tryLinearArithmetic goal facts then return some proof
-        linearWithRanges goal facts arguments (depth + 1))
+    if linear.sourceTypes.contains type then continue
+    linear := { linear with sourceTypes := linear.sourceTypes.insert type }
+    let mut family := #[]
+    for template in ← linearTemplates fact do
+      if template.arity == 0 then
+        if let some proof ← completeLinearFact { proof := template.proof } #[] linear.types depth then
+          linear ← linear.add proof
+      else
+        family := family.push template
+    unless family.isEmpty do
+      linear := { linear with families := linear.families.push family }
+  let (result, linear') ← tryLinearFacts goal linear
+  if result.isSome then return (result, linear')
+  linear := linear'
+  -- Try intrinsic signs after direct scalar facts, before specializing quantified bounds.
+  if ← tryLinearBeforeSignRules goal then
+    if let some proof ← tryIntrinsic goal depth then return (some proof, linear)
+  let args := goal.getAppArgs
+  let targets := #[args[args.size - 2]!, args[args.size - 1]!].filter (·.hasFVar)
+  unless targets.isEmpty do
+    linear ← withComparisonSearch .direct do
+      let mut linear := linear
+      let mut targets := targets
+      for family in linear.families do
+        for template in family do
+          if let some comparison ← attemptProof none do
+              matchLinearFact targets (← template.openFact) linear.types depth then
+            linear ← linear.add comparison
+            -- An indexed endpoint can select the next family without enumerating
+            -- indices. Leave compound arithmetic endpoints to the regular search.
+            let args := (← inferType comparison).getAppArgs
+            for endpoint in #[args[args.size - 2]!, args[args.size - 1]!] do
+              let head := endpoint.getAppFn
+              if (head.isFVar || head.isProj) && !targets.contains endpoint then
+                targets := targets.push endpoint
+      return linear
+  proveLinearFacts goal linear depth
 
 private partial def proveLinear (goal : Expr) (facts : Array Expr)
-    (depth : Nat) : SearchM (Option Expr) := do
+    (depth : Nat) (initial? : Option LinearFacts) : SearchM (Option Expr) := do
   let some goal ← realComparison? goal | return none
   let goal ← reduceComparisonCoordinates goal spend
-  let mut comparisons := #[]
   if (← read).comparisonSearch == .direct then
-    -- Speculative checks combine scalar facts from the given proofs and explicit conjunctions.
+    -- Premise checks can use complete scalar facts without specializing new families.
+    let mut comparisons := #[]
+    let mut known : ExprSet := {}
     let mut pending := facts.toList
     while let fact :: rest := pending do
       pending := rest
@@ -294,63 +630,67 @@ private partial def proveLinear (goal : Expr) (facts : Array Expr)
         pending := (← mkAppM ``And.left #[fact]) :: (← mkAppM ``And.right #[fact]) :: pending
         continue
       let some comparison ← realComparison? type | continue
+      if known.contains comparison then continue
+      known := known.insert comparison
       let fact ← if type == comparison then pure fact
         else mkAppOptM ``id #[some comparison, some fact]
       comparisons := comparisons.push fact
     return ← tryLinearArithmetic goal comparisons
-  let mut known : ExprSet := {}
+  let (result, initial) ← match initial? with
+    | some linear => pure (none, linear)
+    | none => prepareLinear goal facts depth
+  if let some proof := result then return some proof
   let mut sources := #[goal]
-  for fact in facts do
-    let direct ← collectLinearFacts fact #[] depth .complete known
-    for comparison in direct do
-      let type ← inferType comparison
-      known := known.insert type
-      sources := sources.push type
-    comparisons := comparisons ++ direct
-  if let some proof ← tryLinearArithmetic goal comparisons then return some proof
-  if goal.isAppOfArity ``LE.le 4 || goal.isAppOfArity ``LT.lt 4 then
-    -- Keep zero-sided goals on the sign path, which already picks their nonzero side.
-    if (← signView? goal).isNone then
-      let args := goal.getAppArgs
-      let target : OrderGoal := ⟨args[2]!, args[3]!, goal.isAppOf ``LT.lt⟩
-      let priority (e : Expr) : Nat :=
-        if !e.hasFVar then 0 else if e.isApp || e.isProj then 2 else 1
-      let left := priority target.left
-      let right := priority target.right
-      let sides := if left ≥ right then #[true, false] else #[false, true]
-      let sides := sides.filter fun side => (if side then left else right) > 0
-      unless sides.isEmpty do
-        if let some proof ← tryFocusedComparison target.expr
-            (proveOrderThroughBound target facts sides depth) then return some proof
   for declaration in ← getLCtx do
     unless ← spend do break
     unless declaration.isImplementationDetail || (← isProp declaration.type) do
       sources := sources.push declaration.toExpr
-  let mut seen : ExprSet := {}
-  let mut arguments := #[]
-  let mut first := true
-  -- A specialized fact can expose another index, such as `j 0`, that unlocks
-  -- a different quantified fact. Retry only after obtaining new arguments.
-  while !sources.isEmpty do
-    let (visited, candidates) ← linearArguments sources seen arguments
-    -- Try ranges before another specialization pass. A family can keep
-    -- exposing fresh index terms even when current facts and ranges suffice.
-    if let some proof ← linearWithRanges goal comparisons candidates depth then return some proof
-    if !first && candidates.size == arguments.size then break
-    first := false
-    seen := visited
-    arguments := candidates
-    sources := #[]
-    for fact in facts do
-      let specialized ← collectLinearFacts fact arguments depth .scoped known
-      for comparison in specialized do
-        let type ← inferType comparison
-        known := known.insert type
-        sources := sources.push type
-      comparisons := comparisons ++ specialized
-    unless sources.isEmpty do
-      if let some proof ← tryLinearArithmetic goal comparisons then return some proof
-  return none
+  let deferred ← initial.proofs.mapM fun proof => do inferType proof
+  continueLinear goal {
+    facts := initial
+    sources := sources
+    deferred := deferred
+    proofCursor := initial.proofs.size
+    pending := initial.families } depth
+
+-- Every family contributes at most one comparison before arithmetic and the other
+-- producers get a turn. A new range resumes this same loop inside its continuation.
+private partial def continueLinear (goal : Expr) (initial : LinearWork)
+    (depth : Nat) : SearchM (Option Expr) := do
+  let (result, facts) ← proveLinearFacts goal initial.facts depth
+  if let some proof := result then return some proof
+  let mut work ← LinearWork.enqueueProofs { initial with facts }
+  repeat
+    let (seen, arguments) ← linearArguments work.sources work.seen work.arguments
+    let retry := work.arguments.size < arguments.size ||
+      work.familyRevision != work.facts.revision
+    let families := if retry then work.facts.families else work.pending
+    work := { work with
+      seen := seen
+      arguments := arguments
+      sources := work.deferred
+      deferred := #[]
+      pending := #[]
+      familyRevision := work.facts.revision }
+    for family in families do
+      if let some comparison ← withReader
+          (fun context => { context with facts := context.facts ++ work.facts.proofs }) <|
+          specializeLinearFamily family work.arguments work.facts.types depth then
+        work := { work with
+          facts := ← work.facts.add comparison
+          pending := work.pending.push family }
+    let (result, expanded) ← proveLinearFacts goal work.facts depth
+    if let some proof := result then return some proof
+    let supplied ← collectSuppliedFacts goal expanded depth
+    let (result, supplied) ← tryLinearFacts goal supplied
+    if let some proof := result then return some proof
+    work := { work with facts := supplied }
+    let revision := work.facts.revision
+    if work.rangeRevision != some revision then
+      work := { work with rangeRevision := some revision }
+      if let some proof ← linearWithRanges goal work depth then return some proof
+    work ← work.enqueueProofs
+    if work.sources.isEmpty && work.pending.isEmpty then return none
 
 private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
   if goal.isAppOf ``Membership.mem then
@@ -376,20 +716,22 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
     let typeShape ← whnf type
     if typeShape.isAppOfArity ``Fin 1 then
       if let some dimension ← getNatValue? (← whnf typeShape.getAppArgs[0]!) then
-        -- Reserve enough local capacity before constructing the finite family;
-        -- every branch also charges the caller's shared budget before allocation.
-        if dimension ≤ (← get) then
-          if let some proof ← attempt goal do
-              let mut values := #[]
-              for k in [:dimension] do
-                unless ← spend do return none
-                let index ← mkAppM ``Fin.ofNat #[mkNatLit dimension, mkNatLit k]
-                let some proof ← proveCore (body.instantiate1 index) (depth + 1)
-                  | return none
-                values := values.push proof
-              let motive := Expr.lam name type body info
-              return some (← mkFiniteFamily motive values) then
-            return some proof
+        if let some remaining := (← read).remaining? then
+          if dimension > (← remaining) then
+            modify fun state => { state with exhausted := true }
+            return none
+        -- Charge before allocating each coordinate; the caller owns the allowance.
+        if let some proof ← attempt goal do
+            let mut values := #[]
+            for k in [:dimension] do
+              unless ← spend do return none
+              let index ← mkAppM ``Fin.ofNat #[mkNatLit dimension, mkNatLit k]
+              let some proof ← proveCore (body.instantiate1 index) (depth + 1)
+                | return none
+              values := values.push proof
+            let motive := Expr.lam name type body info
+            return some (← mkFiniteFamily motive values) then
+          return some proof
   if reduced.isAppOfArity ``Eq 3 then
     let args := reduced.getAppArgs
     if ← isDefEq args[1]! args[2]! then return some (← mkEqRefl args[1]!)
@@ -428,7 +770,7 @@ private partial def solveArguments (goal : Expr) (fact : ScopedFact)
     if !argument.isMVar then continue
     let type ← instantiateMVars (← inferType argument)
     unless type.hasMVar && (← isProp type) do continue
-    for candidate in ← availableFacts do
+    for candidate in (← availableFacts).1 do
       if let some result ← visitFact goal { proof := candidate } .complete fun candidate => do
           unless ← withTransparency transparency
               (isDefEq (← inferType candidate.proof) (← inferType argument)) do return none
@@ -449,34 +791,21 @@ private partial def solveArguments (goal : Expr) (fact : ScopedFact)
 -- Matching and the remaining premise search share a transaction, while every
 -- visited node consumes budget even when its alternative fails.
 private partial def visitFact (goal : Expr) (fact : ScopedFact) (mode : FactMode)
-    (accept : ScopedFact → SearchM (Option Expr)) (requireGoal : Bool := true) :
-    SearchM (Option Expr) := do
+    (accept : ScopedFact → SearchM (Option Expr)) : SearchM (Option Expr) := do
   unless ← spend do return none
-  let expected := if requireGoal then some goal else none
-  if let some result ← attemptProof expected (accept fact) then
+  if let some result ← attempt goal (accept fact) then
     return some result
-  let originalType ← inferType fact.proof
-  if !requireGoal && originalType.isAppOf ``Membership.mem then
-    let simplified ← simp originalType (← membershipContext)
-    if simplified.1.expr != originalType then
-      return ← visitFact goal { fact with proof := ← simplified.1.mkEqMP fact.proof }
-        mode accept requireGoal
-    let reduced ← reduceMembership originalType
-    if reduced != originalType then
-      let proof ← mkAppOptM ``id #[some reduced, some fact.proof]
-      return ← visitFact goal { fact with proof } mode accept requireGoal
-  let type ← whnf originalType
+  let type ← whnf (← inferType fact.proof)
   if mode == .scoped then
     if let .forallE _ domain _ _ := type then
       let argument ← mkFreshExprMVar domain
-      return ← visitFact goal (fact.apply argument) mode accept requireGoal
+      return ← visitFact goal (fact.apply argument) mode accept
   if type.isAppOfArity ``And 2 then
     for name in #[``And.left, ``And.right] do
-      if let some result ← attemptProof expected do
-          visitFact goal { fact with proof := ← mkAppM name #[fact.proof] }
-            mode accept requireGoal then
+      if let some result ← attempt goal do
+          visitFact goal { fact with proof := ← mkAppM name #[fact.proof] } mode accept then
         return some result
-  if requireGoal && mode == .scoped && type.isConstOf ``False then
+  if mode == .scoped && type.isConstOf ``False then
     return ← attempt goal do
       accept { fact with proof := ← mkFalseElim goal fact.proof }
   return none
@@ -503,66 +832,21 @@ private partial def rule (goal : Expr) (name : Name) (values : Array Expr)
       fact := fact.apply argument
     return none
 
-private partial def proveOrderThroughEquality (goal : OrderGoal) (left : Bool)
-    (comparison : Expr) (fact : ScopedFact) (depth : Nat) : SearchM (Option Expr) := do
-  for eqLeft in #[true, false] do
-    if let some result ← attempt goal.expr do
-        let args := comparison.getAppArgs
-        unless ← withReducible (isDefEq (goal.endpoint left) args[if eqLeft then 1 else 2]!) do
-          return none
-        let some proof ← solveArguments comparison fact depth | return none
-        let comparison ← instantiateMVars comparison
-        let bound := comparison.getAppArgs[if eqLeft then 2 else 1]!
-        let some margin ← proveCore (goal.replace left bound).expr (depth + 1) | return none
-        let proof ← if eqLeft then mkAppM ``Eq.symm #[proof] else pure proof
-        let predicate ← withLocalDeclD `a q(ℝ) fun a =>
-          mkLambdaFVars #[a] (goal.replace left a).expr
-        let equality ← mkAppM ``congrArg #[predicate, proof]
-        return some (← mkAppM ``Eq.mp #[equality, margin]) then
-      return some result
+-- Match an endpoint, then discharge the source fact's actual premises. The
+-- resulting proof can be used along with any other linear facts in this scope.
+private partial def matchLinearFact (targets : Array Expr) (fact : ScopedFact)
+    (known : ExprSet) (depth : Nat) : SearchM (Option Expr) := do
+  let comparison ← inferType fact.proof
+  if known.contains comparison then return none
+  let args := comparison.getAppArgs
+  for target in targets do
+    for endpoint in #[args[args.size - 2]!, args[args.size - 1]!] do
+      unless ← spend do return none
+      if let some proof ← attemptProof none do
+          unless ← withReducible (isDefEq target endpoint) do return none
+          completeLinearFact fact #[] known depth then
+        return some proof
   return none
-
--- Match a goal endpoint before solving a scoped fact's premises. Only the
--- other endpoint comparison remains, with no new scoped comparison search.
-private partial def proveOrderThroughBound (goal : OrderGoal) (facts : Array Expr)
-    (sides : Array Bool) (depth : Nat) : SearchM (Option Expr) := do
-  if sides.isEmpty || (← read).comparisonSearch != .full then return none
-  -- A candidate may use direct comparisons without starting another scoped search.
-  withComparisonSearch .direct do
-    let expected := goal.expr
-    for left in sides do
-      for proof in facts do
-        if let some result ← attempt expected <|
-            visitFact expected { proof } .scoped (requireGoal := false) fun fact => do
-              let some comparison ← realComparison? (← inferType fact.proof) | return none
-              if comparison.isAppOf ``Eq then
-                return ← proveOrderThroughEquality goal left comparison fact depth
-              let args := comparison.getAppArgs
-              unless ← withReducible (isDefEq (goal.endpoint left) args[if left then 2 else 3]!) do
-                return none
-              let some proof ← solveArguments comparison fact depth | return none
-              let comparison ← instantiateMVars comparison
-              let bound := comparison.getAppArgs[if left then 3 else 2]!
-              let strictComparison := comparison.isAppOf ``LT.lt
-              let residual := { goal.replace left bound with strict := goal.strict && !strictComparison }
-              let some margin ← proveCore residual.expr (depth + 1) | return none
-              let result ← RealOrder.withInstances do
-                let proof ← mkAppOptM ``id #[some comparison, some proof]
-                let proof ← if strictComparison && !goal.strict then
-                    mkAppM ``le_of_lt #[proof]
-                  else pure proof
-                let trans := if !goal.strict then ``le_trans
-                  else if left == strictComparison then ``lt_of_lt_of_le else ``lt_of_le_of_lt
-                mkAppM trans (if left then #[proof, margin] else #[margin, proof])
-              return some result then
-          return some result
-    return none
-
-private partial def proveSignThroughBound (sign : Sign) (value : Expr)
-    (depth : Nat) : SearchM (Option Expr) := do
-  unless (← read).comparisonSearch == .full do return none
-  let left := sign == .nonpos || sign == .negative
-  proveOrderThroughBound (OrderGoal.ofSign sign value) (← availableFacts) #[left] depth
 
 private partial def proveDifferenceSign (sign : Sign) (a b : Q(ℝ))
     (depth : Nat) : SearchM (Option Expr) := do
@@ -592,8 +876,6 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
   if value != source then
     if let some proof ← proveCore (signGoal sign value) (depth + 1) then return some proof
   let function := value.getAppFn
-  if value.isApp && (function.isFVar || function.isProj) || value.isProj then
-    if let some proof ← proveSignThroughBound sign value depth then return some proof
   let args := value.getAppArgs
   let head := function.constName?
   let mut rules : Array (Name × Array Expr) := #[]
@@ -608,13 +890,11 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
     let b : Q(ℝ) := args[5]!
     let mut names : Array Name := #[]
     if head == some ``HAdd.hAdd && (← canonical value q($a + $b) 2) then
-      if let some proof ← proveSignThroughBound sign value depth then return some proof
       names := match sign with
         | .nonneg => #[``nonnegAdd] | .nonpos => #[``nonposAdd]
         | .positive => #[``positiveAddLeft, ``positiveAddRight]
         | .negative => #[``negativeAddLeft, ``negativeAddRight]
     if head == some ``HSub.hSub && (← canonical value q($a - $b) 2) then
-      if let some proof ← proveSignThroughBound sign value depth then return some proof
       names := match sign with
         | .nonneg => #[``nonnegSub] | .nonpos => #[``nonposSub]
         | .positive => #[``positiveSubLeft, ``positiveSubRight]
@@ -701,42 +981,64 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
 
 end
 
-private def proveWithContext? (goal : Expr) (facts : Array Expr)
-    (extra : Expr → MetaM (Option Expr)) (maxSteps : Nat) (spend? : Option (MetaM Bool))
-    (rules : RuleProvider) (ranges : Option RangeProvider) : MetaM (Option Expr) := do
+/-- Prove an obligation using the supplied step authority. Speculative scheduling
+slices and failed alternatives retain their shared charges. Caller state is preserved,
+and local resource failures are distinguished from unavailable evidence. The optional
+remaining allowance skips finite enumerations that cannot fit in the shared budget. -/
+def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[])
+    (extra : Expr → MetaM (Option Expr) := fun _ => pure none)
+    (rules : RuleProvider := fun _ _ _ => pure none)
+    (ranges : Option RangeProvider := none)
+    (remaining? : Option (MetaM Nat) := none) : MetaM (Except Failure Expr) := do
   let saved ← saveState
-  let result : Except Unit Expr ← tryCatchRuntimeEx
+  tryCatchRuntimeEx
     (State.withIsolatedMVars do
       try
-        unless (← isProp goal) && (← Morew.Elab.Evidence.complete goal) do return .error ()
+        unless (← isProp goal) && (← Morew.Elab.Evidence.complete goal) do
+          return .error .unavailable
         for fact in facts do
           unless (← isProp (← inferType fact)) && (← Morew.Elab.Evidence.complete fact) do
-            return .error ()
+            return .error .unavailable
         let context ← readThe Core.Context
         let localLimit := (← IO.getNumHeartbeats) - context.initHeartbeats + 2_000_000
         let limit := if context.maxHeartbeats == 0 then localLimit
           else min context.maxHeartbeats localLimit
         withTheReader Core.Context (fun context => { context with maxHeartbeats := limit }) do
-          let some proof ← ((proveCore goal 0).run { facts, extra, spend?, rules, ranges }).run' maxSteps
-            | return .error ()
+          let (proof?, state) ← ((proveCore goal 0).run
+            { facts, extra, charge := spend, remaining?, rules, ranges }).run {}
+          let some proof := proof? | return .error <|
+            if state.exhausted then .steps else if state.depthLimited then .depth else .unavailable
           let proof ← instantiateMVars proof
           unless (← Morew.Elab.Evidence.complete proof) &&
-              (← isDefEq (← inferType proof) goal) do return .error ()
+              (← isDefEq (← inferType proof) goal) do return .error .unavailable
           checkWithKernel proof
           return .ok proof
       catch exception =>
         if exception.isInterrupt || exception.isMaxRecDepth || exception.isMaxHeartbeat then
           throw exception
-        return .error ())
+        return .error .unavailable)
     fun exception => do
       saved.restore
       setEnv saved.core.env
       if exception.isMaxHeartbeat then
         Core.checkMaxHeartbeats "DCP domain evidence"
-        return .error ()
-      if exception.isMaxRecDepth then return .error ()
+        return .error .heartbeats
+      if exception.isMaxRecDepth then return .error .depth
       throw exception
-  return result.toOption
+
+private def proveWithContext? (goal : Expr) (facts : Array Expr)
+    (extra : Expr → MetaM (Option Expr)) (maxSteps : Nat) (spend? : Option (MetaM Bool))
+    (rules : RuleProvider) (ranges : Option RangeProvider) : MetaM (Option Expr) := do
+  let remaining ← IO.mkRef maxSteps
+  let charge : MetaM Bool := do
+    let steps ← remaining.get
+    if steps == 0 then return false
+    if let some spend := spend? then
+      unless ← spend do return false
+    remaining.set (steps - 1)
+    return true
+  return (← proveWithBudget goal charge facts extra rules ranges
+    (some remaining.get)).toOption
 
 /-- Prove a supplied domain or sign obligation using bounded structural rules.
 Facts must be complete proofs; atom ranges must already be lifted to the supplied

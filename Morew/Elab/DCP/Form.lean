@@ -95,19 +95,20 @@ private meta def assembleRows (input domain : Expr) (predicates proofs : Array E
   withLocalDeclD `point input fun point => do
     let mut table := empty
     let mut proof ← mkAppM ``emptyRows #[domain, point]
-    let mut tail := []
+    let mut size := 0
     for (predicate, derivation) in (predicates.zip proofs).toList.reverse do
       let row ← mkAppM ``Morew.DCP.Row.mk #[predicate, derivation]
       let head := mkApp predicate point
       let split ← mkAppM ``consRows #[row, table, point]
       let paired ← mkAppM ``and_congr #[mkApp (mkConst ``Iff.rfl) head, proof]
-      let joined ← Decomposition.appendIff [head] tail
-      proof ← mkAppM ``Iff.trans #[split, ← mkAppM ``Iff.trans #[paired, joined]]
-      let motive ← withLocalDeclD `i (← mkAppM ``Fin #[mkNatLit (tail.length + 1)]) fun i =>
+      let joined ← if size == 0 then
+          mkAppM ``Iff.trans #[paired, ← Decomposition.appendIff [head] []]
+        else pure paired
+      proof ← mkAppM ``Iff.trans #[split, joined]
+      let motive ← withLocalDeclD `i (← mkAppM ``Fin #[mkNatLit (size + 1)]) fun i =>
         mkLambdaFVars #[i] rowType
-      table ← mkAppOptM ``Fin.cons
-        #[some (mkNatLit tail.length), some motive, some row, some table]
-      tail := head :: tail
+      table ← mkAppOptM ``Fin.cons #[some (mkNatLit size), some motive, some row, some table]
+      size := size + 1
     return (table, ← mkLambdaFVars #[point] proof)
 
 private meta def buildWithAlgebra (presentation : PresentationState)
@@ -135,6 +136,10 @@ private meta def buildWithAlgebra (presentation : PresentationState)
     else manualIndices := manualIndices.push none
   let mut guards : Array Domain.Guard := #[]
   let mut blocks : Array Block := #[]
+  let originalProjections ← liftM (m := MetaM) <| withLocalDeclD `point input fun point =>
+    withLocalDeclD `feasible (mkApp feasible point) fun hypothesis => do
+      let originals ← Decomposition.conjunctionParts presentation.constraints.size hypothesis
+      originals.mapM (mkLambdaFVars #[point, hypothesis])
   for index in [:presentation.constraints.size] do
     let entry := presentation.constraints[index]!
     let decomposition ← inConstraint entry do
@@ -143,25 +148,23 @@ private meta def buildWithAlgebra (presentation : PresentationState)
       | .error error => throwError error.reason
     let projections ← inConstraint entry <| withLocalDeclD `point input fun point =>
       withLocalDeclD `feasible (mkApp feasible point) fun hypothesis => do
-        let originals ← Decomposition.conjunctionParts presentation.constraints.size hypothesis
-        let split ← mkAppM ``Iff.mp #[mkApp decomposition.equivalence point, originals[index]!]
+        let original := mkApp2 originalProjections[index]! point hypothesis
+        let split ← mkAppM ``Iff.mp #[mkApp decomposition.equivalence point, original]
         let parts ← Decomposition.conjunctionParts decomposition.predicates.size split
         parts.mapM (mkLambdaFVars #[point, hypothesis])
+    let mut manualGuard? := none
+    if let some manualIndex := manualIndices[index]! then
+      let normalization? := if decomposition.predicates.isEmpty ||
+          decomposition.predicates == #[entry.predicate] then none else some decomposition.equivalence
+      manualGuard? := some guards.size
+      guards := guards.push {
+        predicate := entry.predicate, included := originalProjections[index]!, source := entry.predicate
+        label := entry.name, manual? := some manualIndex, normalization? }
     let start := guards.size
     for (predicate, included) in decomposition.predicates.zip projections do
       guards := guards.push {
         predicate, included, label := entry.name, source := entry.predicate
-        required := manualIndices[index]!.isNone }
-    let mut manualGuard? := none
-    if let some manualIndex := manualIndices[index]! then
-      let included ← inConstraint entry <| withLocalDeclD `point input fun point =>
-        withLocalDeclD `feasible (mkApp feasible point) fun hypothesis => do
-          let originals ← Decomposition.conjunctionParts presentation.constraints.size hypothesis
-          mkLambdaFVars #[point, hypothesis] originals[index]!
-      manualGuard? := some guards.size
-      guards := guards.push {
-        predicate := entry.predicate, included, source := entry.predicate
-        label := entry.name, manual? := some manualIndex }
+        required := manualGuard?.isNone, coveredBy? := manualGuard? }
     blocks := blocks.push { decomposition, start, manualGuard? }
   let inferred ← ExceptT.mk (Domain.infer session input feasible guards manuals)
   let mut rows := #[]
@@ -228,33 +231,35 @@ private meta def buildFormCore (presentation : PresentationState)
         throwError "predicate has type{indentExpr type}\nbut expected{indentExpr predicateType}"
   let canonical ← presentation.canonicalProblem
   let session ← AnalysisSession.create config? evidence
-  let sources := #[presentation.objective] ++ presentation.constraints.map (·.predicate)
-  let instances := (← sources.flatMapM (m := MetaM) Expr.sourceFiniteInstancesSyntax).toList.eraseDups
-  withInstances `_dcpFinite instances do
-    -- Choose once. Failure inside form construction must not select different algebra.
-    let (dataType, structuralDomain?) ← try
-        let dataType ← Cone.Space.withCanonicalDomain presentation.domainType <|
-          mkAppOptM ``Morew.DCP.Data #[some presentation.domainType, none, none, none]
-        pure (dataType, some (← Cone.Space.structuralDomain presentation.domainType))
-      catch error =>
-        if error.isInterrupt || error.isMaxRecDepth || error.isMaxHeartbeat then throw error
-        pure (← mkAppOptM ``Morew.DCP.Data #[some presentation.domainType, none, none, none], none)
-    let dataType ← whnf dataType
-    unless dataType.isAppOfArity ``Morew.DCP.Data 4 do
-      throwError "could not recover the selected finite-dimensional decision algebra"
-    let args := dataType.getAppArgs
-    let form ← withInstances `_dcpFormAlgebra
-      [q(inferInstance : AddCommGroup ℝ), q(inferInstance : Module ℝ ℝ),
-        args[1]!, args[2]!, args[3]!] <|
-      buildWithAlgebra presentation manual session canonical
-    -- Expose native decision aliases for instance synthesis when projecting stored forms.
-    let some input := structuralDomain? | return form
-    if input == presentation.domainType then return form
-    let publicType ← mkAppOptM ``Morew.DCP.Form
-      #[some input, some args[1]!, some args[2]!, some args[3]!, some canonical]
-    let form ← mkAppOptM ``id #[some publicType, some form]
-    checkWithKernel form
-    return form
+  try
+    let sources := #[presentation.objective] ++ presentation.constraints.map (·.predicate)
+    let instances := (← sources.flatMapM (m := MetaM) Expr.sourceFiniteInstancesSyntax).toList.eraseDups
+    withInstances `_dcpFinite instances do
+      -- Choose once. Failure inside form construction must not select different algebra.
+      let (dataType, structuralDomain?) ← try
+          let dataType ← Cone.Space.withCanonicalDomain presentation.domainType <|
+            mkAppOptM ``Morew.DCP.Data #[some presentation.domainType, none, none, none]
+          pure (dataType, some (← Cone.Space.structuralDomain presentation.domainType))
+        catch error =>
+          if error.isInterrupt || error.isMaxRecDepth || error.isMaxHeartbeat then throw error
+          pure (← mkAppOptM ``Morew.DCP.Data #[some presentation.domainType, none, none, none], none)
+      let dataType ← whnf dataType
+      unless dataType.isAppOfArity ``Morew.DCP.Data 4 do
+        throwError "could not recover the selected finite-dimensional decision algebra"
+      let args := dataType.getAppArgs
+      let form ← withInstances `_dcpFormAlgebra
+        [q(inferInstance : AddCommGroup ℝ), q(inferInstance : Module ℝ ℝ),
+          args[1]!, args[2]!, args[3]!] <|
+        buildWithAlgebra presentation manual session canonical
+      -- Expose native decision aliases for instance synthesis when projecting stored forms.
+      let some input := structuralDomain? | return form
+      if input == presentation.domainType then return form
+      let publicType ← mkAppOptM ``Morew.DCP.Form
+        #[some input, some args[1]!, some args[2]!, some args[3]!, some canonical]
+      let form ← mkAppOptM ``id #[some publicType, some form]
+      checkWithKernel form
+      return form
+  finally session.traceSearch
 
 /-- Build a kernel-checked DCP form without changing the original objective or feasibility.
 All retries share one analysis budget. Explicit evidence must match the exact source,
