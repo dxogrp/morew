@@ -152,7 +152,7 @@ def supportedLogForm (n : Nat) (s : Finset (Fin n)) := max_dcp_form_for%
       fun x => ∀ i, let support := s; i ∈ support → 1 ≤ x i ∧ 0 ≤ Real.log (x i)⟩)
 
 def finiteSumArgumentLogForm (n : ℕ) (s : Fin n → Finset (Fin n)) (a b : ℝ)
-    (_ha : b ≤ a) (_hb : 1 ≤ b) := max_dcp_form_for%
+    (_h : b ≤ a ∧ 1 ≤ b) := max_dcp_form_for%
   (show Problem ((Fin n → ℝ) × (Fin n → ℝ)) (OrderDual ℝ) from
     ⟨fun x => ∑ i, ∑ j ∈ s i, Real.log (x.1 i + x.2 j),
       fun x => ∀ i, ∀ j ∈ s i, a ≤ x.1 i + x.2 j⟩)
@@ -166,6 +166,11 @@ def finiteMatrixBoundsLogForm (n : ℕ) (s : Fin n → Finset (Fin n)) := max_dc
   (show Problem (Fin n → Fin n → ℝ) (OrderDual ℝ) from
     ⟨fun x => ∑ i, ∑ j ∈ s i, Real.log (x i j),
       fun x => ∀ i, ∀ j ∈ s i, 1 ≤ x i j ∧ x i j < 5⟩)
+
+def finiteShiftedLogForm (n : ℕ) (s : Fin n → Finset (Fin n)) := max_dcp_form_for%
+  (show Problem (Fin n → Fin n → ℝ) (OrderDual ℝ) from
+    ⟨fun x => ∑ i, ∑ j ∈ s i, Real.log (3 - x i j),
+      fun x => ∀ i, ∀ j ∈ s i, x i j ≤ 2⟩)
 
 def abstractFamilyForm (ι : Type) [Fintype ι] := max_dcp_form_for%
   (show Problem (ι → ℝ) (OrderDual ℝ) from

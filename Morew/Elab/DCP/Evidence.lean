@@ -347,11 +347,15 @@ private partial def proveLinear (goal : Expr) (facts : Array Expr)
   let goal ← reduceComparisonCoordinates goal
   let mut comparisons := #[]
   if (← read).comparisonSearch == .direct then
-    -- Speculative checks combine scalar facts already at hand without opening
-    -- membership predicates or traversing scoped families.
-    for fact in facts do
+    -- Speculative checks combine scalar facts from the given proofs and explicit conjunctions.
+    let mut pending := facts.toList
+    while let fact :: rest := pending do
+      pending := rest
       unless ← spend do break
       let type ← inferType fact
+      if type.isAppOfArity ``And 2 then
+        pending := (← mkAppM ``And.left #[fact]) :: (← mkAppM ``And.right #[fact]) :: pending
+        continue
       let some comparison ← realComparison? type | continue
       let fact ← if type == comparison then pure fact
         else mkAppOptM ``id #[some comparison, some fact]
@@ -604,6 +608,28 @@ private partial def proveSignThroughBound (goal : Expr) (sign : Sign) (value : E
         return some result
     return none
 
+private partial def proveDifferenceSign (sign : Sign) (a b : Q(ℝ))
+    (depth : Nat) : SearchM (Option Expr) := do
+  let comparison := match sign with
+    | .nonneg => RealOrder.le b a
+    | .positive => RealOrder.lt b a
+    | .nonpos => RealOrder.le a b
+    | .negative => RealOrder.lt a b
+  let some proof ← proveCore comparison (depth + 1) | return none
+  match sign with
+  | .nonneg =>
+    let proof : Q($b ≤ $a) := proof
+    return some q(sub_nonneg.mpr $proof)
+  | .positive =>
+    let proof : Q($b < $a) := proof
+    return some q(sub_pos.mpr $proof)
+  | .nonpos =>
+    let proof : Q($a ≤ $b) := proof
+    return some q(sub_nonpos.mpr $proof)
+  | .negative =>
+    let proof : Q($a < $b) := proof
+    return some q(sub_lt_zero.mpr $proof)
+
 private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
     (depth : Nat) : SearchM (Option Expr) := do
   let value ← reduceCoordinates source
@@ -637,6 +663,13 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
         | .nonneg => #[``nonnegSub] | .nonpos => #[``nonposSub]
         | .positive => #[``positiveSubLeft, ``positiveSubRight]
         | .negative => #[``negativeSubLeft, ``negativeSubRight]
+      -- Try simple operand signs, then compare the operands before broadening
+      -- either operand's search to scoped facts and ranges.
+      if (← read).comparisonSearch == .full then
+        for name in names do
+          if let some proof ← withComparisonSearch .direct (rule goal name #[a, b] depth) then
+            return some proof
+      if let some proof ← proveDifferenceSign sign a b depth then return some proof
     if (head == some ``HMul.hMul && (← canonical value q($a * $b) 2)) ||
         (head == some ``HSMul.hSMul && (← canonical value q($a • $b) 2)) then
       names := match sign with

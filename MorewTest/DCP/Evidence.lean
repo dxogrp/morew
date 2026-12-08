@@ -104,6 +104,10 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     (_ : j ∈ s i) (a b : ℝ) (_ : b ≤ a) (_ : 1 ≤ b) => Set.MapsTo
       (fun x : (Fin n → ℝ) × (Fin n → ℝ) => x.1 i + x.2 j)
       (Set.univ ∩ { x | ∀ i, ∀ j ∈ s i, a ≤ x.1 i + x.2 j }) (Set.Ioi 0)))
+  checkEvidence (← `(fun (n : ℕ) (s : Fin n → Finset (Fin n)) (i j : Fin n)
+    (_ : j ∈ s i) (a b : ℝ) (_ : b ≤ a ∧ 1 ≤ b) => Set.MapsTo
+      (fun x : (Fin n → ℝ) × (Fin n → ℝ) => x.1 i + x.2 j)
+      (Set.univ ∩ { x | ∀ i, ∀ j ∈ s i, a ≤ x.1 i + x.2 j }) (Set.Ioi 0)))
   checkEvidence (← `(fun (n : ℕ) (x y : Fin n → ℝ) (i : Fin n)
     (_ : ∀ i, x i + y i = 1) => 0 < x i + y i))
   checkEvidence (← `(fun (n : ℕ) (s : Fin n → Finset (Fin n)) (i j : Fin n)
