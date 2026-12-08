@@ -35,6 +35,20 @@ private def negExpAtom : Atom Set.univ .concave (fun x : ℝ => -Real.exp x) whe
 private def negExpNegAtom : Atom Set.univ .concave (fun x : ℝ => -Real.exp (-x)) where
   sound := expNegAtom.sound.neg
 
+-- Empty coordinate families still require convexity of the evaluation domain.
+example {domain : Set ℝ} (hDomain : Convex ℝ domain)
+    {f : (Fin 0 → ℝ) → ℝ} (atom : Atom Set.univ .convex f) :
+    Curvature.constant.Holds domain (fun _ : ℝ => f Fin.elim0) :=
+  (Derivation.compConstantArgs atom hDomain (fun i => Fin.elim0 i)
+    (fun _ _ => Set.mem_univ _)).sound
+
+-- Constant inputs on an empty domain need no value lying in the atom's domain.
+example {f : ℝ → ℝ} (atom : Atom ∅ .convex f) :
+    Curvature.constant.Holds (∅ : Set ℝ) (fun x : ℝ => f x) := by
+  have inner : Derivation (∅ : Set ℝ) .constant (fun x : ℝ => x) :=
+    .atom { sound := ⟨convex_empty, 0, fun _ hx => False.elim hx⟩ }
+  exact (Derivation.compConstantScalar atom inner (fun _ hx => False.elim hx)).sound
+
 -- Each scalar composition direction carries its own curvature and monotonicity premises.
 private def convexIncreasing :
     Derivation Set.univ .convex (fun x : ℝ => Real.exp (x ^ 2)) :=

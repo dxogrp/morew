@@ -98,6 +98,32 @@ def MonotonicityEvidence.args {ι : Type v} {domain : Set (ι → ℝ)}
 
 variable {X : Type u} [AddCommGroup X] [Module ℝ X]
 
+/-- Composing any scalar function with a constant expression gives a constant expression. -/
+theorem Curvature.Holds.compConstantScalar {domain : Set X}
+    {inner : X → ℝ} {outer : ℝ → ℝ} (hinner : Curvature.constant.Holds domain inner) :
+    Curvature.constant.Holds domain (fun x => outer (inner x)) := by
+  obtain ⟨hdomain, c, hc⟩ := hinner
+  exact ⟨hdomain, outer c, fun _ hx => congrArg outer (hc hx)⟩
+
+/-- A family of constant coordinates remains constant under any outer function. -/
+theorem Curvature.Holds.compConstantArgs {ι : Type v} {domain : Set X}
+    {inner : X → ι → ℝ} {outer : (ι → ℝ) → ℝ} (hdomain : Convex ℝ domain)
+    (hinner : ∀ i, Curvature.constant.Holds domain (fun x => inner x i)) :
+    Curvature.constant.Holds domain (fun x => outer (inner x)) := by
+  let c : ι → ℝ := fun i => Classical.choose (hinner i).2
+  refine ⟨hdomain, outer c, ?_⟩
+  intro x hx
+  exact congrArg outer (funext fun i => Classical.choose_spec (hinner i).2 hx)
+
+/-- A constant outer function remains constant under any argument mapping into its domain. -/
+theorem Curvature.Holds.compConstantOuter {Y : Type v} [AddCommGroup Y] [Module ℝ Y]
+    {domain : Set X} {atomDomain : Set Y} {inner : X → Y} {outer : Y → ℝ}
+    (houter : Curvature.constant.Holds atomDomain outer) (hdomain : Convex ℝ domain)
+    (range : Set.MapsTo inner domain atomDomain) :
+    Curvature.constant.Holds domain (fun x => outer (inner x)) := by
+  obtain ⟨_, c, hc⟩ := houter
+  exact ⟨hdomain, c, fun _ hx => hc (range hx)⟩
+
 private theorem comp_preserving_combinations {Y : Type v} [AddCommGroup Y] [Module ℝ Y]
     {domain : Set X} {atomDomain : Set Y} {inner : X → Y} {outer : Y → ℝ}
     {curvature : Curvature} (houter : curvature.Holds atomDomain outer)
@@ -107,9 +133,7 @@ private theorem comp_preserving_combinations {Y : Type v} [AddCommGroup Y] [Modu
         inner (a • x + b • y) = a • inner x + b • inner y) :
     curvature.Holds domain (fun x => outer (inner x)) := by
   cases curvature with
-  | constant =>
-      obtain ⟨_, c, hc⟩ := houter
-      exact ⟨hdomain, c, fun _ hx => hc (range hx)⟩
+  | constant => exact houter.compConstantOuter hdomain range
   | affine =>
       constructor
       · refine ⟨hdomain, ?_⟩
