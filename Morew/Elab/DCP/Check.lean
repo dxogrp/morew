@@ -176,6 +176,8 @@ private meta def OutputRanges.bind (ranges : OutputRanges) (close : Expr → Met
 private meta structure Result where
   derivation : Expr
   ranges : OutputRanges := none
+  /-- A constant or successful non-expanding affine probe; used only to schedule later probes. -/
+  directlyAffine : Bool := false
 
 private meta structure CachedDerivation where
   curvature : Curvature
@@ -189,9 +191,11 @@ private meta structure Context where
   memo : IO.Ref (PersistentExprMap (List CachedDerivation))
   finiteInstances : List Expr := []
   allowConstantInputs : Bool := true
+  /-- An ancestor already probed this additive suffix for affineness. -/
+  skipCompoundAffine : Bool := false
 
 private meta def Context.enterBinder (ctx : Context) : MetaM Context :=
-  return { ctx with memo := ← IO.mkRef {} }
+  return { ctx with memo := ← IO.mkRef {}, skipCompoundAffine := false }
 
 private meta abbrev CheckM := ExceptT Expr.Error MetaM
 
@@ -546,10 +550,13 @@ where
         let instances ← instances.filterM fun inst => do
           return !(← Expr.depends point inst)
         let expandedCtx := { ctx with
+          skipCompoundAffine := false
           reduction := { ctx.reduction with helper? := some step.helper }
           finiteInstances := (ctx.finiteInstances ++ instances.toList).eraseDups }
         let result ← reify expandedCtx point expanded required (depth + 1) selection?
-        return some { result with derivation := ← finish ctx point original result.derivation required }
+        return some { result with
+          derivation := ← finish ctx point original result.derivation required
+          directlyAffine := false }
       -- Recursive affine probes must not spend helper resources on speculative constancy.
       let phases := if ctx.allowConstantInputs then #[false, true] else #[false]
       let mut failure? : Option Expr.Error := none
@@ -576,7 +583,7 @@ where
       -- Independent expressions are constant without any atom or domain premise.
       if !(← Expr.depends point body) then
         let certificate ← mkAppM ``Morew.DCP.Derivation.const #[ctx.domain.convexity, body]
-        return { derivation := ← finish ctx point body certificate required }
+        return { derivation := ← finish ctx point body certificate required, directlyAffine := true }
       let candidates ← Registry.candidateEntries body
       let mut pending : Array DeferredAtom := candidates.map fun entry => { entry }
       let mut retryNative := true
@@ -601,7 +608,8 @@ where
             | .error error => pure (.error error)
             | .ok matched => attempt ctx body do
               setEnv matched.environment
-              compose phaseCtx point body required depth matched.application
+              compose { phaseCtx with skipCompoundAffine := false }
+                point body required depth matched.application
           match candidate with
           | .ok result => return result
           | .error error =>
@@ -802,20 +810,37 @@ where
         return (← mkFiniteFamily familyType values, ranges)
 
   arithmetic (ctx : Context) (point body : Expr) (required : Curvature) (depth : Nat) : CheckM Result := do
-    if required != .constant then
+    let args := body.getAppArgs
+    let head := body.getAppFn.constName?
+    let compound := ((head == some ``HAdd.hAdd || head == some ``HSub.hSub) && args.size == 6) ||
+      (head == some ``Neg.neg && args.size == 3)
+    if required != .constant && !(ctx.skipCompoundAffine && compound) then
       let source ← mkLambdaFVars #[point] body
       if let .ok certificate ← liftM (m := MetaM) (affine ctx source .direct) then
         let certificate ← mkAppM ``Morew.DCP.Derivation.ofAffine #[certificate, ctx.domain.convexity]
-        return { derivation := ← finish ctx point body certificate required }
-    let args := body.getAppArgs
-    let head := body.getAppFn.constName?
+        return { derivation := ← finish ctx point body certificate required, directlyAffine := true }
+    -- Other arithmetic can fail its affine probe because of scalar evidence,
+    -- so its children still need their own affine shortcut.
+    let ctx := { ctx with skipCompoundAffine := compound }
     if head == some ``Neg.neg && args.size == 3 then
+      let value : Q(ℝ) := args[2]!
+      unless (← Expr.operationPrefixMismatch? body q(-$value) 1).isNone do
+        reject body "unsupported negation instance"
       let child ← reify ctx point args[2]! required.neg depth
       let result ← mkAppM ``Morew.DCP.Derivation.neg #[child.derivation]
-      return { child with derivation := ← finish ctx point body result required (some 1) }
+      return { child with
+        derivation := ← finish ctx point body result required (some 1)
+        directlyAffine := false }
     if (head == some ``HAdd.hAdd || head == some ``HSub.hSub) && args.size == 6 then
-      let left ← reify ctx point args[4]! required depth
-      let right ← reify ctx point args[5]!
+      let left : Q(ℝ) := args[4]!
+      let right : Q(ℝ) := args[5]!
+      let expected := if head == some ``HSub.hSub then q($left - $right) else q($left + $right)
+      unless (← Expr.operationPrefixMismatch? body expected 2).isNone do
+        reject body "unsupported addition or subtraction instance"
+      -- Keep the shortcut for affine subtrees on either side. Only an affine
+      -- prefix makes another full probe of the remaining suffix redundant.
+      let left ← reify { ctx with skipCompoundAffine := false } point args[4]! required depth
+      let right ← reify { ctx with skipCompoundAffine := left.directlyAffine } point args[5]!
         (if head == some ``HSub.hSub then required.neg else required) depth
       let result ← mkAppM (if head == some ``HSub.hSub then ``Morew.DCP.Derivation.sub
         else ``Morew.DCP.Derivation.add) #[left.derivation, right.derivation]
@@ -878,7 +903,9 @@ where
           throwError "unsupported multiplication or division instance"
         mkLambdaFVars #[x] proof
       let result ← mkAppM ``Morew.DCP.Derivation.transport #[result, equality]
-      return { child with derivation := ← finish ctx point body result required }
+      return { child with
+        derivation := ← finish ctx point body result required
+        directlyAffine := false }
     if head == some ``Finset.sum && args.size == 5 then
       let set := args[3]!
       if ← Expr.depends point set then reject set "the finite sum index set depends on a decision"

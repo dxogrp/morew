@@ -316,6 +316,31 @@ run_elab do
   let source ← MorewTest.Affine.elaborate (← `(fun x : Fin 2 → ℝ => dotDuplicate (x + x + x + x)))
   check source (← univDomain source) .affine true (some { maxExpansionNodes := 10000 })
 
+-- A failed enclosing probe keeps affine shortcuts for subtrees on either side.
+run_elab do
+  withLocalDeclD `a (mkConst ``Real) fun a =>
+    withLocalDeclD `x (mkConst ``Real) fun x => do
+      let term ← mkAppM ``HMul.hMul #[a, x]
+      let mut affine := x
+      for _ in [:32] do affine ← mkAppM ``HAdd.hAdd #[term, affine]
+      let nonlinear := mkApp (mkConst ``Real.exp) x
+      for body in #[affine, ← mkAppM ``HAdd.hAdd #[affine, nonlinear],
+          ← mkAppM ``HAdd.hAdd #[nonlinear, affine]] do
+        let source ← mkLambdaFVars #[x] body
+        check source (← univDomain source) .convex true
+          (some { maxExpansionDepth := 0, maxSearchSteps := 16 })
+
+-- Failure to prove a nonzero divisor does not discard the numerator's affine shortcut.
+run_elab do
+  let source ← withLocalDeclD `x (mkConst ``Real) fun x => do
+    let mut body := x
+    for _ in [:64] do body ← mkAppM ``HAdd.hAdd #[x, body]
+    let zero ← MorewTest.Affine.elaborate (← `((0 : ℝ)))
+    body ← mkAppM ``HDiv.hDiv #[body, zero]
+    mkLambdaFVars #[x] body
+  check source (← univDomain source) .convex true
+    (some { maxExpansionDepth := 0, maxSearchSteps := 192 })
+
 run_elab do
   assertDCP (← `(fun x : ℝ => (affineHelper x) ^ 2)) .convex
   assertDCP (← `(fun x : ℝ => |affineHelper x|)) .convex

@@ -538,6 +538,47 @@ run_elab do
   check source (← univDomain source) .convex true
     (some { maxExpansionDepth := 0, maxSearchSteps := 64 })
 
+-- Failed affine probes do not repeatedly traverse every nonlinear suffix.
+-- The heartbeat limit leaves room for certificate checking and both prefix forms.
+set_option maxHeartbeats 10000 in
+run_elab do
+  for constantPrefix in #[false, true] do
+    let source ← withLocalDeclD `x (mkConst ``Real) fun x => do
+      let term ← if constantPrefix then
+          MorewTest.Affine.elaborate (← `((1 : ℝ)))
+        else pure x
+      let mut body := mkApp (mkConst ``Real.exp) x
+      for _ in [:64] do body ← mkAppM ``HAdd.hAdd #[term, body]
+      mkLambdaFVars #[x] body
+    check source (← univDomain source) .convex true
+      (some { maxExpansionDepth := 0 })
+
+@[instance_reducible] private def exponentialNeg : Neg ℝ := ⟨Real.exp⟩
+
+private def exponentialNegAtom : Atom Set.univ .convex (@Neg.neg ℝ exponentialNeg) where
+  sound := convexOn_exp
+
+private def cancellationAtom : Atom Set.univ .constant (fun x : ℝ => x - x) where
+  sound := ⟨convex_univ, 0, fun x _ => sub_self x⟩
+
+section
+
+attribute [local morew_dcp] exponentialNegAtom cancellationAtom
+
+-- Unsupported native instances leave the budget for constant-input atom composition.
+run_elab do
+  let source ← withLocalDeclD `x (mkConst ``Real) fun x => do
+    let zero ← MorewTest.Affine.elaborate (← `((0 : ℝ)))
+    let mut body ← mkAppM ``HSub.hSub #[x, x]
+    for _ in [:64] do body ← mkAppM ``HAdd.hAdd #[zero, body]
+    body ← mkAppOptM ``Neg.neg
+      #[some (mkConst ``Real), some (mkConst ``exponentialNeg), some body]
+    mkLambdaFVars #[x] body
+  check source (← univDomain source) .affine true
+    (some { maxExpansionDepth := 0, maxSearchSteps := 192 })
+
+end
+
 -- Without new range facts, changing the composition rule cannot prove the same
 -- missing domain obligation, including when a child's range list is empty.
 run_elab do
