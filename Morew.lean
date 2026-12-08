@@ -58,6 +58,8 @@ public import Morew.Elab.Conic.Terminal
 public import Morew.Elab.DCP.Atoms
 public import Morew.Elab.DCP.Check
 public import Morew.Elab.DCP.Check.Context
+public import Morew.Elab.DCP.Check.Session
+public import Morew.Elab.DCP.Check.Support
 public import Morew.Elab.DCP.Constraint
 public import Morew.Elab.DCP.Domain
 public import Morew.Elab.DCP.Evidence

@@ -1,0 +1,317 @@
+/-
+Copyright 2026 Hao Zhu
+SPDX-License-Identifier: Apache-2.0
+-/
+module
+
+public import Morew.DCP.Rules
+public meta import Morew.Elab.DCP.Check.Session
+public meta import Morew.Elab.DCP.Match
+public meta import Morew.Elab.Affine
+public meta import Morew.Elab.RealOrder
+
+/-! Certificate construction, evidence, and matching support for DCP checking. -/
+
+public meta section
+
+namespace Morew.Elab.DCP
+
+open Lean Lean.Meta Qq
+open Morew.DCP (Curvature)
+
+namespace Check
+
+/-- Read a concrete curvature from its checked expression. -/
+meta def readCurvature (value : Expr) : MetaM (Option Curvature) := do
+  let value ← whnf value
+  if value.isConstOf ``Curvature.constant then return some .constant
+  if value.isConstOf ``Curvature.affine then return some .affine
+  if value.isConstOf ``Curvature.convex then return some .convex
+  if value.isConstOf ``Curvature.concave then return some .concave
+  return none
+
+/-- Construct an available weakening between two curvatures. -/
+meta def weakening? (source target : Curvature) : MetaM (Option Expr) := do
+  if source == target then return some (← mkAppM ``Morew.DCP.Curvature.WeakensTo.refl
+    #[curvatureExpr source])
+  match source, target with
+  | .constant, .affine => return some (mkConst ``Morew.DCP.Curvature.WeakensTo.constantAffine)
+  | .affine, .convex => return some (mkConst ``Morew.DCP.Curvature.WeakensTo.affineConvex)
+  | .affine, .concave => return some (mkConst ``Morew.DCP.Curvature.WeakensTo.affineConcave)
+  | .constant, .convex | .constant, .concave =>
+    let tail := if target == .convex then ``Morew.DCP.Curvature.WeakensTo.affineConvex
+      else ``Morew.DCP.Curvature.WeakensTo.affineConcave
+    return some (← mkAppM ``Morew.DCP.Curvature.WeakensTo.trans
+      #[mkConst ``Morew.DCP.Curvature.WeakensTo.constantAffine, mkConst tail])
+  | _, _ => return none
+
+/-- Validate a complete certificate against its exact typed source and domain. -/
+meta def finish (ctx : Context) (point body certificate : Expr)
+    (required : Curvature) (operandCount? : Option Nat := none) : CheckM Expr := do
+  let certificate ← instantiateMVars certificate
+  let type ← whnf (← inferType certificate)
+  unless type.isAppOf ``Morew.DCP.Derivation do reject body "invalid derivation type"
+  let args := type.getAppArgs
+  let source := args.back!
+  if let some count := operandCount? then
+    let expected ← Expr.reduceStructure (mkApp source point)
+    unless (← Expr.operationPrefixMismatch? body expected count).isNone do
+      reject body "unsupported operation instance"
+  let some actual ← readCurvature args[args.size - 2]!
+    | reject body "unresolved curvature"
+  let some weakening ← weakening? actual required
+    | reject body m!"the rule does not establish the requested curvature"
+  let result ← if actual == required then pure certificate
+    else mkAppM ``Morew.DCP.Derivation.weaken #[certificate, weakening]
+  let source ← mkLambdaFVars #[point] body
+  let expected ← mkAppM ``Morew.DCP.Derivation
+    #[ctx.domain.domain, curvatureExpr required, source]
+  unless ← isDefEq (← inferType result) expected do
+    reject body "the derivation does not describe the original typed function on the supplied domain"
+  let result ← instantiateMVars result
+  unless ← Morew.Elab.Evidence.complete result do
+    reject body "the derivation contains unresolved evidence"
+  return result
+
+/-- Derive pointwise range facts from registered atoms when ordinary evidence is insufficient. -/
+private meta def rangeFacts (ctx : Context) (sources : Array Expr)
+    (provePremise useFact : Expr → MetaM (Option Expr)) : MetaM (Option Expr) := do
+  -- Pointwise range proofs may use parameters depending on the bound evaluation point.
+  -- This fresh point is used only for matching, never for source reduction.
+  let discover : CheckM (Option Expr) := withLocalDeclD `_rangePoint (mkConst ``Unit) fun point => do
+    let mut pending := sources.toList.flatMap (·.getAppArgs.toList)
+    let mut seen : ExprSet := {}
+    while let expression :: rest := pending do
+      pending := rest
+      if seen.contains expression || expression.hasLooseBVars then continue
+      seen := seen.insert expression
+      tick ctx expression .evidence
+      if expression.isLambda || expression.isForall then continue
+      let type ← inferType expression
+      if (← isProp type) || (← isType expression) || (← isClass? type).isSome then continue
+      for entry in ← Registry.candidateEntries expression do
+        unless entry.mayHaveRanges do continue
+        tick ctx expression .atom
+        let candidate : CheckM (Option Expr) := do
+          let .ok app ← liftM (m := MetaM) <|
+              Match.declaration entry.declaration point expression provePremise
+                ctx.session.config.maxSearchSteps (chargeCoordinates := fun n => charge ctx.session .atom n)
+            | return none
+          let mut ranges ← whnf (← mkProjection app.atom `ranges)
+          unless ranges.isAppOf ``List.cons do return none
+          let membershipGoal ← mkAppM ``Set.Mem #[app.domain, app.argument]
+          let some membership ← provePremise membershipGoal | return none
+          repeat
+            unless ranges.isAppOf ``List.cons do break
+            tick ctx expression .evidence
+            let args := ranges.getAppArgs
+            let sound ← mkProjection args[1]! `sound
+            let fact := mkAppN sound #[app.argument, membership]
+            if let some proof ← useFact fact then return some proof
+            ranges ← whnf args[2]!
+          return none
+        let result ← liftM (m := MetaM) <| State.withIsolatedMVars do
+          let .ok (some proof) ← candidate.runCatching expression | return .error ()
+          return .ok proof
+        if let .ok proof := result then return some proof
+      match expression with
+      | .app .. => pending := expression.getAppArgs.toList ++ expression.getAppFn :: pending
+      | .proj _ _ value | .mdata _ value => pending := value :: pending
+      | _ => pure ()
+    return none
+  match ← discover.run with
+  | .ok proof => return proof
+  | .error error => throwError error.reason
+
+/-- Search for evidence while preserving shared budget diagnostics. -/
+meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr := #[])
+    (ranges : OutputRanges := none) : MetaM (Except Evidence.Failure Expr) := do
+  let denials := (← denialMarker ctx.session)
+  let discover := fun sources prove use => do
+    if let some proof ← ranges.prove use then return some proof
+    rangeFacts ctx sources prove use
+  let result ← Evidence.proveWithBudget goal (charge ctx.session .evidence) facts
+    ctx.session.evidence.prove? (fun goal => discover #[goal]) (some discover)
+    (remaining? := some ctx.session.remaining)
+  match result with
+  | .ok proof => return .ok proof
+  | .error failure =>
+    return .error (if (← denialMarker ctx.session) > denials then .steps else failure)
+
+/-- Search for evidence, leaving ordinary failures unreported. -/
+meta def proveEvidence? (ctx : Context) (goal : Expr) : MetaM (Option Expr) :=
+  return (← proveEvidence ctx goal).toOption
+
+private meta def mapsTo (ctx : Context) (source argument target : Expr)
+    (ranges : OutputRanges := none) : CheckM Expr := do
+  if target.isAppOf ``Set.univ then
+    return ← mkAppM ``Set.mapsTo_univ #[source, ctx.domain.domain]
+  if let .lam _ _ (.bvar 0) _ := source then
+    if target == ctx.domain.domain then
+      return ← mkAppM ``Set.mapsTo_id #[target]
+  let goal ← mkAppM ``Set.MapsTo #[source, ctx.domain.domain, target]
+  match ← proveEvidence ctx goal (ranges := ranges) with
+  | .ok proof => return proof
+  | .error .unavailable => reject argument m!"missing domain evidence: {goal}"
+  | .error failure => reject argument m!"{ctx.session.evidenceFailure failure} while proving {goal}"
+
+-- A different composition rule can bring new input ranges. Repeating the same
+-- goal without any such ranges cannot help within this fixed domain and scope.
+/-- Share a fixed atom-domain obligation across composition alternatives. -/
+meta def inputRange (ctx : Context) (source : Expr) (app : Match.Application) :
+    MetaM (OutputRanges → CheckM Expr) := do
+  let failure ← IO.mkRef (none : Option Expr.Error)
+  return fun ranges => do
+    if let some error ← failure.get then
+      unless ← ranges.mayHaveFact do throwThe Expr.Error error
+    let result ← liftM (m := MetaM) ((mapsTo ctx source app.argument app.domain ranges).run)
+    if let .error error := result then
+      unless ← ranges.mayHaveFact do failure.set (some error)
+    ExceptT.mk (pure result)
+
+/-- Install source finite-index evidence while closing generated lets. -/
+meta def withInstances (name : Name) (instances : List Expr)
+    (action : CheckM Expr) : CheckM Expr := do
+  match instances with
+  | [] => action
+  | inst :: rest =>
+    mapLetDeclZeta name (← inferType inst) inst fun _ =>
+      withInstances name rest action
+
+/-- Internal choice between direct affine recognition and charged helper expansion. -/
+meta inductive AffineMode where
+  /-- Recognize the source without unfolding helpers. -/
+  | direct
+  /-- Allow helper unfolding at the inherited lexical depth. -/
+  | expanding (depth : Nat)
+
+/-- Run affine recognition with the selected helper-expansion policy. -/
+meta def affine (ctx : Context) (source : Expr) (mode : AffineMode) :
+    MetaM (Except Expr.Error Expr) :=
+  (withInstances `_dcpFinite ctx.finiteInstances do
+    let reductionPolicy := fun (reduction : Reduction) => ({
+      reduce := fun point expression preserve => reduction.reduce point expression preserve
+      substituteLet := fun _ => reduction.substituteLet } : Affine.SourceReduction)
+    let policy : Affine.ReductionPolicy := {
+      toSourceReduction := reductionPolicy ctx.reduction
+      finiteInstances := Expr.sourceFiniteInstancesSyntax }
+    let policy := match mode with
+      | .direct => { policy with diagnoseOperands := false }
+      | .expanding depth => { policy with
+          expansionDepth := depth
+          unfoldScoped? := some fun _ expression depth => do
+            match ← ctx.reduction.unfoldStep? expression depth with
+            | .ok (some step) =>
+              return some (step.expression, reductionPolicy { ctx.reduction with helper? := some step.helper })
+            | .ok none => return none
+            | .error error => throwError error.reason
+          prepare? := some fun point expression depth => do
+            return (← Affine.Expansion.prepareWithSession expression
+              (fun expression preserve => ctx.reduction.reduce point expression preserve)
+              ctx.reduction.config ctx.reduction.session depth ctx.reduction.helper?).expression }
+    let result ← liftM (m := MetaM) <|
+      Affine.reifyAffineWith source policy { nonzeroEvidence? := some (proveEvidence? ctx) }
+    match result with
+    | .error error => throwThe Expr.Error error
+    | .ok certificate =>
+      return ← mkAppM ``Morew.Affine.Certified.mk #[certificate.map, certificate.pointwiseEquality]).run
+
+-- Open optional atom ranges only when a parent needs evidence. Stop as soon as
+-- a range closes the parent's obligation.
+/-- Expose checked atom ranges lazily to enclosing compositions. -/
+meta def outputRanges (ctx : Context) (source : Expr) (app : Match.Application)
+    (range : Expr) : MetaM OutputRanges := do
+  let empty ← IO.mkRef false
+  return some {
+    mayHaveFact := do
+      if ← empty.get then return false
+      let list ← whnf (← mkProjection app.atom `ranges)
+      if list.isAppOf ``List.nil then
+        empty.set true
+        return false
+      return true
+    use := fun use => do
+      if ← empty.get then return none
+      let mut list ← whnf (← mkProjection app.atom `ranges)
+      if list.isAppOf ``List.nil then
+        empty.set true
+        return none
+      while list.isAppOf ``List.cons do
+        unless ← charge ctx.session .evidence do return none
+        let args := list.getAppArgs
+        let fact := args[1]!
+        let sound ← mkProjection fact `sound
+        let target ← mkProjection fact `target
+        let proof ← mkAppOptM ``Set.MapsTo.comp
+          #[none, none, none, some ctx.domain.domain, some app.domain, some target,
+            some source, some app.function, some sound, some range]
+        if let some result ← use proof then return some result
+        list ← whnf args[2]!
+      return none }
+
+/-- Read the monotonicity relation and its proof from a matched atom. -/
+meta def relation? (app : Match.Application) : MetaM (Option (Expr × Expr)) := do
+  let evidence ← mkProjection app.atom `monotonicity
+  let relation ← whnf (← mkProjection evidence `relation)
+  let proof ← mkProjection evidence `sound
+  if relation.isMVar then return none
+  return some (relation, proof)
+
+/-- Recognize a canonical scalar monotonicity direction. -/
+meta def scalarDirection? (relation : Expr) : MetaM (Option Bool) := do
+  let increasing : Q(ℝ → ℝ → Prop) := q(fun x y : ℝ => x ≤ y)
+  let decreasing : Q(ℝ → ℝ → Prop) := q(fun x y : ℝ => y ≤ x)
+  if ← isDefEq relation increasing then return some true
+  if ← isDefEq relation decreasing then return some false
+  return none
+
+/-- Recognize complete coordinate monotonicity directions. -/
+meta def argsDirections? (relation index : Expr) : MetaM (Option Expr) := do
+  let directionsType ← mkArrow index (mkConst ``Morew.DCP.Monotonicity)
+  let directions ← mkFreshExprMVar directionsType
+  let vector ← mkArrow index (mkConst ``Real)
+  let expected ← withLocalDeclD `a vector fun a => withLocalDeclD `b vector fun b => do
+    let comparison ← withLocalDeclD `i index fun i => do
+      mkForallFVars #[i] (← mkAppM ``Morew.DCP.Monotonicity.ArgumentOrder
+        #[mkApp directions i, mkApp a i, mkApp b i])
+    mkLambdaFVars #[a, b] comparison
+  unless ← isDefEq relation expected do return none
+  let directions ← instantiateMVars directions
+  unless ← Morew.Elab.Evidence.complete directions do return none
+  return some directions
+
+/-- A matched atom and the auxiliary environment required by its evidence. -/
+meta structure MatchedAtom where
+  /-- Complete matched atom application. -/
+  application : Match.Application
+  /-- Environment retained only if composition succeeds. -/
+  environment : Environment
+
+-- A matched application's premises are independent of the composition rule.
+-- Its auxiliary declarations follow it and are retained only on a successful branch.
+/-- Match an atom while retaining its auxiliary environment transactionally. -/
+meta def matchAtom (ctx : Context) (point body : Expr) (selection : AtomSelection) :
+    CheckM (Except Expr.Error MatchedAtom) :=
+  attempt ctx body do
+    let environment ← getEnv
+    try
+      let proofProvider := fun goal => do
+        if ← Expr.depends point goal then return none
+        let some proof ← proveEvidence? ctx goal | return none
+        if ← Expr.depends point proof then return none
+        return some proof
+      let reduce := fun expression => ctx.reduction.reduce point expression false
+      let limit := ctx.session.config.maxSearchSteps
+      let chargeCoordinates := fun n => charge ctx.session .atom n
+      let matched ← liftM (m := MetaM) <| match selection with
+        | .declaration name => Match.declaration name point body proofProvider limit reduce chargeCoordinates
+        | .certificate atom => Match.certificate atom point body proofProvider limit reduce chargeCoordinates
+      match matched with
+      | .ok application => return { application, environment := ← getEnv }
+      | .error error => throwThe Expr.Error error
+    finally
+      setEnv environment
+
+end Check
+
+end Morew.Elab.DCP
