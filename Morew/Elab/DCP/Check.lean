@@ -330,6 +330,7 @@ private meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr
     rangeFacts ctx sources prove use
   let result ← Evidence.proveWithBudget goal (ctx.session.charge .evidence) facts
     ctx.session.evidence.prove? (fun goal => discover #[goal]) (some discover)
+    (remaining? := some ctx.session.remaining)
   match result with
   | .ok proof => return .ok proof
   | .error failure =>

@@ -38,7 +38,7 @@ some branch reached it; successful alternatives still take precedence. -/
 inductive Failure where
   /-- No applicable proof was found. -/
   | unavailable
-  /-- The shared step authority refused further work. -/
+  /-- The available step allowance prevented a branch from completing. -/
   | steps
   /-- An obligation or Lean recursion depth limit was reached. -/
   | depth
@@ -58,6 +58,7 @@ private structure Context where
   facts : Array Expr
   extra : Expr → MetaM (Option Expr)
   charge : MetaM Bool
+  remaining? : Option (MetaM Nat)
   rules : RuleProvider
   ranges : Option RangeProvider
   comparisonSearch : ComparisonSearch := .full
@@ -245,7 +246,7 @@ private structure LinearWork where
   arguments : Array Expr := #[]
   pending : Array (Array LinearTemplate) := #[]
   familyRevision : Nat × Nat := (0, 0)
-  rangeRevision : Option ((Nat × Nat) × Nat) := none
+  rangeRevision : Option (Nat × Nat) := none
 
 private def LinearWork.enqueueProofs (work : LinearWork) : MetaM LinearWork := do
   let mut sources := work.sources
@@ -295,10 +296,11 @@ private def tryLinearArithmetic (goal : Expr) (facts : Array Expr) : SearchM (Op
 
 -- Whole-expression bounds can avoid recursive sign searches for operands.
 private def tryLinearBeforeSignRules (goal : Expr) : MetaM Bool := do
-  let some (_, value) ← signView? goal | return false
+  let some (sign, value) ← signView? goal | return false
   let function := value.getAppFn
   return value.isProj || (value.isApp && (function.isFVar || function.isProj)) ||
-    function.isConstOf ``HAdd.hAdd || function.isConstOf ``HSub.hSub
+    function.isConstOf ``HAdd.hAdd || function.isConstOf ``HSub.hSub ||
+    (function.isConstOf ``Real.sqrt && sign == .positive)
 
 mutual
 
@@ -636,7 +638,7 @@ private partial def continueLinear (goal : Expr) (initial : LinearWork)
     let (result, supplied) ← tryLinearFacts goal supplied
     if let some proof := result then return some proof
     work := { work with facts := supplied }
-    let revision := (work.facts.revision, work.arguments.size)
+    let revision := work.facts.revision
     if work.rangeRevision != some revision then
       work := { work with rangeRevision := some revision }
       if let some proof ← linearWithRanges goal work depth then return some proof
@@ -667,6 +669,10 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
     let typeShape ← whnf type
     if typeShape.isAppOfArity ``Fin 1 then
       if let some dimension ← getNatValue? (← whnf typeShape.getAppArgs[0]!) then
+        if let some remaining := (← read).remaining? then
+          if dimension > (← remaining) then
+            modify fun state => { state with exhausted := true }
+            return none
         -- Charge before allocating each coordinate; the caller owns the allowance.
         if let some proof ← attempt goal do
             let mut values := #[]
@@ -790,7 +796,6 @@ private partial def matchLinearFact (targets : Array Expr) (fact : ScopedFact)
     for endpoint in #[args[args.size - 2]!, args[args.size - 1]!] do
       unless ← spend do return none
       if let some proof ← attemptProof none do
-          unless ← spend do return none
           unless ← withReducible (isDefEq target endpoint) do return none
           completeLinearFact fact #[] known depth then
         return some proof
@@ -931,11 +936,13 @@ end
 
 /-- Prove an obligation using the supplied step authority without a second local
 step counter. Failed alternatives retain their charges. Caller state is preserved,
-and local resource failures are distinguished from unavailable evidence. -/
+and local resource failures are distinguished from unavailable evidence. The optional
+remaining allowance skips finite enumerations that cannot fit in the shared budget. -/
 def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[])
     (extra : Expr → MetaM (Option Expr) := fun _ => pure none)
     (rules : RuleProvider := fun _ _ _ => pure none)
-    (ranges : Option RangeProvider := none) : MetaM (Except Failure Expr) := do
+    (ranges : Option RangeProvider := none)
+    (remaining? : Option (MetaM Nat) := none) : MetaM (Except Failure Expr) := do
   let saved ← saveState
   tryCatchRuntimeEx
     (State.withIsolatedMVars do
@@ -951,7 +958,7 @@ def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[
           else min context.maxHeartbeats localLimit
         withTheReader Core.Context (fun context => { context with maxHeartbeats := limit }) do
           let (proof?, state) ← ((proveCore goal 0).run
-            { facts, extra, charge := spend, rules, ranges }).run {}
+            { facts, extra, charge := spend, remaining?, rules, ranges }).run {}
           let some proof := proof? | return .error <|
             if state.exhausted then .steps else if state.depthLimited then .depth else .unavailable
           let proof ← instantiateMVars proof
@@ -983,7 +990,8 @@ private def proveWithContext? (goal : Expr) (facts : Array Expr)
       unless ← spend do return false
     remaining.set (steps - 1)
     return true
-  return (← proveWithBudget goal charge facts extra rules ranges).toOption
+  return (← proveWithBudget goal charge facts extra rules ranges
+    (some remaining.get)).toOption
 
 /-- Prove a supplied domain or sign obligation using bounded structural rules.
 Facts must be complete proofs; atom ranges must already be lifted to the supplied

@@ -479,8 +479,8 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     let range ← mkProjection parameters[6]! `down
     checkRangeEvidence goal (fun _ _ use => use range)
 
--- Discovering another index gives a range provider a new opportunity without
--- changing the comparison pool; unchanged frontiers do not call it again.
+-- A range continuation already scans deferred indices. Discovering another index
+-- without changing the comparison pool must not rediscover the same ranges.
 run_cmd Lean.Elab.Command.liftTermElabM do
   let statement ← MorewTest.Affine.elaborate (← `(
     fun (u : ℕ → ℝ) (t : ℝ) (_ : u 0 < t) => 0 < t))
@@ -492,8 +492,8 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     let before ← getMCtx
     if (← Evidence.proveWithRanges? goal (ranges := ranges)).isSome then
       throwError "unsupported comparison was proved"
-    unless (← calls.get) == 2 do
-      throwError "range requests did not follow the two distinct index frontiers"
+    unless (← calls.get) == 1 do
+      throwError "unchanged comparison pool rediscovered the same ranges"
     MorewTest.assertExprMVarStateUnchanged before "range frontier retries"
 
 -- A provider's failed request is retried when another range supplies its premise.
@@ -638,6 +638,20 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   unless (← chargeCalls.get) == 1 && (← providerCalls.get) == 0 do
     throwError "external evidence refusal did not stop the search"
   MorewTest.assertExprMVarStateUnchanged before "external DCP evidence budget"
+
+-- An impossible coordinate enumeration preserves enough budget for a supplied rule.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (_ : PLift (∀ i : Fin 100, i.val ≤ 98)) => ∀ i : Fin 100, i.val ≤ 98))
+  lambdaTelescope statement fun parameters goal => do
+    let supplied ← mkProjection parameters[0]! `down
+    let rules : Evidence.RuleProvider := fun target _ use => do
+      if target == goal then use supplied else pure none
+    let before ← getMCtx
+    let some proof ← Evidence.prove? goal (maxSteps := 64) (rules := rules)
+      | throwError "impossible enumeration exhausted the supplied rule's allowance"
+    MorewTest.checkCompleteWithKernel proof "invalid finite evidence fallback"
+    MorewTest.assertExprMVarStateUnchanged before "finite evidence preflight"
 
 -- The shared-budget entry distinguishes failed proof search from resource limits.
 run_cmd Lean.Elab.Command.liftTermElabM do
