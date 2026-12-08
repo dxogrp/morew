@@ -476,6 +476,18 @@ private partial def reifyBody (point expression : Expr) (policy : RecognitionPol
       discard <| reifyBody point argument diagnosticPolicy provider
   reject expression "unsupported function, coercion, or nonlinear operation"
 
+private structure PreparationProbe where
+  result : Except Expr.Error Expr
+  requested : Bool
+
+-- Run the full probe; requesting preparation does not stop recognition or diagnostics.
+private def probePreparation (point body : Expr) (policy : ReductionPolicy)
+    (provider : EvidenceProvider) : MetaM PreparationProbe := do
+  let requested ← IO.mkRef false
+  let result ← State.withIsolatedMVars <| (reifyBody point body
+    { toReductionPolicy := policy, preparationRequested? := some requested } provider).run
+  return { result, requested := ← requested.get }
+
 private def reifyCore (source : Expr) (policy : ReductionPolicy) (provider : EvidenceProvider)
     (original? : Option Expr := none) : ReifyM AffineResult := do
   let source ← instantiateMVars source
@@ -502,12 +514,9 @@ private def reifyCore (source : Expr) (policy : ReductionPolicy) (provider : Evi
       if supported then
         return ← reifyBody point body { toReductionPolicy := policy } provider
       let some prepare := policy.prepare? | reject source m!"unsupported decision space {domain}"
-      -- Probe the affine shape without unfolding; diagnostic operands cannot request preparation.
-      let requested ← IO.mkRef false
-      let trial ← liftM (m := MetaM) <| State.withIsolatedMVars <| (reifyBody point body
-        { toReductionPolicy := policy, preparationRequested? := some requested } provider).run
-      if let .error error := trial then
-        unless ← requested.get do throwThe Expr.Error error
+      let probe ← probePreparation point body policy provider
+      if let .error error := probe.result then
+        unless probe.requested do throwThe Expr.Error error
       let prepared ← prepare point body policy.expansionDepth
       let preparedSource ← mkLambdaFVars #[point] prepared
       let instances ← policy.finiteInstances preparedSource
