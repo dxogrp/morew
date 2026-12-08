@@ -23,6 +23,8 @@ structure Guard where
   included : Expr
   /-- Presentation label retained in diagnostics. -/
   label : Name
+  /-- Original named predicate, before structural decomposition. -/
+  source : Expr := predicate
   /-- An explicit constraint certificate supplies this guard after its domain is admitted. -/
   manual? : Option Nat := none
   /-- Structural guards of a manually certified row are optional. -/
@@ -146,10 +148,10 @@ def infer (session : AnalysisSession) (input feasible : Expr)
   for index in [:guards.size] do
     if guards[index]!.required && checked[index]!.isNone then
       let guard := guards[index]!
-      let error := errors[index]!.getD {
-        expression := guard.predicate, reason := m!"no constraint derivation was found" }
-      return .error { error with
-        reason := ← addMessageContext m!"constraint `{guard.label}`: {error.reason}" }
+      let reason := (errors[index]!.map (·.reason)).getD m!"no constraint derivation was found"
+      return .error {
+        expression := guard.source
+        reason := ← addMessageContext m!"constraint `{guard.label}` ({guard.source}): {reason}" }
   let restricted ← checked.mapM fun cached => cached.mapM fun cached => do
     mkAppM ``Morew.DCP.ConstraintDerivation.restrict
       #[cached.proof, ← subsetAt domains cached.stage, current.convexity]

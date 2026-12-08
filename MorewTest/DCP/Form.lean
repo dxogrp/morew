@@ -45,7 +45,8 @@ private meta def requireForm (presentation : Elab.Reformulation.PresentationStat
     throwError "expected DCP form: {error.reason}"
   checkCompleteWithKernel form "incomplete DCP form"
   let canonical ← presentation.canonicalProblem
-  unless ← isDefEq (← inferType form) (← mkAppM ``Morew.DCP.Form #[canonical]) do
+  let type ← whnf (← inferType form)
+  unless type.isAppOfArity ``Morew.DCP.Form 5 && (← isDefEq type.getAppArgs.back! canonical) do
     throwError "form assembly changed the complete current problem"
   return form
 
@@ -110,6 +111,9 @@ def minLogForm := dcp_form_for%
 def strictLogForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => 0 < x⟩)
 
+def reversedMarginLogForm := max_dcp_form_for%
+  (show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => x ≥ 1⟩)
+
 def equalityLogForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => x = 1⟩)
 
@@ -137,11 +141,26 @@ example (x : Fin 2 → ℝ) :
 def supportedLogForm (n : Nat) (s : Finset (Fin n)) := max_dcp_form_for%
   (show Problem (Fin n → ℝ) (OrderDual ℝ) from
     ⟨fun x => ∑ i ∈ s, Real.log (x i),
-      fun x => let support := s; ∀ i ∈ support, 1 ≤ x i ∧ 0 ≤ Real.log (x i)⟩)
+      fun x => ∀ i, let support := s; i ∈ support → 1 ≤ x i ∧ 0 ≤ Real.log (x i)⟩)
 
 def abstractFamilyForm (ι : Type) [Fintype ι] := max_dcp_form_for%
   (show Problem (ι → ℝ) (OrderDual ℝ) from
     ⟨fun x => ∑ i, Real.log (x i), fun x => ∀ i, 1 ≤ x i⟩)
+
+def pointwiseEqualityLogForm := max_dcp_form_for%
+  (show Problem (Fin 2 → ℝ) (OrderDual ℝ) from
+    ⟨fun x => ∑ i, Real.log (x i), fun x => x = fun _ => 1⟩)
+
+example (x : Fin 2 → ℝ) :
+    (pointwiseEqualityLogForm.data.rows (0 : Fin 1)).predicate x ↔ x = fun _ => 1 := Iff.rfl
+
+def finiteTransitiveLogForm := max_dcp_form_for%
+  (show Problem ((Fin 2 → ℝ) × ℝ) (OrderDual ℝ) from
+    ⟨fun x => Real.log x.2, fun x => (∀ i, 1 ≤ x.1 i) ∧ x.1 0 ≤ x.2⟩)
+
+def fixedCoordinatesLogForm := max_dcp_form_for%
+  (show Problem (Fin 2 → ℝ) (OrderDual ℝ) from
+    ⟨fun x => Real.log (x 0), fun x => ∀ i, ![1, 2] i ≤ x i⟩)
 
 def emptyFamilyForm := dcp_form_for%
   (show Problem ℝ ℝ from
@@ -155,6 +174,13 @@ def iterativeForm := max_dcp_form_for%
 def reorderedIterativeForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from
     ⟨fun x => Real.log (Real.sqrt x), fun x => 0 ≤ x ∧ 1 ≤ Real.sqrt x⟩)
+
+def intervalGuardForm := max_dcp_form_for%
+  (show Problem ℝ (OrderDual ℝ) from
+    ⟨Real.sqrt, fun x => x ∈ Set.Icc 1 (Real.sqrt x + 1)⟩)
+
+example (x : ℝ) : (intervalGuardForm.data.rows (0 : Fin 1)).predicate x ↔
+    x ∈ Set.Icc 1 (Real.sqrt x + 1) := Iff.rfl
 
 -- Nonlinear guards and atom ranges can establish a later expression's domain.
 def rangeForm := max_dcp_form_for%
@@ -209,6 +235,13 @@ example : emptyForm.data.toProblem = unrestrictedProblem := emptyForm.represents
 def abstractSpaceForm (X : Type) [AddCommGroup X] [Module ℝ X] [FiniteDimensional ℝ X] :=
   dcp_form_rows% (show Problem X ℝ from ⟨fun _ => 0, fun _ => True⟩) using []
 
+def DecisionAlias (n : ℕ) := Fin n → ℝ
+
+def aliasForm (n : ℕ) :=
+  dcp_form_rows% (show Problem (DecisionAlias n) ℝ from ⟨fun _ => 0, fun _ => True⟩) using []
+
+example (n : ℕ) : (aliasForm n).data.rowCount = 0 := rfl
+
 -- Feasibility alone does not establish a circular guard or make an open set convex.
 run_elab do
   for term in #[
@@ -221,6 +254,14 @@ run_elab do
   assertFailure (← `(fun s : Finset (Fin 2) =>
     show Problem (Fin 2 → ℝ) (OrderDual ℝ) from
       ⟨fun x => Real.log (x 0), fun x => ∀ i ∈ s, 1 ≤ x i⟩)) .maximize 1
+
+run_elab do
+  let source ← Affine.elaborate (← `(show Problem ℝ ℝ from ⟨id, fun x => x ≠ 0⟩))
+  let presentation ← presentationFor source
+  let .error error ← buildForm presentation
+    | throwError "unsupported row was certified"
+  unless ← isDefEq error.expression presentation.constraints[0]!.predicate do
+    throwError "constraint failure did not identify its source predicate"
 
 private def hiddenBound (x : ℝ) : Prop := 1 ≤ x
 

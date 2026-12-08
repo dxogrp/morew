@@ -46,19 +46,45 @@ private meta structure Block where
   start : Nat
   manualGuard? : Option Nat := none
 
+private meta abbrev FormM := ExceptT Expr.Error MetaM
+
+private meta def constraintDescription (entry : ConstraintEntry) : MessageData :=
+  m!"constraint `{entry.name}` ({entry.predicate})"
+
+private meta def checkAt {α : Type} (expression : Expr) (description : MessageData)
+    (action : MetaM α) : FormM α :=
+  ExceptT.mk do
+    try return .ok (← action)
+    catch error =>
+      if error.isInterrupt || error.isMaxRecDepth || error.isMaxHeartbeat then throw error
+      return .error {
+        expression
+        reason := ← addMessageContext m!"{description}: {error.toMessageData}" }
+
+private meta def inConstraint {α : Type} (entry : ConstraintEntry) (action : MetaM α) : FormM α :=
+  checkAt entry.predicate (constraintDescription entry) action
+
+private meta def withInstances (name : Name) (instances : List Expr)
+    (action : FormM Expr) : FormM Expr := do
+  match instances with
+  | [] => instantiateMVars (← action)
+  | inst :: rest =>
+    mapLetDeclZeta name (← inferType inst) inst fun _ =>
+      withInstances name rest action
+
 private meta def checkManual (input source certificate : Expr) (kind : Name)
     (label : MessageData) : MetaM Domain.Manual := do
   unless ← Morew.Elab.Evidence.complete certificate do
-    throwError "{label}: explicit certificate contains unresolved terms or placeholders"
+    throwError "explicit certificate contains unresolved terms or placeholders"
   let expected ← mkAppM kind #[source]
   unless ← isDefEq (← inferType certificate) expected do
-    throwError "{label}: explicit certificate does not match the exact source, objective sense, or decision algebra; expected {expected}"
+    throwError "explicit certificate does not match the exact source, objective sense, or decision algebra; expected {expected}"
   checkWithKernel certificate
   let domain ← mkAppM (kind ++ `domain) #[certificate]
   let convexity ← mkAppM (kind ++ `domain_convex) #[certificate]
   let derivation ← mkAppM (kind ++ `derivation) #[certificate]
   unless ← isDefEq (← inferType domain) (← mkAppM ``Set #[input]) do
-    throwError "{label}: explicit domain has the wrong decision space"
+    throwError "explicit domain has the wrong decision space"
   return { domain := { domain, convexity }, derivation, source, label }
 
 private meta def assembleRows (input domain : Expr) (predicates proofs : Array Expr) :
@@ -85,7 +111,7 @@ private meta def assembleRows (input domain : Expr) (predicates proofs : Array E
     return (table, ← mkLambdaFVars #[point] proof)
 
 private meta def buildWithAlgebra (presentation : PresentationState)
-    (manual : ManualCertificates) (session : AnalysisSession) (canonical : Expr) : MetaM Expr := do
+    (manual : ManualCertificates) (session : AnalysisSession) (canonical : Expr) : FormM Expr := do
   let input := presentation.domainType
   let feasible ← mkAppM ``Morew.Problem.feasible #[canonical]
   let mut manuals : Array Domain.Manual := #[]
@@ -93,24 +119,29 @@ private meta def buildWithAlgebra (presentation : PresentationState)
     let kind := match presentation.sense with
       | .minimize => ``Morew.DCP.CertifiedMin
       | .maximize => ``Morew.DCP.CertifiedMax
-    manuals := manuals.push (← checkManual input presentation.objective certificate kind m!"objective")
+    let checked ← checkAt presentation.objective m!"objective" <|
+      checkManual input presentation.objective certificate kind m!"objective"
+    manuals := manuals.push checked
   let mut manualIndices := #[]
   -- Validate every explicit certificate before inference starts.
   for index in [:presentation.constraints.size] do
     let entry := presentation.constraints[index]!
     if let some certificate := (manual.constraints[index]?).getD none then
       manualIndices := manualIndices.push (some manuals.size)
-      manuals := manuals.push (← checkManual input entry.predicate certificate
-        ``Morew.DCP.CertifiedConstraint m!"constraint `{entry.name}`")
+      let checked ← inConstraint entry <|
+        checkManual input entry.predicate certificate ``Morew.DCP.CertifiedConstraint
+          (constraintDescription entry)
+      manuals := manuals.push checked
     else manualIndices := manualIndices.push none
   let mut guards : Array Domain.Guard := #[]
   let mut blocks : Array Block := #[]
   for index in [:presentation.constraints.size] do
     let entry := presentation.constraints[index]!
-    let decomposition ← match ← session.decomposeConstraint entry.predicate with
+    let decomposition ← inConstraint entry do
+      match ← session.decomposeConstraint entry.predicate with
       | .ok result => pure result
-      | .error error => throwError "constraint `{entry.name}`: {error.reason}"
-    let projections ← withLocalDeclD `point input fun point =>
+      | .error error => throwError error.reason
+    let projections ← inConstraint entry <| withLocalDeclD `point input fun point =>
       withLocalDeclD `feasible (mkApp feasible point) fun hypothesis => do
         let originals ← Decomposition.conjunctionParts presentation.constraints.size hypothesis
         let split ← mkAppM ``Iff.mp #[mkApp decomposition.equivalence point, originals[index]!]
@@ -119,22 +150,20 @@ private meta def buildWithAlgebra (presentation : PresentationState)
     let start := guards.size
     for (predicate, included) in decomposition.predicates.zip projections do
       guards := guards.push {
-        predicate, included, label := entry.name
+        predicate, included, label := entry.name, source := entry.predicate
         required := manualIndices[index]!.isNone }
     let mut manualGuard? := none
     if let some manualIndex := manualIndices[index]! then
-      let included ← withLocalDeclD `point input fun point =>
+      let included ← inConstraint entry <| withLocalDeclD `point input fun point =>
         withLocalDeclD `feasible (mkApp feasible point) fun hypothesis => do
           let originals ← Decomposition.conjunctionParts presentation.constraints.size hypothesis
           mkLambdaFVars #[point, hypothesis] originals[index]!
       manualGuard? := some guards.size
       guards := guards.push {
-        predicate := entry.predicate, included
+        predicate := entry.predicate, included, source := entry.predicate
         label := entry.name, manual? := some manualIndex }
     blocks := blocks.push { decomposition, start, manualGuard? }
-  let inferred ← match ← Domain.infer session input feasible guards manuals with
-    | .ok result => pure result
-    | .error error => throwError error.reason
+  let inferred ← ExceptT.mk (Domain.infer session input feasible guards manuals)
   let mut rows := #[]
   for block in blocks do
     if let some index := block.manualGuard? then
@@ -157,9 +186,10 @@ private meta def buildWithAlgebra (presentation : PresentationState)
       let curvature := match presentation.sense with
         | .minimize => Morew.DCP.Curvature.convex
         | .maximize => Morew.DCP.Curvature.concave
-      match ← session.derive presentation.objective inferred.domain curvature with
-      | .ok result => pure result
-      | .error error => throwError "objective: {error.reason}"
+      checkAt presentation.objective m!"objective" do
+        match ← session.derive presentation.objective inferred.domain curvature with
+        | .ok result => pure result
+        | .error error => throwError error.reason
   let (table, feasibleIff) ← assembleRows input inferred.domain.domain
     (presentation.constraints.map (·.predicate)) rows
   let sense := mkConst <| match presentation.sense with
@@ -179,35 +209,52 @@ private meta def buildWithAlgebra (presentation : PresentationState)
 
 private meta def buildFormCore (presentation : PresentationState)
     (manual : ManualCertificates) (config? : Option Config) (evidence : EvidenceProvider) :
-    MetaM Expr := do
+    FormM Expr := do
   for expression in #[presentation.domainType, presentation.valueType, presentation.objective] ++
-      presentation.binders.map (·.type) ++ presentation.constraints.map (·.predicate) do
+      presentation.binders.map (·.type) do
     unless ← Morew.Elab.Evidence.complete expression do
       throwError "typed presentation contains unresolved terms or proof placeholders"
   unless manual.constraints.isEmpty || manual.constraints.size == presentation.constraints.size do
     throwError "explicit constraint certificate count does not match the typed presentation"
   unless ← isDefEq presentation.valueType q(ℝ) do
     throwError "DCP forms require a real-valued objective"
+  let predicateType ← mkArrow presentation.domainType q(Prop)
+  for entry in presentation.constraints do
+    inConstraint entry do
+      unless ← Morew.Elab.Evidence.complete entry.predicate do
+        throwError "typed predicate contains unresolved terms or proof placeholders"
+      let type ← inferType entry.predicate
+      unless ← isDefEq type predicateType do
+        throwError "predicate has type{indentExpr type}\nbut expected{indentExpr predicateType}"
   let canonical ← presentation.canonicalProblem
   let session ← AnalysisSession.create config? evidence
   let sources := #[presentation.objective] ++ presentation.constraints.map (·.predicate)
-  let instances := (← sources.flatMapM Expr.sourceFiniteInstancesSyntax).toList.eraseDups
-  State.withInstances `_dcpFinite instances do
+  let instances := (← sources.flatMapM (m := MetaM) Expr.sourceFiniteInstancesSyntax).toList.eraseDups
+  withInstances `_dcpFinite instances do
     -- Choose once. Failure inside form construction must not select different algebra.
-    let dataType ← try
-        Cone.Space.withCanonicalDomain presentation.domainType <|
+    let (dataType, structuralDomain?) ← try
+        let dataType ← Cone.Space.withCanonicalDomain presentation.domainType <|
           mkAppOptM ``Morew.DCP.Data #[some presentation.domainType, none, none, none]
+        pure (dataType, some (← Cone.Space.structuralDomain presentation.domainType))
       catch error =>
         if error.isInterrupt || error.isMaxRecDepth || error.isMaxHeartbeat then throw error
-        mkAppOptM ``Morew.DCP.Data #[some presentation.domainType, none, none, none]
+        pure (← mkAppOptM ``Morew.DCP.Data #[some presentation.domainType, none, none, none], none)
     let dataType ← whnf dataType
     unless dataType.isAppOfArity ``Morew.DCP.Data 4 do
       throwError "could not recover the selected finite-dimensional decision algebra"
     let args := dataType.getAppArgs
-    State.withInstances `_dcpFormAlgebra
+    let form ← withInstances `_dcpFormAlgebra
       [q(inferInstance : AddCommGroup ℝ), q(inferInstance : Module ℝ ℝ),
         args[1]!, args[2]!, args[3]!] <|
       buildWithAlgebra presentation manual session canonical
+    -- Expose native decision aliases for instance synthesis when projecting stored forms.
+    let some input := structuralDomain? | return form
+    if input == presentation.domainType then return form
+    let publicType ← mkAppOptM ``Morew.DCP.Form
+      #[some input, some args[1]!, some args[2]!, some args[3]!, some canonical]
+    let form ← mkAppOptM ``id #[some publicType, some form]
+    checkWithKernel form
+    return form
 
 /-- Build a kernel-checked DCP form without changing the original objective or feasibility.
 All retries share one analysis budget. Explicit evidence must match the exact source,
@@ -216,7 +263,9 @@ meta def buildForm (presentation : PresentationState) (manual : ManualCertificat
     (config? : Option Config := none) (evidence : EvidenceProvider := {}) :
     MetaM (Except Expr.Error Expr) :=
   State.withIsolatedMVars do
-    try return .ok (← buildFormCore presentation manual config? evidence)
+    try
+      return (← (buildFormCore presentation manual config? evidence).run).mapError fun error =>
+        { error with reason := m!"DCP form: {error.reason}" }
     catch error =>
       if error.isInterrupt || error.isMaxRecDepth || error.isMaxHeartbeat then throw error
       return .error {
