@@ -18,6 +18,13 @@ namespace Morew.Elab.DCP
 open Lean Lean.Meta Qq
 open Morew.DCP (Curvature)
 
+/-- Explicit selection applies at the root; arguments are checked automatically. -/
+meta inductive AtomSelection where
+  /-- Instantiate the named atom, whether registered or not. -/
+  | declaration (name : Name)
+  /-- Use a complete, fully applied atom expression. -/
+  | certificate (atom : Expr)
+
 /-- The caller supplies the evaluation domain and its convexity proof. -/
 meta structure DomainContext where
   /-- The fixed evaluation set in the source decision space. -/

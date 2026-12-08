@@ -57,8 +57,10 @@ public import Morew.Elab.Conic.Objective
 public import Morew.Elab.Conic.Terminal
 public import Morew.Elab.DCP.Atoms
 public import Morew.Elab.DCP.Check
+public import Morew.Elab.DCP.Check.Context
+public import Morew.Elab.DCP.Check.Session
+public import Morew.Elab.DCP.Check.Support
 public import Morew.Elab.DCP.Constraint
-public import Morew.Elab.DCP.Context
 public import Morew.Elab.DCP.Domain
 public import Morew.Elab.DCP.Evidence
 public import Morew.Elab.DCP.Evidence.Comparison
@@ -116,6 +118,8 @@ public import Morew.Elab.Reformulation.State
 public import Morew.Elab.Reformulation.Step
 public import Morew.Elab.Reformulation.Syntax
 public import Morew.Elab.Reformulation.View
+public import Morew.Elab.Reformulation.View.Normalization
+public import Morew.Elab.Reformulation.View.Rendering
 public import Morew.Elab.Rewrite.Comparison
 public import Morew.Elab.Rewrite.Decomposition
 public import Morew.Elab.Rewrite.Match
