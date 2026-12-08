@@ -63,6 +63,8 @@ The caller supplies accounting and may retain consumed resources across failed a
   unfold? : Option (Expr → Expr → Nat → MetaM (Option Expr)) := none
   /-- Open a helper and select the source reductions for its expanded subtree. -/
   unfoldScoped? : Option (Expr → Expr → Nat → MetaM (Option (Expr × SourceReduction))) := none
+  /-- Inspect operands of unsupported operations for a more specific diagnostic. -/
+  diagnoseOperands : Bool := true
   /-- Lexical helper depth inherited from the caller; native operations do not increase it. -/
   expansionDepth : Nat := 0
   /-- Prepare a body for finite-instance discovery when direct recognition requests it.
@@ -480,11 +482,12 @@ private partial def reifyBody (point expression : Expr) (policy : RecognitionPol
       return ← construct point expression ``Morew.Affine.Certified.eval #[vectorMap, index]
   if let some certificate ← expand expression id then return certificate
   -- Diagnose inner operands without spending helper resources on an unsupported outer operation.
-  let diagnosticPolicy := { policy with
-    unfold? := none, unfoldScoped? := none, preparationRequested? := none }
-  for argument in args do
-    if (← Expr.depends point argument) && (← Expr.isSupportedSpace (← inferType argument)) then
-      discard <| reifyBody point argument diagnosticPolicy provider
+  if policy.diagnoseOperands then
+    let diagnosticPolicy := { policy with
+      unfold? := none, unfoldScoped? := none, preparationRequested? := none }
+    for argument in args do
+      if (← Expr.depends point argument) && (← Expr.isSupportedSpace (← inferType argument)) then
+        discard <| reifyBody point argument diagnosticPolicy provider
   reject expression "unsupported function, coercion, or nonlinear operation"
 
 private structure PreparationProbe where

@@ -534,4 +534,55 @@ run_elab do
   let source ← MorewTest.elaborateUnchecked (← `(fun x : ℝ => (_ : ℝ) * x ^ 2))
   check source (← univDomain source) .convex false
 
+private def rangeProbe (_parameter _x : ℝ) : ℝ := 1
+
+@[morew_dcp] private def aPremisedRange (a : ℝ) (_ha : 0 < a) :
+    Morew.DCP.Atom Set.univ .constant (rangeProbe a) where
+  sound := Morew.DCP.Curvature.Holds.const .constant convex_univ 1
+  ranges := [{
+    target := Set.Ici 0
+    sound := fun _ _ => by
+      change (0 : ℝ) ≤ 1
+      exact zero_le_one }]
+
+@[morew_dcp] private def zStrictRange (a : ℝ) :
+    Morew.DCP.Atom Set.univ .constant (rangeProbe a) where
+  sound := Morew.DCP.Curvature.Holds.const .constant convex_univ 1
+  ranges := [{
+    target := Set.Ioi 0
+    sound := fun _ _ => by
+      change (0 : ℝ) < 1
+      exact zero_lt_one }]
+
+section
+attribute [local irreducible] rangeProbe
+
+-- A declined range cannot leave auxiliary declarations when a later range closes the goal.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun (a x : ℝ) (_ : PLift (0 < a)) =>
+    0 < rangeProbe a x))
+  let domain ← univDomain source
+  lambdaTelescope source fun parameters goal => do
+    let names ← IO.mkRef (#[] : Array Name)
+    let evidence : EvidenceProvider := { prove? := fun condition => do
+      let premise ← mkProjection parameters[2]! `down
+      unless ← isDefEq condition (← inferType premise) do return none
+      let closed ← mkLambdaFVars parameters premise
+      let name ← mkAuxLemma [] (← inferType closed) closed (cache := false)
+      names.modify (·.push name)
+      return some (mkAppN (Lean.mkConst name) parameters) }
+    let session ← AnalysisSession.create (evidence := evidence)
+    let before ← getMCtx
+    let some proof ← session.prove domain goal | throwError "the strict range did not close the goal"
+    MorewTest.checkCompleteWithKernel proof "incomplete strict range proof"
+    unless ← isDefEq (← inferType proof) goal do throwError "incorrect strict range proof"
+    MorewTest.assertExprMVarStateUnchanged before "DCP range alternatives"
+    let created ← names.get
+    unless !created.isEmpty do throwError "the earlier range did not request its premise"
+    for name in created do
+      if (← getEnv).contains name then
+        throwError "a declined range retained an auxiliary declaration"
+
+end
+
 end MorewTest.DCP.StateLimits

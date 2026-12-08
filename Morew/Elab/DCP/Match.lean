@@ -92,7 +92,8 @@ private partial def matchValue (reduceSource : Expr → MetaM Expr)
     else unless expected == actual do
       throwError "atom expression does not match {actual}"
 
-private def coordinateTemplate (function inputType : Expr) (maxCoordinates : Nat) :
+private def coordinateTemplate (function inputType : Expr) (maxCoordinates : Nat)
+    (chargeCoordinates : Nat → MetaM Bool) :
     MetaM (Expr × Expr) := do
   let type ← whnf inputType
   let .forallE _ indexType scalar _ := type
@@ -106,6 +107,8 @@ private def coordinateTemplate (function inputType : Expr) (maxCoordinates : Nat
     | throwError "coordinate atom inputs require a literal Fin dimension"
   if dimension > maxCoordinates then
     throwError "atom coordinate count exceeds the search budget (limit {maxCoordinates})"
+  unless ← chargeCoordinates dimension do
+    throwError "atom coordinate count exceeds the remaining search budget"
   let coordinates ← (List.range dimension).toArray.mapM fun _ =>
     mkFreshExprMVar (mkConst ``Real)
   let template ← withLocalDeclD `input inputType fun input => do
@@ -156,7 +159,8 @@ private def readCurvature (expression : Expr) : MetaM Morew.DCP.Curvature := do
   throwError "the atom curvature is unresolved"
 
 private def attempt (original point body : Expr) (prove? : Prove)
-    (coordinates : Bool) (maxCoordinates : Nat) (reduceSource : Expr → MetaM Expr) :
+    (coordinates : Bool) (maxCoordinates : Nat) (reduceSource : Expr → MetaM Expr)
+    (chargeCoordinates : Nat → MetaM Bool) :
     MetaM Application := do
   if (← Expr.hasUnresolvedStrict body) || (← Morew.Elab.Evidence.hasPlaceholders body) then
     throwError "the source expression contains unresolved terms or proof placeholders"
@@ -164,7 +168,7 @@ private def attempt (original point body : Expr) (prove? : Prove)
   let atom := mkAppN original parameters
   let (inputType, _, _, function) ← Registry.atom type
   let (template, argument) ← if coordinates then
-      coordinateTemplate function inputType maxCoordinates
+      coordinateTemplate function inputType maxCoordinates chargeCoordinates
     else do
       let argument ← mkFreshExprMVar inputType
       pure (mkApp function argument, argument)
@@ -189,18 +193,19 @@ private def attempt (original point body : Expr) (prove? : Prove)
   return { atom, argument, inputType, domain, function, curvature := ← readCurvature curvature }
 
 private def checked (prepare : MetaM Expr) (point body : Expr) (prove? : Prove)
-    (maxCoordinates : Nat) (reduceSource : Expr → MetaM Expr) :
+    (maxCoordinates : Nat) (reduceSource : Expr → MetaM Expr)
+    (chargeCoordinates : Nat → MetaM Bool) :
     MetaM (Except Expr.Error Application) :=
   State.withIsolatedMVars do
     let saved ← saveState
     try
-      return .ok (← attempt (← prepare) point body prove? false maxCoordinates reduceSource)
+      return .ok (← attempt (← prepare) point body prove? false maxCoordinates reduceSource chargeCoordinates)
     catch first =>
       if first.isInterrupt || first.isMaxRecDepth || first.isMaxHeartbeat then throw first
       saved.restore
       setEnv saved.core.env
       try
-        return .ok (← attempt (← prepare) point body prove? true maxCoordinates reduceSource)
+        return .ok (← attempt (← prepare) point body prove? true maxCoordinates reduceSource chargeCoordinates)
       catch second =>
         if second.isInterrupt || second.isMaxRecDepth || second.isMaxHeartbeat then throw second
         return .error {
@@ -209,24 +214,28 @@ private def checked (prepare : MetaM Expr) (point body : Expr) (prove? : Prove)
 
 /-- Match a complete atom certificate, without registry fallback. Coordinate
 templates allocate at most `maxCoordinates` input holes. Source normalization uses
-`reduceSource`; captured operands retain their original syntax. -/
+`reduceSource`; captured operands retain their original syntax. The optional
+`chargeCoordinates` enforces the caller's remaining budget before allocation. -/
 def certificate (atom point body : Expr) (prove? : Prove) (maxCoordinates : Nat := 4096)
     (reduceSource : Expr → MetaM Expr := fun expression =>
-      Morew.Elab.Rewrite.Registry.structural expression) :
+      Morew.Elab.Rewrite.Registry.structural expression)
+    (chargeCoordinates : Nat → MetaM Bool := fun _ => pure true) :
     MetaM (Except Expr.Error Application) :=
   checked (do
     if (← Expr.hasUnresolvedStrict atom) || (← Morew.Elab.Evidence.hasPlaceholders atom) then
       throwError "the supplied atom certificate contains unresolved terms or proof placeholders"
     let _ ← Registry.atom (← inferType atom)
-    pure atom) point body prove? maxCoordinates reduceSource
+    pure atom) point body prove? maxCoordinates reduceSource chargeCoordinates
 
 /-- Instantiate exactly the selected declaration, registered or otherwise.
 Coordinate templates allocate at most `maxCoordinates` input holes. Source normalization
-uses `reduceSource`; captured operands retain their original syntax. -/
+uses `reduceSource`; captured operands retain their original syntax. The optional
+`chargeCoordinates` enforces the caller's remaining budget before allocation. -/
 def declaration (name : Name) (point body : Expr) (prove? : Prove) (maxCoordinates : Nat := 4096)
     (reduceSource : Expr → MetaM Expr := fun expression =>
-      Morew.Elab.Rewrite.Registry.structural expression) :
+      Morew.Elab.Rewrite.Registry.structural expression)
+    (chargeCoordinates : Nat → MetaM Bool := fun _ => pure true) :
     MetaM (Except Expr.Error Application) :=
-  checked (mkConstWithFreshMVarLevels name) point body prove? maxCoordinates reduceSource
+  checked (mkConstWithFreshMVarLevels name) point body prove? maxCoordinates reduceSource chargeCoordinates
 
 end Morew.Elab.DCP.Match

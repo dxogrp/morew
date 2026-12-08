@@ -229,6 +229,23 @@ run_elab do
         (selection? := some (.declaration ``lowerBoundedScaleAtom))
       check source domain .convex success (some { maxExpansionDepth := 0 })
 
+-- Retrying with constant inputs reuses the already matched atom and its premise.
+run_elab do
+  let term ← MorewTest.Affine.elaborate (←
+    `(fun (a : ℝ) (_ : PLift (1 ≤ a)) => fun _ : ℝ => lowerBoundedScale a 3))
+  lambdaBoundedTelescope term 2 fun parameters source => do
+    let witness ← mkProjection parameters[1]! `down
+    let premise ← inferType witness
+    let requests ← IO.mkRef (0 : Nat)
+    let evidence : Morew.Elab.DCP.EvidenceProvider := { prove? := fun goal => do
+      unless ← isDefEq goal premise do return none
+      requests.modify (· + 1)
+      return some witness }
+    check source (← univDomain source) .constant (evidence := evidence)
+      (selection? := some (.declaration ``lowerBoundedScaleAtom))
+    unless (← requests.get) == 1 do
+      throwError "constant-input search repeated the atom premise"
+
 run_elab do
   withoutExpansion (← `(fun x : ℝ => rise (x ^ 2))) .convex
   withoutExpansion (← `(fun x : ℝ => fall (-(x ^ 2)))) .convex
@@ -489,6 +506,54 @@ run_elab do
   -- Output ranges cannot establish their own missing input-domain premise.
   withoutExpansion (← `(fun x : ℝ => Real.log (positiveCap x))) .concave false
   withoutExpansion (← `(fun x : ℝ => Real.sqrt (positiveCap x))) .concave false
+
+private def expWithRanges (count : Nat) : Atom Set.univ .convex Real.exp where
+  sound := convexOn_exp
+  ranges := List.replicate count { target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }
+
+-- A standalone certificate has no consumer for its optional output ranges.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => Real.exp x))
+  let domain ← univDomain source
+  let atom ← mkAppM ``expWithRanges #[mkNatLit 128]
+  check source domain .convex true (some { maxSearchSteps := 24 })
+    (selection? := some (.certificate atom))
+
+-- Repeated native subexpressions share their successful curvature check.
+run_elab do
+  let source ← withLocalDeclD `x (mkConst ``Real) fun x => do
+    let term := mkApp (mkConst ``Real.exp) x
+    let mut body := term
+    for _ in [:7] do body ← mkAppM ``HAdd.hAdd #[body, term]
+    mkLambdaFVars #[x] body
+  check source (← univDomain source) .convex true
+    (some { maxExpansionDepth := 0, maxSearchSteps := 17 })
+
+-- Successful monotone composition does not retry each nested child as affine.
+run_elab do
+  let source ← withLocalDeclD `x (mkConst ``Real) fun x => do
+    let mut body := x
+    for _ in [:12] do body := mkApp (mkConst ``Real.exp) body
+    mkLambdaFVars #[x] body
+  check source (← univDomain source) .convex true
+    (some { maxExpansionDepth := 0, maxSearchSteps := 25 })
+
+-- Without new range facts, changing the composition rule cannot prove the same
+-- missing domain obligation, including when a child's range list is empty.
+run_elab do
+  for (term, goal) in #[
+      (← `(fun x : ℝ => Real.log x), ← `(Set.MapsTo (fun x : ℝ => x) Set.univ (Set.Ioi 0))),
+      (← `(fun x : ℝ => Real.log (twice x)), ← `(Set.MapsTo twice Set.univ (Set.Ioi 0)))] do
+    let expression ← MorewTest.Affine.elaborate term
+    let mapsTo ← MorewTest.Affine.elaborate goal
+    let requests ← IO.mkRef (0 : Nat)
+    let evidence : Morew.Elab.DCP.EvidenceProvider := { prove? := fun goal => do
+      if goal.isAppOf ``Set.MapsTo && (← isDefEq goal mapsTo) then requests.modify (· + 1)
+      return none }
+    check expression (← univDomain expression) .concave false
+      (some { maxExpansionDepth := 0 }) evidence
+    unless (← requests.get) == 1 do
+      throwError "domain search repeated the same obligation without new range facts"
 
 private def boundaryEntropy (x : ℝ) : ℝ := Real.negMulLog x
 

@@ -4,7 +4,7 @@ SPDX-License-Identifier: Apache-2.0
 -/
 module
 
-import MorewTest.ElabSupport
+import MorewTest.DCP.CheckSupport
 import MorewTest.DCP.Registry.Source
 import Morew.Elab.DCP.Match
 import Morew.DCP.Atoms
@@ -90,6 +90,79 @@ run_elab do
   selectedAdd #[]
   selected #[``shifted]
 
+private noncomputable def arityExp (x : ℝ) (tag : Nat) : if tag = 0 then ℝ else ℝ → ℝ :=
+  if h : tag = 0 then by simpa [h] using Real.exp x
+  else by simpa [h] using (fun _ : ℝ => Real.exp x)
+
+open Morew Morew.DCP
+
+@[morew_dcp] private noncomputable def shortArity :
+    Atom Set.univ .convex (fun x : ℝ => arityExp x 0) where
+  sound := by simpa [Curvature.Holds, arityExp] using convexOn_exp
+
+@[morew_dcp] private noncomputable def longArityOne (a : ℝ) :
+    Atom Set.univ .convex (fun x : ℝ => arityExp x 1 a) where
+  sound := by simpa [Curvature.Holds, arityExp] using convexOn_exp
+
+@[morew_dcp] private noncomputable def longArityTwo (a : ℝ) :
+    Atom Set.univ .convex (fun x : ℝ => arityExp x 2 a) where
+  sound := by simpa [Curvature.Holds, arityExp] using convexOn_exp
+
+private def flatAtomFunction (_x : ℝ) : ℝ := 0
+private def varyingCurvature (b : Bool) : Curvature := if b then .convex else .concave
+
+@[morew_dcp] private def parameterCurvature (b : Bool) :
+    Atom Set.univ (varyingCurvature b) flatAtomFunction where
+  sound := Curvature.Holds.const _ convex_univ 0
+
+private meta def checkCandidates (source : TSyntax `term) (expected : Array Name) :
+    TermElabM (Array Registry.Entry) := do
+  let candidates ← Registry.candidateEntries (← elaborateUnchecked source)
+  unless candidates.map (·.declaration) == expected do
+    throwError "unexpected shape-indexed atom candidates {candidates.map (·.declaration)}"
+  return candidates
+
+-- Arity and canonical literals prune the head bucket without unfolding aliases.
+run_elab do
+  selectedFor (← `(arityExp 1 0)) #[``longArityOne, ``longArityTwo, ``shortArity]
+  let short ← checkCandidates (← `(arityExp 1 0)) #[``shortArity]
+  unless short[0]!.arity? == some 2 && short[0]!.curvature? == some .convex do
+    throwError "the registry lost the fixed atom shape or curvature"
+  discard <| checkCandidates (← `(arityExp 1 1 2)) #[``longArityOne]
+  for source in #[← `(arityExp 1 (1 + 1) 2),
+      ← `(arityExp 1 (@OfNat.ofNat Nat 1 ⟨2⟩) 2)] do
+    discard <| checkCandidates source #[``longArityOne, ``longArityTwo]
+  let varying ← checkCandidates (← `(flatAtomFunction 1)) #[``parameterCurvature]
+  unless varying[0]!.curvature?.isNone do
+    throwError "the registry fixed a parameter-dependent curvature"
+
+private def budgetProbe (x : ℝ) : ℝ := x
+
+@[morew_dcp] private def budgetConvex (_premise : False) : Atom Set.univ .convex budgetProbe where
+  sound := convexOn_id convex_univ
+
+@[morew_dcp] private def budgetExactAffine : Atom Set.univ .affine budgetProbe where
+  sound := Curvature.Holds.affineMap (AffineMap.id ℝ ℝ) convex_univ
+
+section
+attribute [local irreducible] budgetProbe
+
+-- An incompatible atom must leave the small shared budget available to the matching atom.
+run_elab do
+  selectedFor (← `(budgetProbe 0)) #[``budgetConvex, ``budgetExactAffine]
+  let source ← elaborateUnchecked (← `(fun x : ℝ => budgetProbe x))
+  let premiseRequests ← IO.mkRef (0 : Nat)
+  let evidence : EvidenceProvider := { prove? := fun goal => do
+    if goal.isConstOf ``False then premiseRequests.modify (· + 1)
+    return none }
+  let domain ← MorewTest.DCP.Check.univDomain source
+  MorewTest.DCP.Check.check source domain .affine true (some { maxSearchSteps := 6 })
+    (evidence := evidence)
+  unless (← premiseRequests.get) == 0 do
+    throwError "ordinary search requested a premise from an incompatible atom"
+
+end
+
 private meta def checkMatch (source expectedArgument : TSyntax `term) (name : Name)
     (success : Bool := true) : TermElabM Unit := do
   let source ← elaborateUnchecked source
@@ -137,6 +210,10 @@ run_elab do
     (← `(fun x : ℝ => x + 1)) ``Morew.DCP.Atoms.square
   checkMatch (← `(fun x : ℝ => (x + 1) ^ (1 + 2 : Nat)))
     (← `(fun x : ℝ => x + 1)) ``Morew.DCP.Atoms.square false
+  checkMatch (← `(fun x : ℝ => arityExp x (1 + 1) 2))
+    (← `(fun x : ℝ => x)) ``longArityTwo
+  checkMatch (← `(fun x : ℝ => arityExp x (@OfNat.ofNat Nat 1 ⟨2⟩) 2))
+    (← `(fun x : ℝ => x)) ``longArityTwo
   checkMatch (← `(fun x : ℝ => max (x ^ 2) (Real.exp x)))
     (← `(fun x : ℝ => ![x ^ 2, Real.exp x])) ``Morew.DCP.Atoms.maximum
   checkMatch (← `(fun x : ℝ =>
