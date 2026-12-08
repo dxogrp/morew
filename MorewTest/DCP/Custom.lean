@@ -131,6 +131,51 @@ run_elab do
   onWithoutExpansion (← `(fun x : ℝ => clipped (clipped x))) domain convexity .affine
   withoutExpansion (← `(fun x : ℝ => clipped (clipped x))) .affine false
 
+-- Fixed linear operators compose atoms affine only on the supplied domain.
+run_elab do
+  let domain ← MorewTest.Affine.elaborate (← `(Set.Ici (0 : ℝ)))
+  let convexity ← MorewTest.Affine.elaborate (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ)))
+  for term in #[
+      ← `(fun x : ℝ => dotProduct ![(-1 : ℝ), 2] ![clipped x, x]),
+      ← `(fun x : ℝ => dotProduct ![clipped x, x] ![(-1 : ℝ), 2]),
+      ← `(fun x : ℝ => Matrix.mulVec !![(-1 : ℝ), 2] ![clipped x, x] 0),
+      ← `(fun x : ℝ => Matrix.vecMul ![clipped x, x] !![(-1 : ℝ); 2] 0)] do
+    let source ← MorewTest.Affine.elaborate term
+    check source { domain, convexity } .affine
+    check source { domain, convexity } .affine true (some { maxExpansionDepth := 0 })
+    check source (← univDomain source) .affine false
+  onWithoutExpansion (← `(fun x : ℝ => Real.exp (dotProduct ![(-1 : ℝ), 2] ![clipped x, x])))
+    (← `(Set.Ici (0 : ℝ))) (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ))) .convex
+
+section
+
+attribute [local irreducible] twice
+
+-- Registered child proofs remain usable when their implementations cannot unfold.
+run_elab do
+  for term in #[
+      ← `(fun x : ℝ => dotProduct ![(-1 : ℝ), 2] ![twice x, x]),
+      ← `(fun x : ℝ => dotProduct ![twice x, x] ![(-1 : ℝ), 2]),
+      ← `(fun x : ℝ => Matrix.mulVec !![(-1 : ℝ), 2] ![twice x, x] 0),
+      ← `(fun x : ℝ => Matrix.vecMul ![twice x, x] !![(-1 : ℝ); 2] 0)] do
+    assertDCP term .affine
+    withoutExpansion term .affine
+  withoutExpansion (← `(fun x : ℝ => Real.exp (Matrix.vecMul ![twice x, x] !![(-1 : ℝ); 2] 0)))
+    .convex
+
+end
+
+-- Linear-operator atoms require fixed coefficients and the actual standard operations.
+run_elab do
+  for term in #[
+      ← `(fun x : ℝ => dotProduct ![twice x, x] ![x, x]),
+      ← `(fun x : ℝ => Matrix.mulVec !![x, x] ![twice x, x] 0),
+      ← `(fun x : ℝ => Matrix.vecMul ![twice x, x] !![x; x] 0),
+      ← `(fun x : ℝ =>
+        letI : Mul ℝ := ⟨fun a b => a ^ 2 + b ^ 2⟩
+        dotProduct ![(1 : ℝ), 2] ![twice x, x])] do
+    assertRejected term .affine
+
 private meta def withScalarParameter (term : TSyntax `term) (required : Curvature)
     (success : Bool := true) : TermElabM Unit := do
   let expression ← MorewTest.Affine.elaborate term

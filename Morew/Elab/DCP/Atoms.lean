@@ -7,9 +7,13 @@ module
 public import Morew.DCP.Atoms
 public meta import Morew.Elab.DCP.Registry
 
-/-! Register the initial scalar DCP atoms and the two-argument extrema. -/
+/-! Register scalar DCP atoms, the two-argument extrema, and fixed linear operators. -/
 
 attribute [morew_dcp]
+  Morew.DCP.Atoms.dotProductConstLeft
+  Morew.DCP.Atoms.dotProductConstRight
+  Morew.DCP.Atoms.mulVecCoord
+  Morew.DCP.Atoms.vecMulCoord
   Morew.DCP.Atoms.abs
   Morew.DCP.Atoms.absNonneg
   Morew.DCP.Atoms.absNonpos
