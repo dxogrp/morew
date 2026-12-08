@@ -161,6 +161,11 @@ def finiteSumEqualityLogForm (n : ℕ) (s : Fin n → Finset (Fin n)) := max_dcp
     ⟨fun x => ∑ i, ∑ j ∈ s i, Real.log (x.1 i + x.2 j),
       fun x => ∀ i, ∀ j ∈ s i, x.1 i + x.2 j = 1⟩)
 
+def finiteMatrixBoundsLogForm (n : ℕ) (s : Fin n → Finset (Fin n)) := max_dcp_form_for%
+  (show Problem (Fin n → Fin n → ℝ) (OrderDual ℝ) from
+    ⟨fun x => ∑ i, ∑ j ∈ s i, Real.log (x i j),
+      fun x => ∀ i, ∀ j ∈ s i, 1 ≤ x i j ∧ x i j < 5⟩)
+
 def abstractFamilyForm (ι : Type) [Fintype ι] := max_dcp_form_for%
   (show Problem (ι → ℝ) (OrderDual ℝ) from
     ⟨fun x => ∑ i, Real.log (x i), fun x => ∀ i, 1 ≤ x i⟩)

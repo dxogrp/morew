@@ -587,8 +587,11 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
   let value ← reduceCoordinates source
   if value != source then
     if let some proof ← proveCore (signGoal sign value) (depth + 1) then return some proof
+  let function := value.getAppFn
+  if value.isApp && (function.isFVar || function.isProj) || value.isProj then
+    if let some proof ← proveSignThroughBound goal sign value depth then return some proof
   let args := value.getAppArgs
-  let head := value.getAppFn.constName?
+  let head := function.constName?
   let mut rules : Array (Name × Array Expr) := #[]
   if head == some ``Neg.neg && args.size == 3 then
     let a : Q(ℝ) := args[2]!
