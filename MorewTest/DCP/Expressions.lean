@@ -260,6 +260,23 @@ run_elab do
     withLocalDecl `unrelatedModule .instImplicit (← inferType module) fun unrelated =>
       verify #[unrelated]
 
+-- Domain preparation rejects mismatched sets, input types, and scalar actions.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun _ : ℝ => (1 : ℝ)))
+  let domain ← MorewTest.Affine.elaborate (← `(Set.Ici (0 : ℝ)))
+  let convexity ← MorewTest.Affine.elaborate (← `(convex_Ici (𝕜 := ℝ) (1 : ℝ)))
+  check source { domain, convexity } .constant false
+  let productSource ← MorewTest.Affine.elaborate (← `(fun _ : ℝ × ℝ => (1 : ℝ)))
+  check source (← univDomain productSource) .constant false
+  let domain ← univDomain source
+  let (group, _) ← Morew.Elab.Affine.Space.canonicalSpace (mkConst ``Real)
+  let monoid ← mkAppOptM ``AddCommGroup.toAddCommMonoid #[some (mkConst ``Real), some group]
+  let actionType ← mkAppM ``SMul #[mkConst ``Real, mkConst ``Real]
+  withLocalDecl `unrelatedAction .instImplicit actionType fun action => do
+    let convexity ← mkAppOptM ``convex_univ #[some (mkConst ``Real), some (mkConst ``Real),
+      none, none, some monoid, some action]
+    check source { domain with convexity } .constant false
+
 private def rangeRise (x : ℝ) : ℝ := Real.exp x
 
 @[morew_dcp] private def zRangeRise : Atom Set.univ .convex rangeRise where
