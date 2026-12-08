@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 module
 
-public import Morew.DCP.Curvature
+public import Morew.DCP.Atom
 
 /-!
 # DCP composition on explicit domains
@@ -77,7 +77,103 @@ def MonotoneArgsOn {ι : Type v} (monotonicity : ι → Monotonicity)
   ∀ ⦃x⦄, x ∈ domain → ∀ ⦃y⦄, y ∈ domain →
     (∀ i, (monotonicity i).ArgumentOrder (x i) (y i)) → f x ≤ f y
 
+/-- Scalar increasing monotonicity as atom evidence. -/
+def MonotonicityEvidence.increasing {domain : Set ℝ} {f : ℝ → ℝ}
+    (monotone : MonotoneOn f domain) : MonotonicityEvidence domain f where
+  relation := (· ≤ ·)
+  sound := monotone
+
+/-- Scalar decreasing monotonicity as atom evidence. -/
+def MonotonicityEvidence.decreasing {domain : Set ℝ} {f : ℝ → ℝ}
+    (antitone : AntitoneOn f domain) : MonotonicityEvidence domain f where
+  relation := fun x y => y ≤ x
+  sound := fun _ hx _ hy h => antitone hy hx h
+
+/-- Mixed argument directions as atom evidence. -/
+def MonotonicityEvidence.args {ι : Type v} {domain : Set (ι → ℝ)}
+    {f : (ι → ℝ) → ℝ} (directions : ι → Monotonicity)
+    (monotone : MonotoneArgsOn directions domain f) : MonotonicityEvidence domain f where
+  relation := fun x y => ∀ i, (directions i).ArgumentOrder (x i) (y i)
+  sound := monotone
+
 variable {X : Type u} [AddCommGroup X] [Module ℝ X]
+
+/-- Composing any scalar function with a constant expression gives a constant expression. -/
+theorem Curvature.Holds.compConstantScalar {domain : Set X}
+    {inner : X → ℝ} {outer : ℝ → ℝ} (hinner : Curvature.constant.Holds domain inner) :
+    Curvature.constant.Holds domain (fun x => outer (inner x)) := by
+  obtain ⟨hdomain, c, hc⟩ := hinner
+  exact ⟨hdomain, outer c, fun _ hx => congrArg outer (hc hx)⟩
+
+/-- A family of constant coordinates remains constant under any outer function. -/
+theorem Curvature.Holds.compConstantArgs {ι : Type v} {domain : Set X}
+    {inner : X → ι → ℝ} {outer : (ι → ℝ) → ℝ} (hdomain : Convex ℝ domain)
+    (hinner : ∀ i, Curvature.constant.Holds domain (fun x => inner x i)) :
+    Curvature.constant.Holds domain (fun x => outer (inner x)) := by
+  let c : ι → ℝ := fun i => Classical.choose (hinner i).2
+  refine ⟨hdomain, outer c, ?_⟩
+  intro x hx
+  exact congrArg outer (funext fun i => Classical.choose_spec (hinner i).2 hx)
+
+/-- A constant outer function remains constant under any argument mapping into its domain. -/
+theorem Curvature.Holds.compConstantOuter {Y : Type v} [AddCommGroup Y] [Module ℝ Y]
+    {domain : Set X} {atomDomain : Set Y} {inner : X → Y} {outer : Y → ℝ}
+    (houter : Curvature.constant.Holds atomDomain outer) (hdomain : Convex ℝ domain)
+    (range : Set.MapsTo inner domain atomDomain) :
+    Curvature.constant.Holds domain (fun x => outer (inner x)) := by
+  obtain ⟨_, c, hc⟩ := houter
+  exact ⟨hdomain, c, fun _ hx => hc (range hx)⟩
+
+private theorem comp_preserving_combinations {Y : Type v} [AddCommGroup Y] [Module ℝ Y]
+    {domain : Set X} {atomDomain : Set Y} {inner : X → Y} {outer : Y → ℝ}
+    {curvature : Curvature} (houter : curvature.Holds atomDomain outer)
+    (hdomain : Convex ℝ domain) (range : Set.MapsTo inner domain atomDomain)
+    (combination : ∀ ⦃x⦄, x ∈ domain → ∀ ⦃y⦄, y ∈ domain →
+      ∀ ⦃a b : ℝ⦄, 0 ≤ a → 0 ≤ b → a + b = 1 →
+        inner (a • x + b • y) = a • inner x + b • inner y) :
+    curvature.Holds domain (fun x => outer (inner x)) := by
+  cases curvature with
+  | constant => exact houter.compConstantOuter hdomain range
+  | affine =>
+      constructor
+      · refine ⟨hdomain, ?_⟩
+        intro x hx y hy a b ha hb hab
+        dsimp only
+        rw [combination hx hy ha hb hab]
+        exact houter.1.2 (range hx) (range hy) ha hb hab
+      · refine ⟨hdomain, ?_⟩
+        intro x hx y hy a b ha hb hab
+        dsimp only
+        rw [combination hx hy ha hb hab]
+        exact houter.2.2 (range hx) (range hy) ha hb hab
+  | convex | concave =>
+      refine ⟨hdomain, ?_⟩
+      intro x hx y hy a b ha hb hab
+      dsimp only
+      rw [combination hx hy ha hb hab]
+      exact houter.2 (range hx) (range hy) ha hb hab
+
+/-- Precomposition by a scalar function affine on the evaluation domain preserves curvature. -/
+theorem Curvature.Holds.compAffine {domain : Set X} {atomDomain : Set ℝ}
+    {inner : X → ℝ} {outer : ℝ → ℝ} {curvature : Curvature}
+    (houter : curvature.Holds atomDomain outer) (hinner : Curvature.affine.Holds domain inner)
+    (range : Set.MapsTo inner domain atomDomain) :
+    curvature.Holds domain (fun x => outer (inner x)) :=
+  comp_preserving_combinations houter hinner.domainConvex range
+    (fun _ hx _ hy _ _ ha hb hab =>
+      le_antisymm (hinner.1.2 hx hy ha hb hab) (hinner.2.2 hx hy ha hb hab))
+
+/-- Precomposition by coordinate functions affine on the evaluation domain preserves curvature. -/
+theorem Curvature.Holds.compAffineArgs {ι : Type v} {domain : Set X}
+    {atomDomain : Set (ι → ℝ)} {inner : X → ι → ℝ} {outer : (ι → ℝ) → ℝ}
+    {curvature : Curvature} (houter : curvature.Holds atomDomain outer)
+    (hdomain : Convex ℝ domain)
+    (hinner : ∀ i, Curvature.affine.Holds domain (fun x => inner x i))
+    (range : Set.MapsTo inner domain atomDomain) :
+    curvature.Holds domain (fun x => outer (inner x)) :=
+  comp_preserving_combinations houter hdomain range
+    (fun _ hx _ hy _ _ ha hb hab => funext fun i =>
+      le_antisymm ((hinner i).1.2 hx hy ha hb hab) ((hinner i).2.2 hx hy ha hb hab))
 
 /-- Increasing convex composition over an explicit outer domain. -/
 theorem convexOn_comp_monotone {domain : Set X} {atomDomain : Set ℝ}

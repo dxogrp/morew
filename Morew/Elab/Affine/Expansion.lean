@@ -32,7 +32,7 @@ register_option morew.affine.maxExpansionNodes : Nat := {
 namespace Morew.Elab.Affine.Expansion
 
 open Lean Lean.Meta
-open Morew.Elab.Expansion (ExpandM reduceChecked unfoldHead?)
+open Morew.Elab.Expansion (ExpandM reduceChecked unfoldHead? unfoldProjected?)
 
 /-- The temporary expression and the number of helper occurrences expanded. -/
 structure Result where
@@ -108,26 +108,9 @@ private partial def rawProblemProjections (source : Expr) : Expr :=
         ((arguments.extract 3 arguments.size).map rawProblemProjections))
     else none
 
--- Unfold one helper defining a structure; visit its selected field at the increased depth.
-private partial def unfoldContainer? (expression : Expr) (bounds : Morew.Elab.Expansion.Config)
-    (depth : Nat) : ExpandM (Option Expr) := do
-  if let some step ← unfoldHead? bounds expression depth then
-    return some step.expression
-  let head := expression.getAppFn
-  let arguments := expression.getAppArgs
-  if (head.isConstOf ``Morew.Problem.objective ||
-      head.isConstOf ``Morew.Problem.feasible) && arguments.size ≥ 3 then
-    return (← unfoldContainer? arguments[2]! bounds depth).map fun container =>
-      mkAppN head (arguments.set! 2 container)
-  match expression with
-  | .fvar _ => return none
-  | .proj name index value =>
-    return (← unfoldContainer? value bounds depth).map (.proj name index ·)
-  | .app function argument =>
-    if !expression.getAppFn.isConst then
-      return (← unfoldContainer? function bounds depth).map (mkApp · argument)
-  | _ => pure ()
-  return none
+/-- Whether preparation can open a helper at this head or in its projected structure. -/
+def canUnfold (expression : Expr) : MetaM Bool :=
+  Morew.Elab.Expansion.canUnfoldProjected expression
 
 private partial def visit (source : Expr) (reduce : Expr → Bool → MetaM Expr)
     (bounds : Morew.Elab.Expansion.Config) (depth : Nat) : ExpandM Expr := do
@@ -166,7 +149,7 @@ private partial def visit (source : Expr) (reduce : Expr → Bool → MetaM Expr
       for i in [5:arguments.size] do
         expanded := expanded.set! i (← visit arguments[i]! reduce bounds depth)
       return mkAppN head expanded
-    if let some expanded ← unfoldContainer? operation bounds depth then
+    if let some expanded ← unfoldProjected? bounds operation depth then
       return ← visit (mkAppN head (arguments.set! 4 expanded)) reduce bounds (depth + 1)
   if let some name := head.constName? then
     if name == `Morew.SymmMatrix.ofMatrix && arguments.size >= 3 then
@@ -182,7 +165,7 @@ private partial def visit (source : Expr) (reduce : Expr → Bool → MetaM Expr
       return mkAppN head expanded
   if (head.isConstOf ``Morew.Problem.objective ||
       head.isConstOf ``Morew.Problem.feasible) && arguments.size ≥ 3 then
-    if let some expanded ← unfoldContainer? arguments[2]! bounds depth then
+    if let some expanded ← unfoldProjected? bounds arguments[2]! depth then
       -- Visit the selected field at the structure's increased expansion depth.
       return ← visit (mkAppN head (arguments.set! 2 expanded)) reduce bounds (depth + 1)
     -- Retain blocked projections as coefficients; expand value arguments within budget.
@@ -203,15 +186,22 @@ private partial def visit (source : Expr) (reduce : Expr → Bool → MetaM Expr
       return rebuilt
   return expression
 
+/-- Prepare with the caller's persistent accounting and current lexical helper depth. -/
+def prepareWithSession (source : Expr) (reduce : Expr → Bool → MetaM Expr)
+    (bounds : Morew.Elab.Expansion.Config) (session : IO.Ref Morew.Elab.Expansion.Session)
+    (depth : Nat) : MetaM Result := do
+  if !Morew.Elab.Expansion.enabled bounds then
+    return { expression := source, expansions := 0 }
+  let before := (← session.get).steps
+  match ← Morew.Elab.Expansion.runWithSession (visit source reduce bounds depth) session with
+  | .ok expression => return { expression, expansions := (← session.get).steps - before }
+  | .error error => throwError error.toMessageData bounds.label
+
 /-- Expand helpers with supplied resource bounds and structural reduction.
 Retain proof and instance lets. A zero limit disables expansion. -/
 def prepareWithConfig (source : Expr) (reduce : Expr → Bool → MetaM Expr)
     (bounds : Morew.Elab.Expansion.Config) : MetaM Result := do
-  if !Morew.Elab.Expansion.enabled bounds then
-    return { expression := source, expansions := 0 }
-  match ← Morew.Elab.Expansion.run (visit source reduce bounds 0) with
-  | .ok (expression, state) => return { expression, expansions := state.steps }
-  | .error error => throwError error.toMessageData bounds.label
+  prepareWithSession source reduce bounds (← IO.mkRef {}) 0
 
 /-- Expand affine helpers with one shared budget and the supplied structural reducer. -/
 def prepare (source : Expr) (reduce : Expr → Bool → MetaM Expr) : MetaM Result := do

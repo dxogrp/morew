@@ -29,6 +29,8 @@ public import Morew.Conic.SecondOrder.QuadForm
 public import Morew.Conic.SecondOrder.Repr
 public import Morew.Core
 public import Morew.DCP
+public import Morew.DCP.Atom
+public import Morew.DCP.Atoms
 public import Morew.DCP.Basic
 public import Morew.DCP.Composition
 public import Morew.DCP.Curvature
@@ -53,10 +55,17 @@ public import Morew.Elab.Cone.Terminal
 public import Morew.Elab.Conic.Form
 public import Morew.Elab.Conic.Objective
 public import Morew.Elab.Conic.Terminal
+public import Morew.Elab.DCP.Atoms
+public import Morew.Elab.DCP.Check
+public import Morew.Elab.DCP.Evidence
+public import Morew.Elab.DCP.Match
+public import Morew.Elab.DCP.Reduction
+public import Morew.Elab.DCP.Registry
 public import Morew.Elab.Evidence
 public import Morew.Elab.Evidence.Sign
 public import Morew.Elab.Expansion
 public import Morew.Elab.Expr
+public import Morew.Elab.Finite
 public import Morew.Elab.NLP.Domain
 public import Morew.Elab.NLP.Domain.Evidence
 public import Morew.Elab.NLP.Form
@@ -72,6 +81,7 @@ public import Morew.Elab.QuadConic.Expansion
 public import Morew.Elab.QuadConic.Form
 public import Morew.Elab.QuadConic.Objective
 public import Morew.Elab.QuadConic.Terminal
+public import Morew.Elab.RealOrder
 public import Morew.Elab.Reformulation.Basic.Derive
 public import Morew.Elab.Reformulation.Basic.ObjectiveBound
 public import Morew.Elab.Reformulation.Basic.Occurrence

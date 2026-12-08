@@ -49,6 +49,15 @@ run_cmd liftTermElabM do
   check (← `(fun (p : ℝ) (_ : ℝ) => 0 < p)) 1 false
   check (← `(fun x : ℝ => 0 < x)) 0 false
 
+-- Canonical numerical goals remain independent of ambient real order instances.
+run_cmd liftTermElabM do
+  check (← `(fun [LE ℝ] [LT ℝ] [Preorder ℝ] [PartialOrder ℝ] [LinearOrder ℝ] (_ : ℝ) =>
+    @LE.le ℝ Real.instLE 0 (3 / 2))) 5 true
+  check (← `(fun [LE ℝ] [LT ℝ] [Preorder ℝ] [PartialOrder ℝ] [LinearOrder ℝ] (_ : ℝ) =>
+    @LT.lt ℝ Real.instLT 0 (3 / 2))) 5 true
+  check (← `(fun [LE ℝ] (_ : ℝ) => (0 : ℝ) ≤ 2)) 1 false
+  check (← `(fun [LT ℝ] (_ : ℝ) => (0 : ℝ) < 2)) 1 false
+
 /-! Natural shape bounds use canonical order and the same independent proof scope. -/
 run_cmd liftTermElabM do
   check (← `(fun (_ : ℝ) => (2 : Nat) ≤ 3)) 0 true

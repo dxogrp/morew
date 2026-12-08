@@ -78,6 +78,12 @@ def run (action : ExpandM α) (state : Session := {}) :
     MetaM (Except LimitError (α × Session)) :=
   (action.run state).run
 
+/-- Run against persistent accounting. Failed alternatives retain their consumed resources;
+callers may isolate proof state independently of this session. -/
+def runWithSession (action : ExpandM α) (session : IO.Ref Session) :
+    MetaM (Except LimitError α) :=
+  (action session).run
+
 /-- One helper expansion, including its actual application for diagnostics. -/
 structure Step where
   /-- Expression after opening one eligible helper head. -/
@@ -136,7 +142,7 @@ private def applicationSize (value : Expr) (arguments : Array Expr) (cap : Nat) 
 private def nativeBoundary (name : Name) : Bool :=
   [``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``HDiv.hDiv, ``HSMul.hSMul,
     ``HPow.hPow, ``Neg.neg, ``Prod.mk, ``Matrix.vecCons, ``Matrix.vecEmpty, ``Fin.elim0,
-    ``Finset.sum, `Finset.sup', `Finset.inf',
+    ``Finset.sum, ``Finset.univ, `Finset.sup', `Finset.inf',
     ``dotProduct, ``Matrix.mulVec, ``Matrix.vecMul, ``WithLp.toLp, ``WithLp.ofLp,
     ``Matrix.of, ``Matrix.transpose, ``Matrix.diagonal, ``Matrix.submatrix, `Matrix.trace,
     `Matrix.det,
@@ -179,6 +185,10 @@ private def helperValue? (expression : Expr) : MetaM (Option Helper) := do
     return (← whnf result).isSort
   if returnsType then return none
   return some { value := declaration.value, levelParams := declaration.levelParams, levels }
+
+/-- Inspect helper eligibility without unfolding or charging expansion resources. -/
+def canUnfoldHead (expression : Expr) : MetaM Bool := do
+  return (← helperValue? expression).isSome
 
 private def exhausted (source : Expr) (option : Name) (limit : Nat) : ExpandM α := do
   let expressionMessage ← addMessageContext m!"{source}"
@@ -226,10 +236,41 @@ def unfoldHead? (config : Config) (expression : Expr) (depth : Nat) :
   let expanded ← unfoldHelper expression helper config depth
   return some { expression := expanded, helper := expression }
 
--- Charge higher-order beta substitutions exposed by helper unfolding.
-/-- Reduce expressions exposed by helper expansion, charging substitutions before construction.
-Preserve lets and named `Problem` definitions. Apply the supplied structural reduction
-first; callers visit operands of standard operations separately. -/
+-- Visit only the head and its projected container; callers schedule operand traversal.
+private partial def visitProjected? {m : Type → Type} [Monad m]
+    (visitHead : Expr → m (Option Expr)) (expression : Expr) : m (Option Expr) := do
+  if let some result ← visitHead expression then return some result
+  let head := expression.getAppFn
+  let arguments := expression.getAppArgs
+  if (head.isConstOf ``Morew.Problem.objective ||
+      head.isConstOf ``Morew.Problem.feasible) && arguments.size ≥ 3 then
+    return (← visitProjected? visitHead arguments[2]!).map fun container =>
+      mkAppN head (arguments.set! 2 container)
+  match expression with
+  | .proj name index value =>
+    return (← visitProjected? visitHead value).map (.proj name index ·)
+  | .app function argument =>
+    if !head.isConst then
+      return (← visitProjected? visitHead function).map (mkApp · argument)
+  | _ => pure ()
+  return none
+
+/-- Inspect helper eligibility at the head or in its projected container without
+unfolding, substituting, or charging expansion resources. -/
+def canUnfoldProjected (expression : Expr) : MetaM Bool := do
+  return (← visitProjected? (fun head => do
+    return if ← canUnfoldHead head then some head else none) expression).isSome
+
+/-- Unfold one helper at the head or in its projected container, preserving the
+inner helper's accounting and diagnostics. Callers advance lexical depth afterward. -/
+def unfoldProjected? (config : Config) (expression : Expr) (depth : Nat) :
+    ExpandM (Option Expr) :=
+  visitProjected? (fun head => do
+    return (← unfoldHead? config head depth).map (·.expression)) expression
+
+/-- Before the first helper unfolding, use `reduce` without charging substitutions.
+Afterward, preserve lets and named `Problem` definitions and charge structural substitutions
+before construction. Callers visit operands of standard operations separately. -/
 partial def reduceChecked (source : Expr) (reduce : Expr → Bool → MetaM Expr)
     (bounds : Config) : ExpandM Expr := do
   if (← get).steps == 0 then return ← reduce source true
@@ -244,6 +285,9 @@ partial def reduceChecked (source : Expr) (reduce : Expr → Bool → MetaM Expr
   | .letE .. => return expression
   | .proj name index value =>
     let value ← reduceChecked value reduce bounds
+    if let .letE binding type value body nondep := value then
+      -- Retain the let's scope; its eventual substitution is charged by the caller.
+      return .letE binding type value (.proj name index body) nondep
     if name == ``Prod && value.isAppOf ``Prod.mk then
       return ← reduceChecked value.getAppArgs[index + 2]! reduce bounds
     return .proj name index value

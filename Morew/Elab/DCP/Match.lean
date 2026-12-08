@@ -1,0 +1,232 @@
+/-
+Copyright 2026 Hao Zhu
+SPDX-License-Identifier: Apache-2.0
+-/
+module
+
+public import Morew.Elab.DCP.Registry
+public import Mathlib.Data.Fin.VecNotation
+public meta import Morew.DCP.Atom
+public meta import Morew.Elab.Evidence
+public meta import Morew.Elab.Expr
+public meta import Morew.Elab.State
+
+/-! Instantiate typed atoms against complete source expressions. Preserve named
+operation heads and their actual instances, and leave caller metavariables fixed. -/
+
+public meta section
+
+namespace Morew.Elab.DCP.Match
+
+open Lean Lean.Meta
+
+/-- A completely instantiated atom and its extracted source argument. -/
+structure Application where
+  /-- The applied typed atom, including its fixed parameters. -/
+  atom : Expr
+  /-- Its certified input domain. -/
+  domain : Expr
+  /-- Its certified curvature. -/
+  curvature : Morew.DCP.Curvature
+  /-- Its outer mathematical function. -/
+  function : Expr
+  /-- The type of its input. -/
+  inputType : Expr
+  /-- The source argument, possibly depending on the decision point. -/
+  argument : Expr
+
+/-- Caller-supplied proofs of decision-independent atom premises. -/
+abbrev Prove := Expr → MetaM (Option Expr)
+
+private abbrev structural := Morew.Elab.Rewrite.Registry.structural
+
+-- Definitional equality is used beneath equal operation heads, never to replace
+-- a source operation by an unrelated implementation before matching its instances.
+private partial def matchValue (reduceSource : Expr → MetaM Expr)
+    (expected actual : Expr) : MetaM Unit := do
+  let expected ← structural expected
+  if expected.isMVar then
+    unless ← isDefEq expected actual do
+      throwError "atom argument does not match {actual}"
+    return
+  if (← getNatValue? expected).isSome then
+    unless ← isDefEq expected actual do
+      throwError "atom numeral does not match {actual}"
+    return
+  let type ← inferType expected
+  if (← isProp type) || ((← isType expected) && !(← isProp expected)) ||
+      (← isClass? type).isSome then
+    unless ← isDefEq expected actual do
+      throwError "atom type or operation instance does not match {actual}"
+    return
+  let actual ← reduceSource actual
+  match expected, actual with
+  | .lam _ domain body _, .lam _ otherDomain otherBody _ =>
+    unless ← isDefEq domain otherDomain do throwError "atom binder types differ"
+    withLocalDeclD `index domain fun index =>
+      matchValue reduceSource (body.instantiate1 index) (otherBody.instantiate1 index)
+  | .lam _ domain body _, _ =>
+    withLocalDeclD `index domain fun index =>
+      matchValue reduceSource (body.instantiate1 index) (mkApp actual index)
+  | _, .lam _ domain body _ =>
+    withLocalDeclD `index domain fun index =>
+      matchValue reduceSource (mkApp expected index) (body.instantiate1 index)
+  | .proj name index value, .proj otherName otherIndex otherValue =>
+    unless name == otherName && index == otherIndex do
+      throwError "atom projection does not match {actual}"
+    matchValue reduceSource value otherValue
+  | .const name _, .const otherName _ =>
+    unless name == otherName && (← isDefEq expected actual) do
+      throwError "atom operation does not match {actual}"
+  | _, _ =>
+    if expected.isApp || actual.isApp then
+      let sameHead := match expected.getAppFn, actual.getAppFn with
+        | .const name _, .const otherName _ => name == otherName
+        | first, second => first == second
+      unless sameHead && expected.getAppNumArgs == actual.getAppNumArgs do
+        throwError "atom expression does not match {actual}"
+      let expectedArguments := expected.getAppArgs
+      let actualArguments := actual.getAppArgs
+      for i in [:expectedArguments.size] do
+        matchValue reduceSource expectedArguments[i]! actualArguments[i]!
+    else unless expected == actual do
+      throwError "atom expression does not match {actual}"
+
+private def coordinateTemplate (function inputType : Expr) (maxCoordinates : Nat) :
+    MetaM (Expr × Expr) := do
+  let type ← whnf inputType
+  let .forallE _ indexType scalar _ := type
+    | throwError "the atom has no supported coordinate template"
+  unless !scalar.hasLooseBVars && (← isDefEq scalar (mkConst ``Real)) do
+    throwError "coordinate atom inputs must be real-valued"
+  let indexType ← whnf indexType
+  unless indexType.isAppOfArity ``Fin 1 do
+    throwError "coordinate atom inputs must be indexed by Fin"
+  let some dimension ← getNatValue? (← whnf indexType.getAppArgs[0]!)
+    | throwError "coordinate atom inputs require a literal Fin dimension"
+  if dimension > maxCoordinates then
+    throwError "atom coordinate count exceeds the search budget (limit {maxCoordinates})"
+  let coordinates ← (List.range dimension).toArray.mapM fun _ =>
+    mkFreshExprMVar (mkConst ``Real)
+  let template ← withLocalDeclD `input inputType fun input => do
+    let template ← Meta.transform (mkApp function input) (pre := fun original => do
+      let expression ← structural original
+      if expression.getAppFn == input then
+        unless expression.getAppNumArgs == 1 do
+          throwError "unsupported coordinate occurrence in atom template"
+        let value ← mkAppM ``Fin.val #[expression.getAppArgs[0]!]
+        let some index ← getNatValue? (← whnf value)
+          | throwError "atom coordinate indices must be literal"
+        let some coordinate := coordinates[index]?
+          | throwError "atom coordinate index is out of bounds"
+        return .done coordinate
+      if expression != original then return .visit expression
+      return .continue)
+    if ← Expr.depends input template then
+      throwError "the atom mixes whole-input and coordinate templates"
+    return template
+  let mut argument ← mkAppOptM ``Matrix.vecEmpty #[some (mkConst ``Real)]
+  for coordinate in coordinates.reverse do
+    argument ← mkAppM ``Matrix.vecCons #[coordinate, argument]
+  return (template, argument)
+
+private def solveParameter (point argument : Expr) (prove? : Prove) : MetaM Unit := do
+  let argument ← instantiateMVars argument
+  unless argument.isMVar do return
+  let type ← instantiateMVars (← inferType argument)
+  if (← Expr.hasUnresolved type) || (← Expr.depends point type) then return
+  if (← isClass? type).isSome then
+    if let some inst ← synthInstance? type then
+      unless ← Expr.depends point inst do argument.mvarId!.assign inst
+  else if ← isProp type then
+    if let some proof ← prove? type then
+      unless (← Expr.hasUnresolvedStrict proof) ||
+          (← Morew.Elab.Evidence.hasPlaceholders proof) || (← Expr.depends point proof) do
+        unless ← isDefEq (← inferType proof) type do
+          throwError "atom premise evidence proves the wrong proposition"
+        checkWithKernel proof
+        argument.mvarId!.assign proof
+
+private def readCurvature (expression : Expr) : MetaM Morew.DCP.Curvature := do
+  let expression ← whnf expression
+  if expression.isConstOf ``Morew.DCP.Curvature.constant then return .constant
+  if expression.isConstOf ``Morew.DCP.Curvature.affine then return .affine
+  if expression.isConstOf ``Morew.DCP.Curvature.convex then return .convex
+  if expression.isConstOf ``Morew.DCP.Curvature.concave then return .concave
+  throwError "the atom curvature is unresolved"
+
+private def attempt (original point body : Expr) (prove? : Prove)
+    (coordinates : Bool) (maxCoordinates : Nat) (reduceSource : Expr → MetaM Expr) :
+    MetaM Application := do
+  if (← Expr.hasUnresolvedStrict body) || (← Morew.Elab.Evidence.hasPlaceholders body) then
+    throwError "the source expression contains unresolved terms or proof placeholders"
+  let (parameters, _, type) ← forallMetaTelescopeReducing (← inferType original)
+  let atom := mkAppN original parameters
+  let (inputType, _, _, function) ← Registry.atom type
+  let (template, argument) ← if coordinates then
+      coordinateTemplate function inputType maxCoordinates
+    else do
+      let argument ← mkFreshExprMVar inputType
+      pure (mkApp function argument, argument)
+  -- Source occurrences first constrain fixed data and operation instances.
+  matchValue reduceSource template body
+  for parameter in parameters do solveParameter point parameter prove?
+  let atom ← instantiateMVars atom
+  let argument ← instantiateMVars argument
+  if (← Expr.hasUnresolvedStrict atom) || (← Morew.Elab.Evidence.hasPlaceholders atom) then
+    throwError "the atom contains unresolved parameters or missing independent premises"
+  if ← Expr.depends point atom then
+    throwError "fixed atom parameters and premises depend on the decision point"
+  if ← Expr.hasUnresolvedStrict argument then
+    throwError "the atom template does not determine every input coordinate"
+  let (inputType, domain, curvature, function) ← Registry.atom (← inferType atom)
+  unless ← isDefEq (← inferType argument) inputType do
+    throwError "the reconstructed atom input has the wrong type"
+  unless ← isDefEq (mkApp function argument) body do
+    throwError "the atom does not describe the complete source expression"
+  checkWithKernel atom
+  checkWithKernel argument
+  return { atom, argument, inputType, domain, function, curvature := ← readCurvature curvature }
+
+private def checked (prepare : MetaM Expr) (point body : Expr) (prove? : Prove)
+    (maxCoordinates : Nat) (reduceSource : Expr → MetaM Expr) :
+    MetaM (Except Expr.Error Application) :=
+  State.withIsolatedMVars do
+    let saved ← saveState
+    try
+      return .ok (← attempt (← prepare) point body prove? false maxCoordinates reduceSource)
+    catch first =>
+      if first.isInterrupt || first.isMaxRecDepth || first.isMaxHeartbeat then throw first
+      saved.restore
+      setEnv saved.core.env
+      try
+        return .ok (← attempt (← prepare) point body prove? true maxCoordinates reduceSource)
+      catch second =>
+        if second.isInterrupt || second.isMaxRecDepth || second.isMaxHeartbeat then throw second
+        return .error {
+          expression := body
+          reason := ← addMessageContext m!"{first.toMessageData}\n{second.toMessageData}" }
+
+/-- Match a complete atom certificate, without registry fallback. Coordinate
+templates allocate at most `maxCoordinates` input holes. Source normalization uses
+`reduceSource`; captured operands retain their original syntax. -/
+def certificate (atom point body : Expr) (prove? : Prove) (maxCoordinates : Nat := 4096)
+    (reduceSource : Expr → MetaM Expr := fun expression =>
+      Morew.Elab.Rewrite.Registry.structural expression) :
+    MetaM (Except Expr.Error Application) :=
+  checked (do
+    if (← Expr.hasUnresolvedStrict atom) || (← Morew.Elab.Evidence.hasPlaceholders atom) then
+      throwError "the supplied atom certificate contains unresolved terms or proof placeholders"
+    let _ ← Registry.atom (← inferType atom)
+    pure atom) point body prove? maxCoordinates reduceSource
+
+/-- Instantiate exactly the selected declaration, registered or otherwise.
+Coordinate templates allocate at most `maxCoordinates` input holes. Source normalization
+uses `reduceSource`; captured operands retain their original syntax. -/
+def declaration (name : Name) (point body : Expr) (prove? : Prove) (maxCoordinates : Nat := 4096)
+    (reduceSource : Expr → MetaM Expr := fun expression =>
+      Morew.Elab.Rewrite.Registry.structural expression) :
+    MetaM (Except Expr.Error Application) :=
+  checked (mkConstWithFreshMVarLevels name) point body prove? maxCoordinates reduceSource
+
+end Morew.Elab.DCP.Match

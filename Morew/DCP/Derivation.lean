@@ -69,12 +69,44 @@ inductive Derivation : Set X → Curvature → (X → ℝ) → Type (max u 1) wh
   | restrict {domain smaller : Set X} {curvature : Curvature} {f : X → ℝ}
       (derivation : Derivation domain curvature f) (subset : smaller ⊆ domain)
       (domain_convex : Convex ℝ smaller) : Derivation smaller curvature f
+  /-- Precompose an atom with a scalar expression constant on the evaluation domain. -/
+  | compConstantScalar {domain : Set X} {atomDomain : Set ℝ}
+      {curvature : Curvature} {f : ℝ → ℝ} {g : X → ℝ}
+      (atom : Atom atomDomain curvature f) (argument : Derivation domain .constant g)
+      (range : Set.MapsTo g domain atomDomain) :
+      Derivation domain .constant (fun x => f (g x))
+  /-- Precompose an atom with coordinate expressions constant on the evaluation domain. -/
+  | compConstantArgs {domain : Set X} {ι : Type} {atomDomain : Set (ι → ℝ)}
+      {curvature : Curvature} {f : (ι → ℝ) → ℝ} {g : X → ι → ℝ}
+      (atom : Atom atomDomain curvature f) (domain_convex : Convex ℝ domain)
+      (arguments : ∀ i, Derivation domain .constant (fun x => g x i))
+      (range : Set.MapsTo g domain atomDomain) :
+      Derivation domain .constant (fun x => f (g x))
+  /-- Precompose a constant atom with any function mapping into its certified domain. -/
+  | compConstantOuter {domain : Set X} {Y : Type} [AddCommGroup Y] [Module ℝ Y]
+      {atomDomain : Set Y} {f : Y → ℝ}
+      (atom : Atom atomDomain .constant f) (argument : X → Y)
+      (domain_convex : Convex ℝ domain) (range : Set.MapsTo argument domain atomDomain) :
+      Derivation domain .constant (fun x => f (argument x))
   /-- Precompose an atom with an affine map into its certified domain. -/
   | compAffine {domain : Set X} {Y : Type} [AddCommGroup Y] [Module ℝ Y]
       {atomDomain : Set Y} {curvature : Curvature} {f : Y → ℝ}
       (atom : Atom atomDomain curvature f) (argument : X →ᵃ[ℝ] Y)
       (domain_convex : Convex ℝ domain) (range : Set.MapsTo argument domain atomDomain) :
       Derivation domain curvature (fun x => f (argument x))
+  /-- Precompose an atom with a scalar expression affine on the evaluation domain. -/
+  | compAffineScalar {domain : Set X} {atomDomain : Set ℝ}
+      {curvature : Curvature} {f : ℝ → ℝ} {g : X → ℝ}
+      (atom : Atom atomDomain curvature f) (argument : Derivation domain .affine g)
+      (range : Set.MapsTo g domain atomDomain) :
+      Derivation domain curvature (fun x => f (g x))
+  /-- Precompose an atom with coordinate expressions affine on the evaluation domain. -/
+  | compAffineArgs {domain : Set X} {ι : Type} {atomDomain : Set (ι → ℝ)}
+      {curvature : Curvature} {f : (ι → ℝ) → ℝ} {g : X → ι → ℝ}
+      (atom : Atom atomDomain curvature f) (domain_convex : Convex ℝ domain)
+      (arguments : ∀ i, Derivation domain .affine (fun x => g x i))
+      (range : Set.MapsTo g domain atomDomain) :
+      Derivation domain curvature (fun x => f (g x))
   /-- A convex increasing atom applied to a convex expression. -/
   | compConvexMonotone {domain : Set X} {atomDomain : Set ℝ} {f : ℝ → ℝ} {g : X → ℝ}
       (atom : Atom atomDomain .convex f) (argument : Derivation domain .convex g)
@@ -126,8 +158,17 @@ theorem Derivation.sound {domain : Set X} {curvature : Curvature} {f : X → ℝ
   | add left right ihLeft ihRight => exact ihLeft.add ihRight
   | sum s domain_convex terms ih => exact Curvature.Holds.sum _ s domain_convex ih
   | restrict derivation subset domain_convex ih => exact ih.restrict subset domain_convex
+  | compConstantScalar atom argument range ih => exact ih.compConstantScalar
+  | compConstantArgs atom domain_convex arguments range ih =>
+    exact Curvature.Holds.compConstantArgs domain_convex ih
+  | compConstantOuter atom argument domain_convex range =>
+    exact atom.sound.compConstantOuter domain_convex range
   | compAffine atom argument domain_convex range =>
     exact atom.sound.compAffineMap argument domain_convex range
+  | compAffineScalar atom argument range ih =>
+    exact atom.sound.compAffine ih range
+  | compAffineArgs atom domain_convex arguments range ih =>
+    exact atom.sound.compAffineArgs domain_convex ih range
   | compConvexMonotone atom argument range monotone ih =>
     exact convexOn_comp_monotone ih atom.sound range monotone
   | compConvexAntitone atom argument range antitone ih =>

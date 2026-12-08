@@ -91,6 +91,10 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   assertAffine (← `(fun [AddCommGroup ℝ] [Module ℝ ℝ] => fun x : ℝ => x)) 2
   assertAffine (← `(fun [Zero ℝ] => fun x : ℝ => x / 2)) 1
   assertAffine (← `(fun [OfNat ℝ 0] => fun x : ℝ => x / 2)) 1
+  assertAffine (← `(fun [LE ℝ] [LT ℝ] => fun x : ℝ => x / 2)) 2
+  assertAffine (← `(fun [Preorder ℝ] => fun x : ℝ => x / 2)) 1
+  assertAffine (← `(fun [PartialOrder ℝ] => fun x : ℝ => x / 2)) 1
+  assertAffine (← `(fun [LinearOrder ℝ] => fun x : ℝ => x / 2)) 1
   assertAffine (← `(fun c : ℝ => fun (_ : c ≠ 0) =>
     fun [Zero ℝ] => fun x : ℝ => x / c)) 3
   assertAffine (← `(fun c : ℝ => fun (_ : c ≠ 0) =>

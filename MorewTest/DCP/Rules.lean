@@ -68,6 +68,12 @@ example : ConvexOn ℝ Set.univ (fun x : ℝ => 0 * x ^ 2) :=
 example : ConcaveOn ℝ Set.univ (fun x : ℝ => 0 * x ^ 2) :=
   (square.smulNonpos 0 le_rfl).sound
 
+example (a : ℝ) : Curvature.affine.Holds Set.univ (fun x : ℝ => a * x) :=
+  (identity.smulAffine a).sound
+
+example (a c : ℝ) : Curvature.constant.Holds Set.univ (fun _ : ℝ => a * c) :=
+  ((constant c).smulConstant a).sound
+
 example : ConvexOn ℝ Set.univ (fun x : ℝ => x ^ 2 + x) :=
   (square.add (identity.weaken .affineConvex)).sound
 

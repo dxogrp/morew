@@ -269,6 +269,44 @@ def sourceFiniteInstances (source : Expr) : MetaM (Array Expr) := do
     | _ => pure ()
   return instances
 
+/-- Inspect finite-index evidence without reducing source expressions. Open binders with
+local variables, close independent lets in the collected proofs, and discard evidence
+that depends on a bound variable. Named helpers remain closed. -/
+partial def sourceFiniteInstancesSyntax (source : Expr) : MetaM (Array Expr) := do
+  let seen ← IO.mkRef ({} : ExprSet)
+  let instances ← IO.mkRef (#[] : Array Expr)
+  visit seen instances #[] #[] source
+  return ← instances.get
+where
+  visit (seen : IO.Ref ExprSet) (instances : IO.Ref (Array Expr))
+      (bindings bound : Array Expr) (expression : Expr) : MetaM Unit := do
+    if (← seen.get).contains expression then return
+    seen.modify (·.insert expression)
+    unless expression.hasLooseBVars do
+      let type ← whnf (← inferType expression)
+      let mut proof? : Option Expr := none
+      if type.isAppOfArity ``Finite 1 then proof? := some expression
+      else if type.isAppOfArity ``Fintype 1 then
+        proof? := some (← mkAppOptM ``Finite.of_fintype
+          #[some type.getAppArgs[0]!, some expression])
+      if let some proof := proof? then
+        let proof ← mkLetFVars bindings proof
+        unless bound.any (fun binder => proof.containsFVar binder.fvarId!) do
+          unless (← instances.get).contains proof do instances.modify (·.push proof)
+    match expression with
+    | .letE name type value body nondep =>
+      visit seen instances bindings bound value
+      withLetDecl name type value (nondep := nondep) fun binding =>
+        visit seen instances (bindings.push binding) bound (body.instantiate1 binding)
+    | .lam name type body info | .forallE name type body info =>
+      withLocalDecl name info type fun binder =>
+        visit seen instances bindings (bound.push binder) (body.instantiate1 binder)
+    | .app function argument =>
+      visit seen instances bindings bound function
+      visit seen instances bindings bound argument
+    | .proj _ _ value | .mdata _ value => visit seen instances bindings bound value
+    | _ => pure ()
+
 /-- Collect finite-index evidence from sources in order, keeping its first occurrence. -/
 def collectSourceFiniteInstances (sources : Array Expr) : MetaM (List Expr) := do
   return (← sources.flatMapM sourceFiniteInstances).toList.eraseDups

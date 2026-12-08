@@ -28,9 +28,16 @@ private noncomputable def duplicateLet (x : ℝ) : ℝ :=
   y + y + y + y
 
 private def applyHelper (f : ℝ → ℝ) (x : ℝ) : ℝ := f x
+private def emptyCoordinate (i : Empty) (x : ℕ → ℝ) : ℝ :=
+  letI : Finite ℕ := Empty.elim i
+  x 0
 
 private noncomputable def projectedDuplicate : (ℝ → ℝ) × ℝ :=
   ((fun y => y + y + y + y), 0)
+
+private noncomputable def projectedLetDuplicate : (ℝ → ℝ) × ℝ :=
+  let f := fun y => y + y + y + y
+  (f, 0)
 
 private noncomputable def projectedApply : ((ℝ → ℝ) → ℝ → ℝ) × ℝ :=
   ((fun f y => f y), 0)
@@ -89,6 +96,216 @@ private meta def assertLimit (term : TSyntax `term) (kind : String)
       let message := (← error.reason.toString).toLower
       unless message.contains "limit" && message.contains kind do
         throwError "expected an expansion-{kind} limit diagnostic, got: {message}"
+
+/-! Direct recognition uses the caller's reduction and finite-instance policies. -/
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let policy : ReductionPolicy := {
+    reduce := fun _ expression preserveLets => do
+      if expression.getAppFn.isLambda then throwError "source beta reduction disabled"
+      Morew.Elab.Expr.reduceStructure expression preserveLets
+  }
+  let identity ← elaborate (← `(fun x : ℝ => x))
+  match ← reifyAffineWith identity policy with
+  | .ok result => checkResult identity result
+  | .error error => throwError "opening the decision binder used source reduction: {error.reason}"
+  let inner ← elaborate (← `(fun y : ℝ => y + y))
+  let source ← withLocalDeclD `x (mkConst ``Real) fun x =>
+    mkLambdaFVars #[x] (mkApp inner x)
+  if (← reifyAffineWith source policy).isOk then
+    throwError "opening the decision binder also reduced an inner source application"
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let source ← elaborate (← `(fun x : ℝ => x + cost 2 1 x))
+  if (← reifyAffineWith source {}).isOk then
+    throwError "direct recognition expanded a helper without a caller reduction"
+  let visited ← IO.mkRef false
+  let policy : ReductionPolicy := {
+    reduce := fun point expression preserveLets => do
+      let expression ← Morew.Elab.Expr.reduceStructure expression preserveLets
+      if expression.isAppOfArity ``cost 3 then
+        unless ← Morew.Elab.Expr.depends point expression do
+          throwError "the reduction policy received the wrong decision point"
+        visited.set true
+        let some expanded ← unfoldDefinition? expression
+          | throwError "the helper did not unfold"
+        return ← Morew.Elab.Expr.reduceStructure expanded preserveLets
+      return expression
+  }
+  match ← reifyAffineWith source policy with
+  | .ok result => checkResult source result
+  | .error error => throwError "caller-controlled reduction failed: {error.reason}"
+  unless ← visited.get do
+    throwError "recognition bypassed the caller's nested source reduction"
+  let blocked : ReductionPolicy := { policy with
+    reduce := fun point expression preserveLets => do
+      let expression ← Morew.Elab.Expr.reduceStructure expression preserveLets
+      if expression.isAppOfArity ``cost 3 then
+        throwError "caller reduction stopped"
+      policy.reduce point expression preserveLets
+  }
+  if (← reifyAffineWith source blocked).isOk then
+    throwError "recognition recovered from the caller's reduction failure"
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let expression ← elaborate (← `(fun c : ℝ => fun (hc : 0 < c) => fun x : ℝ =>
+    let y := x + 1
+    let _h : c ≠ 0 := ne_of_gt hc
+    y / c))
+  lambdaBoundedTelescope expression 2 fun _ source => do
+    let substituted ← IO.mkRef false
+    let policy : ReductionPolicy := {
+      substituteLet := fun point _ value body => do
+        unless ← Morew.Elab.Expr.depends point value do
+          throwError "recognition substituted an independent let through the dependent-let policy"
+        substituted.set true
+        pure (body.instantiate1 value)
+    }
+    match ← reifyAffineWith source policy with
+    | .ok result => checkResult source result
+    | .error error => throwError "caller-controlled let substitution failed: {error.reason}"
+    unless ← substituted.get do
+      throwError "recognition bypassed the caller's dependent-let substitution"
+    let blocked : ReductionPolicy := { policy with
+      substituteLet := fun _ _ _ _ => throwError "caller substitution stopped"
+    }
+    if (← reifyAffineWith source blocked).isOk then
+      throwError "recognition bypassed the caller's dependent-let rejection"
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let expression ← elaborate (← `(fun (ι : Type) (h : Finite ι ∧ True) (i : ι) =>
+    fun x : ι → ℝ =>
+      let _finiteEvidence : Finite ι := h.1
+      x i + 1))
+  lambdaBoundedTelescope expression 3 fun parameters source => do
+    let empty : ReductionPolicy := { finiteInstances := fun _ => pure #[] }
+    if (← reifyAffineWith source empty).isOk then
+      throwError "recognition discovered finite instances outside the supplied policy"
+    let supplied : ReductionPolicy := {
+      finiteInstances := fun _ => return #[← mkAppM ``And.left #[parameters[1]!]]
+    }
+    match ← reifyAffineWith source supplied with
+    | .ok result => checkResult source result
+    | .error error => throwError "supplied finite instance was rejected: {error.reason}"
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let source ← elaborate (← `(fun x : ℝ => x + 1))
+  let changedSource : ReductionPolicy := {
+    reduce := fun point _ _ => pure point
+  }
+  if (← reifyAffineWith source changedSource).isOk then
+    throwError "recognition certified a reduction that changed the original function"
+  let helper ← elaborate (← `(fun x : ℝ => cost 2 1 x))
+  let changedHelper : ReductionPolicy := {
+    unfold? := some (fun point _ _ => pure (some point)) }
+  if (← reifyAffineWith helper changedHelper).isOk then
+    throwError "recognition certified helper expansion that changed the original function"
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let expression ← elaborate (← `(fun (ι : Type) (h : Finite ι ∧ True) (i : ι) =>
+    fun x : ι → ℝ => dotProduct ![(1 : ℝ), 2] ![finiteCoordinate h i x, 0]))
+  lambdaBoundedTelescope expression 3 fun _ source => do
+    let policy : ReductionPolicy := {
+      finiteInstances := Morew.Elab.Expr.sourceFiniteInstancesSyntax
+      unfold? := some (fun _ expression _ => unfoldDefinition? expression)
+      prepare? := some (fun _ expression _ => Expansion.expand expression
+        (fun expression preserve => Morew.Elab.Expr.reduceStructure expression preserve)) }
+    match ← reifyAffineWith source policy with
+    | .ok result => checkResult source result
+    | .error error => throwError "helper-local finite evidence was rejected: {error.reason}"
+    if (← reifyAffineWith source { policy with finiteInstances := fun _ => pure #[] }).isOk then
+      throwError "helper expansion bypassed the supplied finite-instance policy"
+  let source ← elaborate (← `(fun x : ℕ → ℝ => fun i : Empty => emptyCoordinate i x))
+  let policy : ReductionPolicy := {
+    finiteInstances := Morew.Elab.Expr.sourceFiniteInstancesSyntax
+    unfold? := some (fun _ expression _ => unfoldDefinition? expression)
+    prepare? := some (fun _ expression _ => Expansion.expand expression
+      (fun expression preserve => Morew.Elab.Expr.reduceStructure expression preserve)) }
+  if (← reifyAffineWith source policy).isOk then
+    throwError "helper-local finite evidence escaped its coordinate binder"
+
+-- A preparation request does not stop the probe's remaining diagnostic work.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let expression ← elaborate (← `(fun (ι : Type) (i : ι) (x : ι → ℝ) => shift (x i)))
+  lambdaBoundedTelescope expression 2 fun parameters source => do
+    let events ← IO.mkRef (#[] : Array Name)
+    let scratch ← IO.mkRef (none : Option MVarId)
+    let restored ← IO.mkRef false
+    let unfolds ← IO.mkRef 0
+    let policy : ReductionPolicy := {
+      finiteInstances := Morew.Elab.Expr.sourceFiniteInstancesSyntax
+      reduce := fun point expression preserve => do
+        if expression.isAppOfArity ``shift 1 then
+          events.modify (·.push `helper)
+          scratch.set (some (← mkFreshExprMVar (mkConst ``Nat)).mvarId!)
+        if expression == mkApp point parameters[1]! then
+          events.modify (·.push `operand)
+        Morew.Elab.Expr.reduceStructure expression preserve
+      unfold? := some fun _ _ _ => do
+        unfolds.modify (· + 1)
+        return none
+      prepare? := some fun _ expression _ => do
+        events.modify (·.push `prepare)
+        if let some id ← scratch.get then
+          restored.set (!(← getMCtx).decls.contains id)
+        return expression }
+    let before ← getMCtx
+    if (← reifyAffineWith source policy).isOk then
+      throwError "preparation without finite evidence accepted an unsupported domain"
+    MorewTest.assertExprMVarStateUnchanged before "affine preparation probe"
+    unless (← events.get) == #[`helper, `operand, `prepare] do
+      throwError "preparation skipped or reordered the probe's diagnostic operand"
+    unless (← restored.get) && (← unfolds.get) == 0 do
+      throwError "preparation retained probe metavariables or unfolded during probing"
+
+-- Diagnostic-only traversal cannot request preparation or replace its original error.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let expression ← elaborate (←
+    `(fun (ι : Type) (i : ι) (x : ι → ℝ) => Real.exp (shift (x i))))
+  lambdaBoundedTelescope expression 2 fun parameters source => do
+    let operand ← IO.mkRef (none : Option Expr)
+    let preparations ← IO.mkRef 0
+    let unfolds ← IO.mkRef 0
+    let policy : ReductionPolicy := {
+      finiteInstances := Morew.Elab.Expr.sourceFiniteInstancesSyntax
+      reduce := fun point expression preserve => do
+        if expression == mkApp point parameters[1]! then operand.set (some expression)
+        Morew.Elab.Expr.reduceStructure expression preserve
+      unfold? := some fun _ _ _ => do
+        unfolds.modify (· + 1)
+        return none
+      prepare? := some fun _ expression _ => do
+        preparations.modify (· + 1)
+        return expression }
+    let .error error ← reifyAffineWith source policy
+      | throwError "diagnostic-only traversal accepted a nonlinear expression"
+    let some operand ← operand.get | throwError "diagnostic operand was not visited"
+    unless error.expression == operand do
+      throwError "preparation replaced the diagnostic operand's error"
+    unless (← preparations.get) == 0 && (← unfolds.get) == 0 do
+      throwError "diagnostic-only traversal requested preparation or unfolding"
+
+-- A successful probe still prepares an unsupported input domain without a request.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let expression ← elaborate (←
+    `(fun (ι : Type) (_h : Finite ι ∧ True) (_x : ι → ℝ) => (0 : ℝ)))
+  lambdaBoundedTelescope expression 2 fun parameters source => do
+    let preparations ← IO.mkRef 0
+    let unfolds ← IO.mkRef 0
+    let policy : ReductionPolicy := {
+      finiteInstances := Morew.Elab.Expr.sourceFiniteInstancesSyntax
+      unfold? := some fun _ _ _ => do
+        unfolds.modify (· + 1)
+        return none
+      prepare? := some fun _ expression _ => do
+        preparations.modify (· + 1)
+        let evidence ← mkAppM ``And.left #[parameters[1]!]
+        return .letE `_finiteEvidence (← inferType evidence) evidence expression true }
+    match ← reifyAffineWith source policy with
+    | .ok result => checkResult source result
+    | .error error => throwError "successful probe did not prepare its domain: {error.reason}"
+    unless (← preparations.get) == 1 && (← unfolds.get) == 0 do
+      throwError "successful probe skipped preparation or unfolded a helper"
 
 set_option morew.affine.maxExpansionDepth 0 in
 run_cmd Lean.Elab.Command.liftTermElabM do
@@ -195,12 +412,16 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     throwError "projected duplication regression no longer starts below the node limit"
   assertLimit term "node"
   assertLimit (← `(fun x : ℝ =>
+    projectedLetDuplicate.1 (x + x + x + x + x + x + x + x))) "node"
+  assertLimit (← `(fun x : ℝ =>
     projectedApply.1 duplicate (x + x + x + x + x + x + x + x))) "node"
 
 set_option morew.affine.maxExpansionNodes 1000 in
 run_cmd Lean.Elab.Command.liftTermElabM do
   assertAffine (← `(fun x : ℝ =>
     projectedDuplicate.1 (x + x + x + x + x + x + x + x)))
+  assertAffine (← `(fun x : ℝ =>
+    projectedLetDuplicate.1 (x + x + x + x + x + x + x + x)))
   assertAffine (← `(fun x : ℝ =>
     projectedApply.1 duplicate (x + x + x + x + x + x + x + x)))
 

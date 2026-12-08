@@ -65,12 +65,6 @@ def Curvature.Holds (curvature : Curvature) (domain : Set X) (f : X → ℝ) : P
   | .convex => ConvexOn ℝ domain f
   | .concave => ConcaveOn ℝ domain f
 
-/-- A typed atom with proved curvature on its evaluation domain.
-Fixed function parameters remain ordinary parameters of an atom declaration. -/
-structure Atom (domain : Set X) (curvature : Curvature) (f : X → ℝ) : Prop where
-  /-- The function has the stated curvature on the domain. -/
-  sound : curvature.Holds domain f
-
 namespace Curvature.Holds
 
 variable {domain smaller : Set X} {curvature other : Curvature} {f g : X → ℝ}

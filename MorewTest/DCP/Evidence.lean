@@ -1,0 +1,366 @@
+/-
+Copyright 2026 Hao Zhu
+SPDX-License-Identifier: Apache-2.0
+-/
+module
+
+import Morew.Elab.DCP.Evidence
+import MorewTest.ElabSupport
+import Lean.Meta.Tactic.AuxLemma
+
+/-! DCP domain evidence preserves exact propositions, finite support, and caller state. -/
+
+namespace MorewTest.DCP.Evidence
+
+open Lean Lean.Meta Lean.Elab.Term
+open Morew.Elab.DCP
+open Matrix
+
+private meta def checkEvidenceExpr (goal : Expr) (success : Bool := true)
+    (facts : Array Expr := #[]) (maxSteps : Nat := 4096) : MetaM Unit := do
+  let before ← getMCtx
+  let proof? ← Evidence.prove? goal facts (maxSteps := maxSteps)
+  MorewTest.assertExprMVarStateUnchanged before "DCP evidence"
+  match proof?, success with
+  | some proof, true =>
+    MorewTest.checkCompleteWithKernel proof "incomplete DCP evidence"
+    unless ← isDefEq (← inferType proof) goal do
+      throwError "DCP evidence proves the wrong proposition"
+  | none, false => pure ()
+  | some _, false => throwError "unexpected evidence for {goal}"
+  | none, true => throwError "missing evidence for {goal}"
+
+private meta def checkEvidence (term : TSyntax `term) (success : Bool := true)
+    (facts : Array Expr := #[]) (maxSteps : Nat := 4096) : TermElabM Unit := do
+  let expression ← MorewTest.Affine.elaborate term
+  lambdaTelescope expression fun _ goal => checkEvidenceExpr goal success facts maxSteps
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `((0 : ℝ) ≤ 2))
+  checkEvidence (← `((-2 : ℝ) < 0))
+  checkEvidence (← `(fun x : ℝ => fun (_ : 0 < x) => 0 ≤ x))
+  checkEvidence (← `(fun x : ℝ => fun (_ : x < 0) => x ≠ 0))
+  checkEvidence (← `(fun x : ℝ => fun (_ : 0 < x) => (0 : ℝ) ≠ x))
+  checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ x) => -x ≤ 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 < x) (_ : 0 ≤ y) => 0 < x + y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : y < 0) => 0 < x - y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x ≤ 0) (_ : y ≤ 0) => 0 ≤ x * y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x ≤ 0) (_ : 0 ≤ y) => x / y ≤ 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 < x) (_ : y < 0) => x / y < 0))
+  checkEvidence (← `(fun x : ℝ => fun (_ : x < 0) => x⁻¹ < 0))
+  checkEvidence (← `(fun x : ℝ => 0 ≤ |x|))
+  checkEvidence (← `(fun x : ℝ => fun (_ : 0 < x) => 0 < |x|))
+  checkEvidence (← `(fun x : ℝ => 0 ≤ x⁺))
+  checkEvidence (← `(fun x : ℝ => fun (_ : 0 < x) => 0 < x⁺))
+  checkEvidence (← `(fun x : ℝ => 0 ≤ x ^ 2))
+  checkEvidence (← `(fun x : ℝ => fun (_ : x ≠ 0) => 0 < x ^ 2))
+  checkEvidence (← `(fun x : ℝ => 0 < Real.exp x))
+  checkEvidence (← `(fun x : ℝ => 0 ≤ Real.sqrt x))
+  checkEvidence (← `(fun x : ℝ => fun (_ : 0 < x) => 0 < Real.sqrt x))
+  checkEvidence (← `(fun x : ℝ => 0 < Real.sqrt x)) false
+  checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ x) => 0 < x)) false
+
+-- Numeric evidence uses the goal's canonical real order despite unrelated local instances.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun [LT ℝ] => @LT.lt ℝ Real.instLT 0 2))
+  checkEvidence (← `(fun [LE ℝ] [LT ℝ] [Preorder ℝ] => @LE.le ℝ Real.instLE 0 2))
+  checkEvidence (← `(fun [LT ℝ] => @LT.lt ℝ inferInstance 0 2)) false
+  checkEvidence (← `(@LT.lt ℝ ⟨fun a b => b < a⟩ 0 2)) false
+
+-- Local lets may close numeric goals, including chains of arithmetic values.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let two ← MorewTest.Affine.elaborate (← `((2 : ℝ)))
+  let lowerBound ← MorewTest.Affine.elaborate (← `(fun a : ℝ => 1 ≤ a))
+  let strictBound ← MorewTest.Affine.elaborate (← `(fun a : ℝ => 2 < a))
+  let successor ← MorewTest.Affine.elaborate (← `(fun a : ℝ => a + 1))
+  let reversedBound ← MorewTest.Affine.elaborate
+    (← `(fun a : ℝ => @LE.le ℝ ⟨fun x y => y ≤ x⟩ 1 a))
+  withLetDecl `a (mkConst ``Real) two fun a => do
+    checkEvidenceExpr (lowerBound.beta #[a])
+    checkEvidenceExpr (strictBound.beta #[a]) false
+    withLetDecl `b (mkConst ``Real) a fun b => do
+      checkEvidenceExpr (lowerBound.beta #[b])
+      checkEvidenceExpr (reversedBound.beta #[b]) false
+      withLetDecl `c (mkConst ``Real) (successor.beta #[b]) fun c => do
+        checkEvidenceExpr (strictBound.beta #[c])
+  withLocalDeclD `a (mkConst ``Real) fun a => do
+    withLetDecl `b (mkConst ``Real) a fun b => do
+      checkEvidenceExpr (lowerBound.beta #[b]) false
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) => 0 ≤ x • y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x ≤ 0) (_ : y ≤ 0) => 0 ≤ x • y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x ≤ 0) (_ : 0 ≤ y) => x • y ≤ 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : y ≤ 0) => x • y ≤ 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 < x) (_ : 0 < y) => 0 < x • y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x < 0) (_ : y < 0) => 0 < x • y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x < 0) (_ : 0 < y) => x • y < 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 < x) (_ : y < 0) => x • y < 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) => 0 < x • y)) false
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) => 0 ≤ max x y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ y) => 0 ≤ max x y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x ≤ 0) (_ : y ≤ 0) => max x y ≤ 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 < x) => 0 < max x y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 < y) => 0 < max x y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x < 0) (_ : y < 0) => max x y < 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) => 0 ≤ min x y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x ≤ 0) => min x y ≤ 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : y ≤ 0) => min x y ≤ 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 < x) (_ : 0 < y) => 0 < min x y))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x < 0) => min x y < 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : y < 0) => min x y < 0))
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x ≤ 0) => max x y ≤ 0)) false
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) => 0 ≤ min x y)) false
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) => 0 < min x y)) false
+  checkEvidence (← `(fun x y : ℝ => fun (_ : x ≤ 0) (_ : y ≤ 0) => max x y < 0)) false
+
+-- Unrelated supplied ranges must leave capacity for elementary sign rules.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let exponential ← MorewTest.Affine.elaborate (← `(show
+    Set.MapsTo (fun x : ℝ => Real.exp x) Set.univ (Set.Ioi 0)
+    from fun x _ => Real.exp_pos x))
+  let square ← MorewTest.Affine.elaborate (← `(show
+    Set.MapsTo (fun x : ℝ => x ^ 2) Set.univ (Set.Ici 0)
+    from fun x _ => (sq_nonneg x : (0 : ℝ) ≤ x ^ 2)))
+  for facts in #[#[exponential, square], #[square, exponential]] do
+    checkEvidence (← `(Set.MapsTo (fun x : ℝ => max (Real.exp x) (x ^ 2))
+      Set.univ (Set.Ici 0))) (facts := facts) (maxSteps := 256)
+    checkEvidence (← `(Set.MapsTo (fun x : ℝ => max (x ^ 2) (Real.exp x))
+      Set.univ (Set.Ici 0))) (facts := facts) (maxSteps := 256)
+
+private noncomputable def shifted (x : ℝ) : ℝ := x + 1
+private def supported (s : Finset ℕ) (i : ℕ) : Prop := i ∈ s
+
+-- The fallback still matches facts through ordinary definitional aliases.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ shifted x) => 0 ≤ x + 1))
+  checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ x + 1) => 0 ≤ shifted x))
+
+-- Infer a fact's unused index from a premise in scope, retaining alternatives and aliases.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (s : Finset ℕ) (i j : ℕ) (P : ℕ → Prop) (Q : Prop)
+    (_ : i ∈ s) (_ : j ∈ s) (_ : P j) (_ : ∀ k ∈ s, P k → Q) => Q))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (P : Prop)
+    (_ : i ∈ s) (_ : ∀ j, supported s j → P) => P))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (P : Prop)
+    (_ : i ∈ s) (_ : ∀ j, supported s j → P) => P)) false (maxSteps := 1)
+  checkEvidence (← `(fun (s : Finset ℕ) (P : Prop) (_ : ∀ i ∈ s, P) => P)) false
+  checkEvidence (← `(fun (P : Prop) (_ : ∀ i ∈ (∅ : Finset ℕ), P) => P)) false
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (P : Prop)
+    (_ : i ∈ s ∧ True) (_ : ∀ j ∈ s, P) => P))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (P : Prop)
+    (_ : True ∧ (i ∈ s ∧ True)) (_ : ∀ j, supported s j → P) => P))
+  checkEvidence (← `(fun (s : Finset ℕ) (i j : ℕ) (P : ℕ → Prop) (Q : Prop)
+    (_ : i ∈ s ∧ j ∈ s) (_ : P j) (_ : ∀ k ∈ s, P k → Q) => Q))
+  checkEvidence (← `(fun (s t : Finset ℕ) (i : ℕ) (P : Prop)
+    (_ : i ∈ t ∧ True) (_ : ∀ j ∈ s, P) => P)) false
+  checkEvidence (← `(fun (s : Finset ℕ) (P : Prop)
+    (_ : True ∧ True) (_ : ∀ j ∈ s, P) => P)) false
+  checkEvidence (← `(fun (P : Prop)
+    (_ : True ∧ True) (_ : ∀ j ∈ (∅ : Finset ℕ), P) => P)) false
+
+-- Conjunctions retain quantified facts and all of their enclosing scope premises.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (f : ℕ → ℝ) (_ : (∀ i, 0 ≤ f i) ∧ True) => 0 ≤ f 0))
+  checkEvidence (← `(fun (s t : Finset ℕ) (i j : ℕ) (P : ℕ → ℕ → Prop)
+    (_ : i ∈ s) (_ : j ∈ t) (_ : ∀ k ∈ s, True ∧ (∀ l ∈ t, P k l)) => P i j))
+  checkEvidence (← `(fun (s t : Finset ℕ) (i j : ℕ) (P : ℕ → ℕ → Prop)
+    (_ : i ∈ s) (_ : ∀ k ∈ s, True ∧ (∀ l ∈ t, P k l)) => P i j)) false
+  checkEvidence (← `(fun (s t : Finset ℕ) (i j : ℕ) (P : ℕ → ℕ → Prop)
+    (_ : j ∈ t) (_ : ∀ k ∈ s, True ∧ (∀ l ∈ t, P k l)) => P i j)) false
+  checkEvidence (← `(fun (D : Set ℝ) (f : ℝ → ℝ)
+    (_ : Set.MapsTo f D (Set.Ici 0) ∧ True) =>
+    Set.MapsTo (fun x => f x + 1) D (Set.Ioi 0)))
+  checkEvidence (← `(fun (D E : Set ℝ) (f : ℝ → ℝ)
+    (_ : Set.MapsTo f E (Set.Ici 0) ∧ True) =>
+    Set.MapsTo (fun x => f x + 1) D (Set.Ioi 0))) false
+  checkEvidence (← `(fun (n : ℕ) => Set.MapsTo (fun x : Fin n → ℝ => x)
+    ((Set.pi Set.univ (fun _ => Set.Ioi (0 : ℝ))) ∩ Set.univ)
+    (Set.pi Set.univ (fun _ => Set.Ici (0 : ℝ)))))
+  checkEvidence (← `(fun (n : ℕ) => Set.MapsTo (fun x : Fin n → ℝ => x)
+    ((Set.pi Set.univ (fun _ => Set.Ici (0 : ℝ))) ∩ Set.univ)
+    (Set.pi Set.univ (fun _ => Set.Ioi (0 : ℝ))))) false
+
+-- Nested scopes infer indices from complete premises and retain failed alternatives.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (s t : Finset ℕ) (i j k : ℕ) (P : ℕ → Prop) (Q : Prop)
+    (_ : (i ∈ s ∧ j ∈ s) ∧ k ∈ t) (_ : P j)
+    (_ : ∀ a, supported s a → True ∧ (∀ b, supported t b → P a → Q)) => Q))
+  checkEvidence (← `(fun (s t : Finset ℕ) (i j : ℕ) (P : ℕ → Prop) (Q : Prop)
+    (_ : i ∈ s ∧ j ∈ s) (_ : P j)
+    (_ : ∀ a, supported s a → True ∧ (∀ b, supported t b → P a → Q)) => Q)) false
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (Q : Prop)
+    (_ : i ∈ s) (_ : ∀ a, supported s a → True ∧ False) => Q))
+  checkEvidence (← `(fun (s : Finset ℕ) (Q : Prop)
+    (_ : ∀ a, supported s a → True ∧ False) => Q)) false
+  checkEvidence (← `(fun (s t : Finset ℕ) (P : Prop)
+    (_ : ∀ i ∈ t, i ∈ s) (_ : ∀ i ∈ s, P) => P)) false
+
+-- Backtracking preserves spent work; exhausted searches preserve caller state.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let expression ← MorewTest.Affine.elaborate (← `(fun (s : Finset ℕ) (i j : ℕ)
+    (P : ℕ → Prop) (Q : Prop) (_ : i ∈ s ∧ j ∈ s) (_ : P j)
+    (_ : ∀ k, supported s k → P k → Q) => Q))
+  lambdaTelescope expression fun _ goal => do
+    let used ← IO.mkRef 0
+    let charge (limit : Nat) : MetaM Bool := do
+      let spent ← used.get
+      if spent ≥ limit then return false
+      used.set (spent + 1)
+      return true
+    let before ← getMCtx
+    let some proof ← Evidence.prove? goal (spend? := some (charge 4096))
+      | throwError "scoped evidence failed with sufficient budget"
+    MorewTest.checkCompleteWithKernel proof "incomplete scoped evidence"
+    MorewTest.assertExprMVarStateUnchanged before "scoped evidence"
+    let spent ← used.get
+    unless spent > 1 do throwError "scoped evidence did not charge its search"
+    used.set 0
+    if (← Evidence.prove? goal (spend? := some (charge (spent - 1)))).isSome then
+      throwError "scoped evidence succeeded without its required budget"
+    unless (← used.get) == spent - 1 do throwError "scoped evidence restored spent work"
+    MorewTest.assertExprMVarStateUnchanged before "exhausted scoped evidence"
+    let some proof ← Evidence.prove? goal
+      | throwError "exhausted scoped evidence affected the next search"
+    MorewTest.checkCompleteWithKernel proof "incomplete evidence after exhaustion"
+    MorewTest.assertExprMVarStateUnchanged before "evidence after exhaustion"
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (s : Finset ℕ) (w : ℕ → ℝ)
+    (_ : ∀ i ∈ s, 0 ≤ w i) (x : ℝ) (_ : 0 ≤ x) => 0 ≤ ∑ i ∈ s, w i * x))
+  checkEvidence (← `(fun (s : Finset ℕ) (w : ℕ → ℝ)
+    (_ : ∀ i ∈ s, w i ≤ 0) => (∑ i ∈ s, w i) ≤ 0))
+  checkEvidence (← `(fun (s : Finset ℕ) (t : ℕ → Finset ℕ) (w : ℕ → ℕ → ℝ)
+    (_ : ∀ i ∈ s, ∀ j ∈ t i, 0 ≤ w i j) (x : ℝ) (_ : 0 ≤ x) =>
+    0 ≤ ∑ i ∈ s, ∑ j ∈ t i, w i j * x))
+  checkEvidence (← `(fun (s t : Finset ℕ) (w : ℕ → ℝ)
+    (_ : ∀ i ∈ t, 0 ≤ w i) => 0 ≤ ∑ i ∈ s, w i)) false
+  checkEvidence (← `(fun (w : ℕ → ℝ) => 0 ≤ ∑ i ∈ (∅ : Finset ℕ), w i))
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(Set.MapsTo (fun x : ℝ => Real.exp x) Set.univ (Set.Ioi 0)))
+  checkEvidence (← `(Set.MapsTo (fun x : ℝ => Real.sqrt x) (Set.Ioi 0) (Set.Ioi 0)))
+  checkEvidence (← `(Set.MapsTo (fun x : ℝ => |x|) Set.univ (Set.Ici 0)))
+  checkEvidence (← `(Set.MapsTo (fun x : ℝ => x) (Set.Icc 0 1) (Set.Ici 0)))
+  checkEvidence (← `(Set.MapsTo (fun x : ℝ => x) (Set.Ici 0 ∩ Set.Iic 1) (Set.Icc 0 1)))
+  checkEvidence (← `(fun (n : ℕ) => Set.MapsTo (fun x : Fin n → ℝ => x)
+    (Set.pi Set.univ (fun _ => Set.Ioi (0 : ℝ)))
+    (Set.pi Set.univ (fun _ => Set.Ici (0 : ℝ)))))
+  checkEvidence (← `(fun (D : Set ℝ) (f : ℝ → ℝ)
+    (_ : Set.MapsTo f D (Set.Ioi 0)) => Set.MapsTo (fun x => Real.sqrt (f x)) D (Set.Ioi 0)))
+  checkEvidence (← `(fun (s : Finset ℕ) (D : Set ℝ) (f : ℕ → ℝ → ℝ)
+    (_ : ∀ i ∈ s, Set.MapsTo (f i) D (Set.Ici 0)) =>
+    Set.MapsTo (fun x => ∑ i ∈ s, f i x) D (Set.Ici 0)))
+  checkEvidence (← `(fun (s : Finset ℕ) (D : Set ℝ) (f : ℝ → ℝ)
+    (_ : ∀ i ∈ s, Set.MapsTo f D (Set.Ioi 0)) =>
+    Set.MapsTo (fun x => ∑ _i ∈ s, f x) D (Set.Ici 0)))
+  checkEvidence (← `(fun (s : Finset ℕ) (t : ℕ → Finset ℕ) (D : Set ℝ) (f : ℝ → ℝ)
+    (_ : ∀ i ∈ s, ∀ j ∈ t i, Set.MapsTo f D (Set.Ioi 0)) =>
+    Set.MapsTo (fun x => ∑ i ∈ s, ∑ _j ∈ t i, f x) D (Set.Ici 0)))
+  checkEvidence (← `(fun (s t : Finset ℕ) (D : Set ℝ) (f : ℝ → ℝ)
+    (_ : ∀ i ∈ t, Set.MapsTo f D (Set.Ioi 0)) =>
+    Set.MapsTo (fun x => ∑ _i ∈ s, f x) D (Set.Ici 0))) false
+  checkEvidence (← `(fun (s : Finset ℕ) (D : Set ℝ) (f : ℝ → ℝ)
+    (_ : ∀ i ∈ s, Set.MapsTo f D (Set.Ioi 0)) =>
+    Set.MapsTo f D (Set.Ici 0))) false
+  checkEvidence (← `(fun (n : ℕ) (D : Set ℝ) (f : Fin n → ℝ → ℝ)
+    (_ : ∀ i, Set.MapsTo (f i) D (Set.Ioi 0)) =>
+    Set.MapsTo (fun x i => Real.sqrt (f i x)) D
+      (Set.pi Set.univ (fun _ => Set.Ioi (0 : ℝ)))))
+  checkEvidence (← `(Set.MapsTo (fun x : ℝ => ![Real.exp x, Real.exp (x + 1)])
+    Set.univ (Set.Ici (0 : Fin 2 → ℝ))))
+  checkEvidence (← `(Set.MapsTo (fun x : ℝ => ![Real.exp x, Real.exp (x + 1)])
+    Set.univ (Set.pi Set.univ (fun _ => Set.Ioi (0 : ℝ)))))
+  checkEvidence (← `(fun (D : Set ℝ) (f g : ℝ → ℝ)
+    (_ : Set.MapsTo f D (Set.Ioi 0)) (_ : Set.MapsTo g D (Set.Ioi 0)) =>
+    Set.MapsTo (fun x => ![f x, g x]) D
+      (Set.pi Set.univ (fun _ => Set.Ioi (0 : ℝ)))))
+  checkEvidence (← `(Set.MapsTo (fun _ : ℝ => (![] : Fin 0 → ℝ))
+    Set.univ (Set.Ici (0 : Fin 0 → ℝ))))
+  checkEvidence (← `(Set.MapsTo (fun x : ℝ => ![Real.exp x, -Real.exp x])
+    Set.univ (Set.Ici (0 : Fin 2 → ℝ)))) false
+  checkEvidence (← `(Set.MapsTo (fun x : ℝ => x) (Set.Ici 0) (Set.Ioi 0))) false
+
+/-! Elementary rules preserve the actual operation and order instances. -/
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) =>
+    0 ≤ @HAdd.hAdd ℝ ℝ ℝ ⟨fun a b => -(a + b)⟩ x y)) false
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) =>
+    0 ≤ @HSMul.hSMul ℝ ℝ ℝ ⟨fun a b => -(a * b)⟩ x y)) false
+  checkEvidence (← `(fun x : ℝ => @LE.le ℝ ⟨fun a b => b < a⟩ 0 |x|)) false
+  checkEvidence (← `(fun [HAdd ℝ ℝ ℝ] [LE ℝ] (x : ℝ) =>
+    @LE.le ℝ inferInstance 0 x)) false
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) =>
+    0 ≤ @Max.max ℝ ⟨fun a _ => -a⟩ x y)) false
+  checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) =>
+    0 ≤ @Min.min ℝ ⟨fun a _ => -a⟩ x y)) false
+
+private structure Nonnegative (x : ℝ) where
+  proof : 0 ≤ x
+
+/-! Callback proofs are checked, and generated declarations obey the transaction boundary. -/
+
+private meta def checkCallback (fail : Bool) : TermElabM Unit := do
+  let expression ← MorewTest.Affine.elaborate
+    (← `(fun x : ℝ => fun (_ : Nonnegative x) => 0 ≤ x))
+  lambdaTelescope expression fun parameters goal => do
+    let created ← IO.mkRef (#[] : Array Name)
+    let callback (target : Expr) : MetaM (Option Expr) := do
+      let proof ← mkProjection parameters[1]! `proof
+      unless ← isDefEq (← inferType proof) target do return none
+      let proof ← mkLambdaFVars parameters proof
+      let name ← mkAuxLemma [] (← inferType proof) proof (cache := false)
+      created.modify (·.push name)
+      return some (mkAppN (mkConst name) parameters)
+    let target ← if fail then mkAppM ``And #[goal, ← mkAppM ``LT.lt #[parameters[0]!,
+      (← elabTerm (← `((0 : ℝ))) none)]] else pure goal
+    let before ← getMCtx
+    let proof? ← Evidence.prove? target #[] callback
+    MorewTest.assertExprMVarStateUnchanged before "DCP evidence callback"
+    unless proof?.isSome == !fail do throwError "unexpected callback evidence result"
+    if let some proof := proof? then
+      MorewTest.checkCompleteWithKernel proof "incomplete callback evidence"
+    let names ← created.get
+    unless !names.isEmpty do throwError "DCP callback was not exercised"
+    for name in names do
+      unless (← getEnv).contains name == !fail do
+        throwError "DCP evidence retained or discarded the wrong callback declaration"
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkCallback false
+  checkCallback true
+  let hole ← mkFreshExprMVar (mkConst ``Real)
+  let goal ← mkAppM ``LE.le #[← elabTerm (← `((0 : ℝ))) none, hole]
+  let before ← getMCtx
+  if (← Evidence.prove? goal).isSome then throwError "incomplete goal was accepted"
+  MorewTest.assertExprMVarStateUnchanged before "incomplete DCP evidence"
+  let goal ← elabTerm (← `((0 : ℝ) ≤ 1)) none
+  let before ← getMCtx
+  let callback (target : Expr) : MetaM (Option Expr) := return some (← mkSorry target true)
+  -- The invalid callback is ignored; the closed numerical goal still has a checked proof.
+  let some proof ← Evidence.prove? goal #[] callback | throwError "numeric evidence failed"
+  MorewTest.checkCompleteWithKernel proof "callback placeholder escaped"
+  MorewTest.assertExprMVarStateUnchanged before "invalid DCP evidence callback"
+  let chargeCalls ← IO.mkRef 0
+  let denied : MetaM Bool := do
+    chargeCalls.modify (· + 1)
+    return false
+  if (← Evidence.prove? goal #[] (fun _ => pure none) 0 (some denied)).isSome then
+    throwError "zero evidence budget was ignored"
+  unless (← chargeCalls.get) == 0 do
+    throwError "exhausted local evidence budget consulted the external spender"
+  let before ← getMCtx
+  let providerCalls ← IO.mkRef 0
+  let provider (_ : Expr) : MetaM (Option Expr) := do
+    providerCalls.modify (· + 1)
+    return none
+  if (← Evidence.prove? goal #[] provider 4096 (some denied)).isSome then
+    throwError "external evidence budget was ignored"
+  unless (← chargeCalls.get) == 1 && (← providerCalls.get) == 0 do
+    throwError "external evidence refusal did not stop the search"
+  MorewTest.assertExprMVarStateUnchanged before "external DCP evidence budget"
+
+end MorewTest.DCP.Evidence
