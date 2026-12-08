@@ -77,7 +77,22 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     (_ : ∀ i ∈ s, 1 ≤ x i) (_ : x 0 ≤ t) => 0 < t)) false
   checkEvidence (← `(fun (ι : Type) (_i : ι) (a : ι → ℝ) (t : ℝ)
     (_ : ∀ i, 1 ≤ a i) (_ : ∀ i, a i ≤ t) => 0 < t))
+  checkEvidence (← `(fun (a : Fin 3 → ℝ) (b : Fin 2 → ℝ) (j : Fin 2 → Fin 3) (t : ℝ)
+    (_ : ∀ k, 1 ≤ a k) (_ : ∀ i, a (j i) ≤ b i) (_ : b 0 ≤ t) => 0 < t))
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (_ : ∀ i, ![1, 2] i ≤ x i) => 0 < x 0))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (_ : ∀ i, 1 + ![1, 2] i ≤ x i) => 0 < x 0))
+  checkEvidence (← `(fun (x : Fin 2 → Fin 2 → ℝ)
+    (_ : ∀ i j, x i j = ![![1, 2], ![3, 4]] i j) => 0 < x 0 0))
+
+-- A bound on the whole expression can establish its sign without establishing
+-- any sign for its individual summands.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (n : ℕ) (x y : Fin n → ℝ) (i : Fin n)
+    (_ : ∀ i, 1 ≤ x i + y i) => 0 < x i + y i))
+  checkEvidence (← `(fun (n : ℕ) (s : Fin n → Finset (Fin n)) (i j : Fin n)
+    (_ : j ∈ s i) (a : ℝ) (_ : 0 < a) => Set.MapsTo
+      (fun x : (Fin n → ℝ) × (Fin n → ℝ) => x.1 i + x.2 j)
+      (Set.univ ∩ { x | ∀ i, ∀ j ∈ s i, a ≤ x.1 i + x.2 j }) (Set.Ioi 0)))
 
 -- Numeric evidence uses the goal's canonical real order despite unrelated local instances.
 run_cmd Lean.Elab.Command.liftTermElabM do

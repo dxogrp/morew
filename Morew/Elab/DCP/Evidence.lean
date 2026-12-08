@@ -109,15 +109,17 @@ private def canonical (source expected : Expr) (operands : Nat) : MetaM Bool := 
 /-- Reduce a literal coordinate of an explicitly constructed vector, preserving
 named mathematical operations in the selected coordinate. Symbolic indices and
 arbitrary vector functions remain unchanged. -/
-private partial def reduceCoordinates (expression : Expr) : MetaM Expr := do
+private partial def reduceCoordinates [Monad m] [MonadLiftT MetaM m]
+    (expression : Expr) (charge : m Bool := pure true) : m Expr := do
   let expression ← Expr.reduceStructure expression (preserveLets := true)
   let args := expression.getAppArgs
   if expression.isAppOfArity ``Matrix.vecCons 5 then
+    unless ← charge do return expression
     let some index ← getNatValue? (← whnf (← mkAppM ``Fin.val #[args[4]!]))
       | return expression
-    if index == 0 then return ← reduceCoordinates args[2]!
+    if index == 0 then return ← reduceCoordinates args[2]! charge
     let tailIndex ← mkAppM ``Fin.ofNat #[args[1]!, mkNatLit (index - 1)]
-    return ← reduceCoordinates (mkApp args[3]! tailIndex)
+    return ← reduceCoordinates (mkApp args[3]! tailIndex) charge
   return expression
 
 private def membershipContext : MetaM Simp.Context := do
@@ -174,27 +176,39 @@ private def realComparison? (proposition : Expr) : MetaM (Option Expr) := do
   unless ← isDefEq proposition expected do return none
   return some expected
 
--- Apply only to a comparison already checked by `realComparison?`. Reduce a
--- coordinate after specialization has fixed its index, so linarith sees literals.
-private def reduceComparisonCoordinates (comparison : Expr) : MetaM Expr := do
+-- Reduce fixed coordinates after specialization. A coordinate can occur in an
+-- arithmetic operand, or be applied to another index in a matrix literal.
+private def reduceLinearCoordinates (expression : Expr) : SearchM Expr := do
+  let expression ← reduceCoordinates expression spend
+  if (expression.find? (·.isConstOf ``Matrix.vecCons)).isNone then return expression
+  let (result, _) ← transformWithCache expression {} (skipInstances := true) (pre := fun term => do
+    unless ← spend do return .done term
+    if term.isAppOf ``Matrix.vecCons then
+      let args := term.getAppArgs
+      if args.size ≥ 5 then
+        let coordinate := mkAppN term.getAppFn (args.extract 0 5)
+        let reduced ← reduceCoordinates coordinate spend
+        if reduced != coordinate then
+          return .visit (← Expr.reduceStructure (mkAppN reduced (args.extract 5 args.size)))
+    return .continue)
+  return result
+
+-- Apply only to a comparison already checked by `realComparison?`.
+private def reduceComparisonCoordinates (comparison : Expr) : SearchM Expr := do
   let args := comparison.getAppArgs
   let leftIndex := args.size - 2
   let rightIndex := args.size - 1
-  let left ← reduceCoordinates args[leftIndex]!
-  let right ← reduceCoordinates args[rightIndex]!
+  let left ← reduceLinearCoordinates args[leftIndex]!
+  let right ← reduceLinearCoordinates args[rightIndex]!
   return mkAppN comparison.getAppFn ((args.set! leftIndex left).set! rightIndex right)
 
 -- Relevant source indices and indices already in scope may instantiate quantified
 -- evidence. Arbitrary real expressions are never enumerated as quantified arguments.
-private def linearArguments (sources : Array Expr) : SearchM (Array Expr) := do
-  let mut localTerms := []
-  for declaration in ← getLCtx do
-    unless ← spend do break
-    unless declaration.isImplementationDetail || (← isProp declaration.type) do
-      localTerms := declaration.toExpr :: localTerms
-  let mut pending := sources.toList ++ localTerms.reverse
-  let mut seen : ExprSet := {}
-  let mut arguments := #[]
+private def linearArguments (sources : Array Expr) (seen : ExprSet) (arguments : Array Expr) :
+    SearchM (ExprSet × Array Expr) := do
+  let mut pending := sources.toList
+  let mut seen := seen
+  let mut arguments := arguments
   while let expression :: rest := pending do
     pending := rest
     if seen.contains expression || expression.hasLooseBVars then continue
@@ -208,7 +222,7 @@ private def linearArguments (sources : Array Expr) : SearchM (Array Expr) := do
     | .app function argument => pending := function :: argument :: pending
     | .proj _ _ value | .mdata _ value => pending := value :: pending
     | _ => pure ()
-  return arguments
+  return (seen, arguments)
 
 private def linearArithmetic (goal : Expr) (facts : Array Expr) : MetaM Expr :=
   State.withInstances `_dcpLinear
@@ -220,6 +234,11 @@ private def linearArithmetic (goal : Expr) (facts : Array Expr) : MetaM Expr :=
     let result ← mkFreshExprMVar goal
     Mathlib.Tactic.Linarith.linarith true facts.toList {} result.mvarId!
     instantiateMVars result
+
+private def tryLinearArithmetic (goal : Expr) (facts : Array Expr) : SearchM (Option Expr) := do
+  if facts.isEmpty || !(← spend) then return none
+  attempt goal do
+    return some (← linearArithmetic goal facts)
 
 mutual
 
@@ -293,8 +312,6 @@ private partial def collectLinearFacts (proof : Expr) (arguments : Array Expr)
 private partial def linearWithRanges (goal : Expr) (facts arguments : Array Expr)
     (depth : Nat) : SearchM (Option Expr) := do
   if depth ≥ 64 || !(← spend) then return none
-  if let some proof ← attempt goal do
-      return some (← linearArithmetic goal facts) then return some proof
   let mut known : ExprSet := {}
   let mut sources := #[goal]
   for fact in facts do
@@ -310,7 +327,9 @@ private partial def linearWithRanges (goal : Expr) (facts arguments : Array Expr
       let extra ← extra.filterM fun proof => return !known.contains (← inferType proof)
       if extra.isEmpty then return none
       withReader (fun context => { context with facts := context.facts ++ extra }) do
-        linearWithRanges goal (facts ++ extra) arguments (depth + 1))
+        let facts := facts ++ extra
+        if let some proof ← tryLinearArithmetic goal facts then return some proof
+        linearWithRanges goal facts arguments (depth + 1))
 
 private partial def proveLinear (goal : Expr) (facts : Array Expr)
     (depth : Nat) : SearchM (Option Expr) := do
@@ -326,14 +345,32 @@ private partial def proveLinear (goal : Expr) (facts : Array Expr)
       known := known.insert type
       sources := sources.push type
     comparisons := comparisons ++ direct
-  -- Complete comparisons can connect the goal to finite coordinates that are
-  -- absent from it. Discover those indices before specializing quantified facts.
-  let arguments ← linearArguments sources
-  for fact in facts do
-    let specialized ← collectLinearFacts fact arguments depth .scoped known
-    for comparison in specialized do
-      known := known.insert (← inferType comparison)
-    comparisons := comparisons ++ specialized
+  if let some proof ← tryLinearArithmetic goal comparisons then return some proof
+  for declaration in ← getLCtx do
+    unless ← spend do break
+    unless declaration.isImplementationDetail || (← isProp declaration.type) do
+      sources := sources.push declaration.toExpr
+  let mut seen : ExprSet := {}
+  let mut arguments := #[]
+  let mut first := true
+  -- A specialized fact can expose another index, such as `j 0`, that unlocks
+  -- a different quantified fact. Retry only after obtaining new arguments.
+  while !sources.isEmpty do
+    let (visited, candidates) ← linearArguments sources seen arguments
+    if !first && candidates.size == arguments.size then break
+    first := false
+    seen := visited
+    arguments := candidates
+    sources := #[]
+    for fact in facts do
+      let specialized ← collectLinearFacts fact arguments depth .scoped known
+      for comparison in specialized do
+        let type ← inferType comparison
+        known := known.insert type
+        sources := sources.push type
+      comparisons := comparisons ++ specialized
+    unless sources.isEmpty do
+      if let some proof ← tryLinearArithmetic goal comparisons then return some proof
   if comparisons.isEmpty then return none
   linearWithRanges goal comparisons arguments depth
 
@@ -488,6 +525,40 @@ private partial def rule (goal : Expr) (name : Name) (values : Array Expr)
       fact := fact.apply argument
     return none
 
+-- When a scoped comparison bounds the whole expression, proving the bound's
+-- sign can be much cheaper than attempting to prove signs for both operands.
+private partial def proveSignThroughBound (goal : Expr) (sign : Sign) (value : Expr)
+    (depth : Nat) : SearchM (Option Expr) := do
+  let lower := sign == .nonneg || sign == .positive
+  let strict := sign == .positive || sign == .negative
+  for proof in ← availableFacts do
+    if let some result ← attempt goal <| visitFact goal { proof } .scoped (requireGoal := false)
+        fun fact => do
+          let some comparison ← realComparison? (← inferType fact.proof) | return none
+          if comparison.isAppOf ``Eq then return none
+          let args := comparison.getAppArgs
+          unless ← withReducible (isDefEq value args[if lower then 3 else 2]!) do
+            return none
+          let some proof ← solveArguments comparison fact depth | return none
+          let comparison ← instantiateMVars comparison
+          let bound := comparison.getAppArgs[if lower then 2 else 3]!
+          let strictComparison := comparison.isAppOf ``LT.lt
+          let boundSign := if strictComparison then
+              (if lower then Sign.nonneg else .nonpos)
+            else sign
+          let some margin ← proveCore (signGoal boundSign bound) (depth + 1) | return none
+          let result ← RealOrder.withInstances do
+            let proof ← mkAppOptM ``id #[some comparison, some proof]
+            let proof ← if strictComparison && !strict then
+                mkAppM ``le_of_lt #[proof]
+              else pure proof
+            let trans := if !strict then ``le_trans
+              else if lower != strictComparison then ``lt_of_lt_of_le else ``lt_of_le_of_lt
+            mkAppM trans (if lower then #[margin, proof] else #[proof, margin])
+          return some result then
+      return some result
+  return none
+
 private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
     (depth : Nat) : SearchM (Option Expr) := do
   let value ← reduceCoordinates source
@@ -507,11 +578,13 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
     let b : Q(ℝ) := args[5]!
     let mut names : Array Name := #[]
     if head == some ``HAdd.hAdd && (← canonical value q($a + $b) 2) then
+      if let some proof ← proveSignThroughBound goal sign value depth then return some proof
       names := match sign with
         | .nonneg => #[``nonnegAdd] | .nonpos => #[``nonposAdd]
         | .positive => #[``positiveAddLeft, ``positiveAddRight]
         | .negative => #[``negativeAddLeft, ``negativeAddRight]
     if head == some ``HSub.hSub && (← canonical value q($a - $b) 2) then
+      if let some proof ← proveSignThroughBound goal sign value depth then return some proof
       names := match sign with
         | .nonneg => #[``nonnegSub] | .nonpos => #[``nonposSub]
         | .positive => #[``positiveSubLeft, ``positiveSubRight]
