@@ -224,6 +224,89 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   if (← reifyAffineWith source policy).isOk then
     throwError "helper-local finite evidence escaped its coordinate binder"
 
+-- A preparation request does not stop the probe's remaining diagnostic work.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let expression ← elaborate (← `(fun (ι : Type) (i : ι) (x : ι → ℝ) => shift (x i)))
+  lambdaBoundedTelescope expression 2 fun parameters source => do
+    let events ← IO.mkRef (#[] : Array Name)
+    let scratch ← IO.mkRef (none : Option MVarId)
+    let restored ← IO.mkRef false
+    let unfolds ← IO.mkRef 0
+    let policy : ReductionPolicy := {
+      finiteInstances := Morew.Elab.Expr.sourceFiniteInstancesSyntax
+      reduce := fun point expression preserve => do
+        if expression.isAppOfArity ``shift 1 then
+          events.modify (·.push `helper)
+          scratch.set (some (← mkFreshExprMVar (mkConst ``Nat)).mvarId!)
+        if expression == mkApp point parameters[1]! then
+          events.modify (·.push `operand)
+        Morew.Elab.Expr.reduceStructure expression preserve
+      unfold? := some fun _ _ _ => do
+        unfolds.modify (· + 1)
+        return none
+      prepare? := some fun _ expression _ => do
+        events.modify (·.push `prepare)
+        if let some id ← scratch.get then
+          restored.set (!(← getMCtx).decls.contains id)
+        return expression }
+    let before ← getMCtx
+    if (← reifyAffineWith source policy).isOk then
+      throwError "preparation without finite evidence accepted an unsupported domain"
+    MorewTest.assertExprMVarStateUnchanged before "affine preparation probe"
+    unless (← events.get) == #[`helper, `operand, `prepare] do
+      throwError "preparation skipped or reordered the probe's diagnostic operand"
+    unless (← restored.get) && (← unfolds.get) == 0 do
+      throwError "preparation retained probe metavariables or unfolded during probing"
+
+-- Diagnostic-only traversal cannot request preparation or replace its original error.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let expression ← elaborate (←
+    `(fun (ι : Type) (i : ι) (x : ι → ℝ) => Real.exp (shift (x i))))
+  lambdaBoundedTelescope expression 2 fun parameters source => do
+    let operand ← IO.mkRef (none : Option Expr)
+    let preparations ← IO.mkRef 0
+    let unfolds ← IO.mkRef 0
+    let policy : ReductionPolicy := {
+      finiteInstances := Morew.Elab.Expr.sourceFiniteInstancesSyntax
+      reduce := fun point expression preserve => do
+        if expression == mkApp point parameters[1]! then operand.set (some expression)
+        Morew.Elab.Expr.reduceStructure expression preserve
+      unfold? := some fun _ _ _ => do
+        unfolds.modify (· + 1)
+        return none
+      prepare? := some fun _ expression _ => do
+        preparations.modify (· + 1)
+        return expression }
+    let .error error ← reifyAffineWith source policy
+      | throwError "diagnostic-only traversal accepted a nonlinear expression"
+    let some operand ← operand.get | throwError "diagnostic operand was not visited"
+    unless error.expression == operand do
+      throwError "preparation replaced the diagnostic operand's error"
+    unless (← preparations.get) == 0 && (← unfolds.get) == 0 do
+      throwError "diagnostic-only traversal requested preparation or unfolding"
+
+-- A successful probe still prepares an unsupported input domain without a request.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let expression ← elaborate (←
+    `(fun (ι : Type) (_h : Finite ι ∧ True) (_x : ι → ℝ) => (0 : ℝ)))
+  lambdaBoundedTelescope expression 2 fun parameters source => do
+    let preparations ← IO.mkRef 0
+    let unfolds ← IO.mkRef 0
+    let policy : ReductionPolicy := {
+      finiteInstances := Morew.Elab.Expr.sourceFiniteInstancesSyntax
+      unfold? := some fun _ _ _ => do
+        unfolds.modify (· + 1)
+        return none
+      prepare? := some fun _ expression _ => do
+        preparations.modify (· + 1)
+        let evidence ← mkAppM ``And.left #[parameters[1]!]
+        return .letE `_finiteEvidence (← inferType evidence) evidence expression true }
+    match ← reifyAffineWith source policy with
+    | .ok result => checkResult source result
+    | .error error => throwError "successful probe did not prepare its domain: {error.reason}"
+    unless (← preparations.get) == 1 && (← unfolds.get) == 0 do
+      throwError "successful probe skipped preparation or unfolded a helper"
+
 set_option morew.affine.maxExpansionDepth 0 in
 run_cmd Lean.Elab.Command.liftTermElabM do
   assertAffine (← `(fun x : ℝ => 2 * x + 1))
