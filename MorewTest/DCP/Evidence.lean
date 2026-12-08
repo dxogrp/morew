@@ -98,14 +98,32 @@ run_cmd Lean.Elab.Command.liftTermElabM do
       {x | ∀ i, ∀ j ∈ s i, x i j ≤ 3} (Set.Iio 3))) false
   checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (x : ℕ → ℝ)
     (_ : ∀ j ∈ s, 2 < x j) (_ : i ∈ s) => 1 ≤ x i))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (x : ℕ → ℝ)
+    (_ : ∀ j ∈ s, 2 = x j) (_ : i ∈ s) => x i < 3))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (x : ℕ → ℝ)
+    (_ : ∀ j ∈ s, 2 = x j) (_ : i ∈ s) => 2 < x i)) false
 
--- Local checks for candidate bounds must leave time for scoped linear facts.
+-- Scoped bounds can contribute facts before the other end of the chain is known.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (u v : ℕ → ℝ) (i : ℕ)
     (_ : ∀ i, u i ≤ v i + 0) (_ : ∀ i, u i ≤ v i + 1) (_ : ∀ i, u i ≤ v i + 2)
     (_ : ∀ i, u i ≤ v i + 3) (_ : ∀ i, u i ≤ v i + 4) (_ : ∀ i, u i ≤ v i + 5)
     (_ : ∀ i, u i ≤ v i + 6) (_ : ∀ i, u i ≤ v i + 7) (_ : ∀ i, u i ≤ v i + 8)
     (_ : ∀ i, u i ≤ v i + 9) (_ : ∀ i, v i ≤ 1) => u i < 3))
+  checkEvidence (← `(fun (u v : ℕ → ℝ) (i : ℕ)
+    (_ : ∀ i, v i - 0 ≤ u i) (_ : ∀ i, v i - 1 ≤ u i) (_ : ∀ i, v i - 2 ≤ u i)
+    (_ : ∀ i, 1 ≤ v i) => 0 < u i)) (maxSteps := 512)
+
+-- A specialized bound may expose a term with a structural sign.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (u : ℕ → ℝ) (a : ℝ) (i : ℕ)
+    (_ : ∀ j, Real.exp a ≤ u j) => 0 < u i))
+  checkEvidence (← `(fun (u : ℕ → ℝ) (a : ℝ) (i : ℕ)
+    (_ : ∀ j, a ^ 2 + 1 ≤ u j) => 0 < u i))
+  checkEvidence (← `(fun (u : ℕ → ℝ) (a : ℝ) (i : ℕ)
+    (_ : 1 ≤ a) (_ : ∀ j, a ^ 2 ≤ u j) => 0 < u i))
+  checkEvidence (← `(fun (u : ℕ → ℝ) (a : ℝ) (i : ℕ)
+    (_ : ∀ j, a ^ 2 ≤ u j) => 0 < u i)) false
 
 -- Checking one bound's sign must leave room for subsequent candidate bounds.
 run_cmd Lean.Elab.Command.liftTermElabM do
@@ -395,6 +413,30 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 private structure Nonnegative (x : ℝ) where
   proof : 0 ≤ x
 
+-- A scoped bound can expose a comparison that only the caller knows how to prove.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (u v : ℕ → ℝ) (i : ℕ) (_ : ∀ j, u j ≤ v j) (_ : PLift (v i < 3)) => u i < 3))
+  lambdaTelescope statement fun parameters goal => do
+    let witness ← mkProjection parameters[4]! `down
+    let condition ← inferType witness
+    let extra (target : Expr) : MetaM (Option Expr) := do
+      return if ← isDefEq target condition then some witness else none
+    let rules : Evidence.RuleProvider := fun target _ use => do
+      if ← isDefEq target condition then use witness else pure none
+    let ranges : Evidence.RangeProvider := fun _ prove _ => do
+      for _ in [:128] do
+        let _ ← prove (mkConst ``False)
+      return none
+    let before ← getMCtx
+    for result in #[← Evidence.proveWithRanges? goal (extra := extra) (ranges := ranges) (maxSteps := 512),
+        ← Evidence.prove? goal (rules := rules)] do
+      let some proof := result | throwError "comparison search ignored a supplied bound"
+      MorewTest.checkCompleteWithKernel proof "incomplete supplied comparison proof"
+      unless ← isDefEq (← inferType proof) goal do
+        throwError "supplied comparison proof has the wrong type"
+    MorewTest.assertExprMVarStateUnchanged before "DCP supplied comparison evidence"
+
 /-! Callback proofs are checked, and generated declarations obey the transaction boundary. -/
 
 private meta def checkCallback (fail : Bool) : TermElabM Unit := do
@@ -422,6 +464,36 @@ private meta def checkCallback (fail : Bool) : TermElabM Unit := do
     for name in names do
       unless (← getEnv).contains name == !fail do
         throwError "DCP evidence retained or discarded the wrong callback declaration"
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (f : ℝ → ℝ) (x y : Fin 2 → ℝ)
+      (_ : ∀ i, f (x i) ≤ y i) (_ : Nonnegative (f (x 0))) => 0 ≤ y 0 ∧ 0 < y 0))
+  lambdaTelescope statement fun parameters goals => do
+    let args := goals.getAppArgs
+    if (← Evidence.prove? args[0]!).isSome then
+      throwError "the comparison unexpectedly succeeds without range evidence"
+    for (goal, success) in #[(args[0]!, true), (args[1]!, false)] do
+      let names ← IO.mkRef (#[] : Array Name)
+      let ranges : Evidence.RangeProvider := fun _ _ use => do
+        let proof ← mkProjection parameters[4]! `proof
+        let closed ← mkLambdaFVars parameters proof
+        let name ← mkAuxLemma [] (← inferType closed) closed (cache := false)
+        names.modify (·.push name)
+        use (mkAppN (mkConst name) parameters)
+      let before ← getMCtx
+      let proof? ← Evidence.proveWithRanges? goal (ranges := ranges)
+      MorewTest.assertExprMVarStateUnchanged before "DCP range callback"
+      unless proof?.isSome == success do throwError "unexpected range callback evidence result"
+      if let some proof := proof? then
+        MorewTest.checkCompleteWithKernel proof "incomplete range callback evidence"
+        unless ← isDefEq (← inferType proof) goal do
+          throwError "range callback evidence proves the wrong proposition"
+      let created ← names.get
+      unless !created.isEmpty do throwError "DCP range callback was not exercised"
+      for name in created do
+        unless (← getEnv).contains name == success do
+          throwError "DCP evidence retained or discarded the wrong range callback declaration"
 
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkCallback false
