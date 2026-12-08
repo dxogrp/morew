@@ -57,13 +57,12 @@ private def attemptProof (goal? : Option Expr) (action : SearchM (Option Expr)) 
   let result ← try
     let some proof ← action | pure none
     let proof ← instantiateMVars proof
-    unless ← Morew.Elab.Evidence.complete proof do return none
-    let type ← inferType proof
-    let valid ← match goal? with
-      | some goal => isDefEq type goal
-      | none => isProp type
-    if valid then
-      pure (some proof)
+    if ← Morew.Elab.Evidence.complete proof then
+      let type ← inferType proof
+      let valid ← match goal? with
+        | some goal => isDefEq type goal
+        | none => isProp type
+      pure (if valid then some proof else none)
     else pure none
   catch exception =>
     saved.restore
@@ -163,19 +162,37 @@ private def realComparison? (proposition : Expr) : MetaM (Option Expr) := do
   if proposition.isAppOfArity ``Eq 3 then
     unless ← isDefEq args[0]! q(ℝ) do return none
     return some proposition
-  let strict := proposition.isAppOfArity ``LT.lt 4
-  unless strict || proposition.isAppOfArity ``LE.le 4 do return none
+  let greater := proposition.isAppOfArity ``GT.gt 4
+  let greaterEqual := proposition.isAppOfArity ``GE.ge 4
+  let strict := greater || proposition.isAppOfArity ``LT.lt 4
+  unless strict || greaterEqual || proposition.isAppOfArity ``LE.le 4 do return none
   unless ← isDefEq args[0]! q(ℝ) do return none
-  let left : Q(ℝ) := args[2]!
-  let right : Q(ℝ) := args[3]!
+  let reversed := greater || greaterEqual
+  let left : Q(ℝ) := args[if reversed then 3 else 2]!
+  let right : Q(ℝ) := args[if reversed then 2 else 3]!
   let expected := if strict then RealOrder.lt left right else RealOrder.le left right
   unless ← isDefEq proposition expected do return none
   return some expected
 
--- Relevant source indices may instantiate quantified evidence; arbitrary real
--- expressions are never enumerated as quantified arguments.
-private def linearArguments (goal : Expr) : SearchM (Array Expr) := do
-  let mut pending := [goal]
+-- Apply only to a comparison already checked by `realComparison?`. Reduce a
+-- coordinate after specialization has fixed its index, so linarith sees literals.
+private def reduceComparisonCoordinates (comparison : Expr) : MetaM Expr := do
+  let args := comparison.getAppArgs
+  let leftIndex := args.size - 2
+  let rightIndex := args.size - 1
+  let left ← reduceCoordinates args[leftIndex]!
+  let right ← reduceCoordinates args[rightIndex]!
+  return mkAppN comparison.getAppFn ((args.set! leftIndex left).set! rightIndex right)
+
+-- Relevant source indices and indices already in scope may instantiate quantified
+-- evidence. Arbitrary real expressions are never enumerated as quantified arguments.
+private def linearArguments (sources : Array Expr) : SearchM (Array Expr) := do
+  let mut localTerms := []
+  for declaration in ← getLCtx do
+    unless ← spend do break
+    unless declaration.isImplementationDetail || (← isProp declaration.type) do
+      localTerms := declaration.toExpr :: localTerms
+  let mut pending := sources.toList ++ localTerms.reverse
   let mut seen : ExprSet := {}
   let mut arguments := #[]
   while let expression :: rest := pending do
@@ -233,15 +250,17 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
     return ← proveLinear goal facts depth
 
 -- Complete a scoped comparison using the existing premise solver. Its remaining
--- non-proof arguments may only come from the requested goal's index expressions.
+-- non-proof arguments may only come from relevant expressions or the current scope.
 private partial def completeLinearFact (fact : ScopedFact) (arguments : Array Expr)
     (known : ExprSet) (depth : Nat) : SearchM (Option Expr) := do
   if depth ≥ 64 || !(← spend) then return none
   let some comparison ← realComparison? (← inferType fact.proof) | return none
   if let some proof ← attemptProof none do
       let some proof ← solveArguments comparison fact depth | return none
-      if known.contains (← inferType proof) then return none
-      return some proof then
+      let comparison ← reduceComparisonCoordinates (← instantiateMVars comparison)
+      if known.contains comparison then return none
+      if (← inferType proof) == comparison then return some proof
+      return some (← mkAppOptM ``id #[some comparison, some proof]) then
     return some proof
   for pending in fact.pending do
     let pending ← instantiateMVars pending
@@ -259,11 +278,12 @@ private partial def completeLinearFact (fact : ScopedFact) (arguments : Array Ex
   return none
 
 private partial def collectLinearFacts (proof : Expr) (arguments : Array Expr)
-    (depth : Nat) : SearchM (Array Expr) := do
+    (depth : Nat) (mode : FactMode := .scoped) (initialKnown : ExprSet := {}) :
+    SearchM (Array Expr) := do
   let mut result := #[]
-  let mut known : ExprSet := {}
+  let mut known := initialKnown
   repeat
-    let some comparison ← visitFact (mkConst ``True) { proof } .scoped
+    let some comparison ← visitFact (mkConst ``True) { proof } mode
         (fun fact => completeLinearFact fact arguments known depth)
         (requireGoal := false) | break
     known := known.insert (← inferType comparison)
@@ -294,11 +314,26 @@ private partial def linearWithRanges (goal : Expr) (facts arguments : Array Expr
 
 private partial def proveLinear (goal : Expr) (facts : Array Expr)
     (depth : Nat) : SearchM (Option Expr) := do
-  unless (← realComparison? goal).isSome do return none
-  let arguments ← linearArguments goal
+  let some goal ← realComparison? goal | return none
+  let goal ← reduceComparisonCoordinates goal
   let mut comparisons := #[]
+  let mut known : ExprSet := {}
+  let mut sources := #[goal]
   for fact in facts do
-    comparisons := comparisons ++ (← collectLinearFacts fact arguments depth)
+    let direct ← collectLinearFacts fact #[] depth .complete known
+    for comparison in direct do
+      let type ← inferType comparison
+      known := known.insert type
+      sources := sources.push type
+    comparisons := comparisons ++ direct
+  -- Complete comparisons can connect the goal to finite coordinates that are
+  -- absent from it. Discover those indices before specializing quantified facts.
+  let arguments ← linearArguments sources
+  for fact in facts do
+    let specialized ← collectLinearFacts fact arguments depth .scoped known
+    for comparison in specialized do
+      known := known.insert (← inferType comparison)
+    comparisons := comparisons ++ specialized
   if comparisons.isEmpty then return none
   linearWithRanges goal comparisons arguments depth
 

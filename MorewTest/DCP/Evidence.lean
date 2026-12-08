@@ -60,6 +60,25 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => 0 < Real.sqrt x)) false
   checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ x) => 0 < x)) false
 
+-- Linear evidence accepts both orientations of canonical real order.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun x : ℝ => fun (_ : x ≥ 1) => 0 < x))
+  checkEvidence (← `(fun x : ℝ => fun (_ : x > 1) => 0 < x))
+  checkEvidence (← `(fun x : ℝ => fun (_ : 1 ≤ x) => x > 0))
+  checkEvidence (← `(fun x : ℝ => fun (_ : @GE.ge ℝ ⟨fun a b => b ≤ a⟩ x 1) => 0 < x)) false
+
+-- Specialize finite facts at coordinates mentioned by another comparison or in scope.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (t : ℝ)
+    (_ : ∀ i, 1 ≤ x i) (_ : x 0 ≤ t) => 0 < t))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (t : ℝ) (s : Finset (Fin 2))
+    (_ : ∀ i ∈ s, 1 ≤ x i) (_ : x 0 ≤ t) (_ : (0 : Fin 2) ∈ s) => 0 < t))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (t : ℝ) (s : Finset (Fin 2))
+    (_ : ∀ i ∈ s, 1 ≤ x i) (_ : x 0 ≤ t) => 0 < t)) false
+  checkEvidence (← `(fun (ι : Type) (_i : ι) (a : ι → ℝ) (t : ℝ)
+    (_ : ∀ i, 1 ≤ a i) (_ : ∀ i, a i ≤ t) => 0 < t))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (_ : ∀ i, ![1, 2] i ≤ x i) => 0 < x 0))
+
 -- Numeric evidence uses the goal's canonical real order despite unrelated local instances.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun [LT ℝ] => @LT.lt ℝ Real.instLT 0 2))
@@ -339,11 +358,20 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   MorewTest.assertExprMVarStateUnchanged before "incomplete DCP evidence"
   let goal ← elabTerm (← `((0 : ℝ) ≤ 1)) none
   let before ← getMCtx
-  let callback (target : Expr) : MetaM (Option Expr) := return some (← mkSorry target true)
+  let names ← IO.mkRef (#[] : Array Name)
+  let callback (target : Expr) : MetaM (Option Expr) := do
+    let name ← mkAuxLemma [] (mkConst ``True) (mkConst ``True.intro) (cache := false)
+    names.modify (·.push name)
+    return some (← mkSorry target true)
   -- The invalid callback is ignored; the closed numerical goal still has a checked proof.
   let some proof ← Evidence.prove? goal #[] callback | throwError "numeric evidence failed"
   MorewTest.checkCompleteWithKernel proof "callback placeholder escaped"
   MorewTest.assertExprMVarStateUnchanged before "invalid DCP evidence callback"
+  let created ← names.get
+  unless !created.isEmpty do throwError "the invalid callback was not exercised"
+  for name in created do
+    if (← getEnv).contains name then
+      throwError "invalid DCP evidence callback retained an auxiliary declaration"
   let chargeCalls ← IO.mkRef 0
   let denied : MetaM Bool := do
     chargeCalls.modify (· + 1)
