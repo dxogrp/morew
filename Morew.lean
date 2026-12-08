@@ -118,6 +118,7 @@ public import Morew.Elab.Reformulation.State
 public import Morew.Elab.Reformulation.Step
 public import Morew.Elab.Reformulation.Syntax
 public import Morew.Elab.Reformulation.View
+public import Morew.Elab.Reformulation.View.Normalization
 public import Morew.Elab.Reformulation.View.Rendering
 public import Morew.Elab.Rewrite.Comparison
 public import Morew.Elab.Rewrite.Decomposition
