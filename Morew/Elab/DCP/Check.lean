@@ -255,16 +255,17 @@ private meta def mapsTo (ctx : Context) (point argument target : Expr)
     reject argument m!"missing domain evidence: {goal}"
   return proof
 
-private meta def withFiniteInstances (instances : List Expr) (action : CheckM Expr) : CheckM Expr := do
+private meta def withInstances (name : Name) (instances : List Expr)
+    (action : CheckM Expr) : CheckM Expr := do
   match instances with
   | [] => action
   | inst :: rest =>
-    mapLetDeclZeta `_dcpFinite (← inferType inst) inst fun _ =>
-      withFiniteInstances rest action
+    mapLetDeclZeta name (← inferType inst) inst fun _ =>
+      withInstances name rest action
 
 private meta def affine (ctx : Context) (source : Expr) (depth? : Option Nat := none) :
     MetaM (Except Expr.Error Expr) :=
-  (withFiniteInstances ctx.finiteInstances do
+  (withInstances `_dcpFinite ctx.finiteInstances do
     let policy : Affine.ReductionPolicy := {
       reduce := fun point expression preserve => ctx.reduction.reduce point expression preserve
       substituteLet := fun _ => ctx.reduction.substituteLet
@@ -674,16 +675,14 @@ private meta def prepareDomain (source : Expr) (domain : DomainContext) :
   let .forallE _ input output _ := type | throwError "expected a real-valued function"
   unless !output.hasLooseBVars && (← isDefEq output (mkConst ``Real)) do
     throwError "expected a real-valued function"
-  let convexType := fun group module => do
-    mkAppOptM ``Convex #[some q(ℝ), some input,
+  let domainType ← inferType domain.convexity
+  let domainShape? ← whnfUntil domainType ``Convex
+  let matchesAlgebra := fun group module => do
+    let expected ← mkAppOptM ``Convex #[some q(ℝ), some input,
       some q(inferInstance : Semiring ℝ), some q(inferInstance : PartialOrder ℝ),
       some (← mkAppOptM ``AddCommGroup.toAddCommMonoid #[some input, some group]),
       some (← mkProjection module `toSMul),
       some domain.domain]
-  let domainType ← inferType domain.convexity
-  let domainShape? ← whnfUntil domainType ``Convex
-  let matchesAlgebra := fun group module => do
-    let expected ← convexType group module
     if let some actual := domainShape? then
       -- Convexity on `univ` can erase its algebra under definitional reduction.
       return (← Expr.operationPrefixMismatch? actual expected 0).isNone
@@ -726,13 +725,8 @@ private meta def prepareDomain (source : Expr) (domain : DomainContext) :
     match domainShape? with
     | some shape => [shape.getAppArgs[4]!, shape.getAppArgs[5]!]
     | none => []
-  let canonical : Except Unit (Expr × Expr) ← liftM <| State.withIsolatedMVars do
-    try
-      let algebra ← Affine.Space.canonicalSpace input
-      return .ok algebra
-    catch error =>
-      if error.isInterrupt || error.isMaxRecDepth || error.isMaxHeartbeat then throw error
-      return .error ()
+  let canonical ← attempt input do
+    return ← Affine.Space.canonicalSpace input
   let (groups, modules) := match canonical with
     | .ok (group, module) => (suppliedGroups.push group, suppliedModules.push module)
     | .error _ => (suppliedGroups, suppliedModules)
@@ -765,13 +759,9 @@ private meta def prepareDomain (source : Expr) (domain : DomainContext) :
 
 /-- Install canonical real algebra before the selected input algebra. -/
 private meta def PreparedDomain.withAlgebra (prepared : PreparedDomain)
-    (action : CheckM Expr) : CheckM Expr := do
-  let rec withInstances (instances : List Expr) : CheckM Expr :=
-    match instances with
-    | [] => action
-    | inst :: rest => do
-      mapLetDeclZeta `_dcpAlgebra (← inferType inst) inst fun _ => withInstances rest
-  withInstances [prepared.realGroup, prepared.realModule, prepared.group, prepared.module]
+    (action : CheckM Expr) : CheckM Expr :=
+  withInstances `_dcpAlgebra
+    [prepared.realGroup, prepared.realModule, prepared.group, prepared.module] action
 
 /-- Fix the expected certificate algebra without consulting ambient instances again. -/
 private meta def PreparedDomain.derivationType (prepared : PreparedDomain)
@@ -786,30 +776,26 @@ meta def derive (source : Expr) (domain : DomainContext) (required : Curvature)
     (selection? : Option AtomSelection := none) : MetaM (Except Expr.Error Expr) :=
   State.withIsolatedMVars do
     try
-      let prepared ← match ← (prepareDomain source domain).run with
-        | .error error => return .error error
-        | .ok prepared => pure prepared
-      let session ← IO.mkRef ({} : Session)
-      let config := config?.getD (Config.ofOptions (← getOptions))
-      let ctx : Context := {
-        domain := prepared.domain
-        config, evidence, session
-        reduction := ← Reduction.create config.expansion }
-      let instances := ((← Expr.sourceFiniteInstancesSyntax source) ++
-        (← Expr.sourceFiniteInstancesSyntax prepared.domain.domain)).toList.eraseDups
-      let result ← (prepared.withAlgebra do
-        withFiniteInstances instances do
-          withLocalDeclD `point prepared.input fun point => do
-            return (← reify ctx point (mkApp source point) required 0 selection?).derivation).run
-      let result ← match result with
-        | .error error => return .error error
-        | .ok result => pure result
-      let result ← instantiateMVars result
-      let expected ← prepared.derivationType source required
-      unless (← isDefEq (← inferType result) expected) && (← Morew.Elab.Evidence.complete result) do
-        throwError "DCP analysis returned incomplete or mismatched evidence"
-      checkWithKernel result
-      return .ok result
+      (do
+        let prepared ← prepareDomain source domain
+        let session ← IO.mkRef ({} : Session)
+        let config := config?.getD (Config.ofOptions (← getOptions))
+        let ctx : Context := {
+          domain := prepared.domain
+          config, evidence, session
+          reduction := ← Reduction.create config.expansion }
+        let instances := ((← Expr.sourceFiniteInstancesSyntax source) ++
+          (← Expr.sourceFiniteInstancesSyntax prepared.domain.domain)).toList.eraseDups
+        let result ← prepared.withAlgebra do
+          withInstances `_dcpFinite instances do
+            withLocalDeclD `point prepared.input fun point => do
+              return (← reify ctx point (mkApp source point) required 0 selection?).derivation
+        let result ← instantiateMVars result
+        let expected ← prepared.derivationType source required
+        unless (← isDefEq (← inferType result) expected) && (← Morew.Elab.Evidence.complete result) do
+          throwError "DCP analysis returned incomplete or mismatched evidence"
+        checkWithKernel result
+        return result : CheckM Expr).run
     catch error =>
       if error.isInterrupt || error.isMaxRecDepth || error.isMaxHeartbeat then throw error
       return .error { expression := source, reason := (← addMessageContext error.toMessageData) }
