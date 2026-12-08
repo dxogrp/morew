@@ -86,6 +86,9 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 
 -- Match the coordinate in a requested comparison before exploring other indices.
 run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (s : ℕ → Finset ℕ) (u v : ℕ → ℕ → ℝ)
+    (a : ℝ) (i j : ℕ) (_ : j ∈ s i) (_ : ∀ i, ∀ j ∈ s i, u i j ≤ v i j)
+    (_ : ∀ i, ∀ j ∈ s i, v i j ≤ 2) (_ : 3 ≤ a) => u i j < a)) (maxSteps := 96)
   checkEvidence (← `(fun (n : ℕ) (s : Fin n → Finset (Fin n)) (i j : Fin n)
     (_ : j ∈ s i) => Set.MapsTo (fun x : Fin n → Fin n → ℝ => x i j)
       (Set.univ ∩ {x | ∀ i, ∀ j ∈ s i, 0 ≤ x i j} ∩ {x | ∀ i, ∀ j ∈ s i, x i j ≤ 2})

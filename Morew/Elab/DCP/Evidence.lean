@@ -559,11 +559,19 @@ private partial def prepareLinear (goal : Expr) (facts : Array Expr) (depth : Na
   unless targets.isEmpty do
     linear ← withComparisonSearch .direct do
       let mut linear := linear
+      let mut targets := targets
       for family in linear.families do
         for template in family do
           if let some comparison ← attemptProof none do
               matchLinearFact targets (← template.openFact) linear.types depth then
             linear ← linear.add comparison
+            -- An indexed endpoint can select the next family without enumerating
+            -- indices. Leave compound arithmetic endpoints to the regular search.
+            let args := (← inferType comparison).getAppArgs
+            for endpoint in #[args[args.size - 2]!, args[args.size - 1]!] do
+              let head := endpoint.getAppFn
+              if (head.isFVar || head.isProj) && !targets.contains endpoint then
+                targets := targets.push endpoint
       return linear
   proveLinearFacts goal linear depth
 
