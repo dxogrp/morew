@@ -14,6 +14,7 @@ open Lean Lean.Meta Lean.Elab.Term
 open Morew.Elab.DCP MorewTest.DCP.Check
 
 private noncomputable def squareHelper (x : ℝ) : ℝ := x ^ 2
+private noncomputable def expHelper (x : ℝ) : ℝ := Real.exp x
 private noncomputable def nestedHelper (x : ℝ) : ℝ := squareHelper x
 private noncomputable def repeatedHelper (x : ℝ) : ℝ := squareHelper x + squareHelper x
 private noncomputable def duplicate (x : ℝ) : ℝ := x + x + x + x
@@ -115,19 +116,18 @@ run_elab do
       unless (← reduction.unfold? projected 0) matches .ok none do
         throwError "zero budget unfolded a projected helper"
       let state ← reduction.session.get
-      unless state.steps == 0 && state.nodes == 0 && state.helper?.isNone &&
-          state.cache[helper]?.isNone do
+      unless state.steps == 0 && state.nodes == 0 && state.cache[helper]?.isNone do
         throwError "disabled unfolding changed expansion accounting"
     let reduction ← Reduction.create bounds
     let result ← Morew.Elab.State.withIsolatedMVars do
-      let .ok (some expanded) ← reduction.unfold? projected 0
+      let .ok (some step) ← reduction.unfoldStep? projected 0
         | throwError "projected helper did not unfold"
-      unless ← isDefEq expanded projected do
+      unless step.helper == helper && (← isDefEq step.expression projected) do
         throwError "projected unfolding changed the source expression"
       reduction.unfold? projected 0
     let .error error := result | throwError "expected projected occurrence exhaustion"
     let consumed ← reduction.session.get
-    unless error.expression == helper && consumed.helper? == some helper do
+    unless error.expression == helper do
       throwError "projected exhaustion lost the responsible helper"
     unless consumed.steps == 1 && consumed.nodes > 0 && consumed.cache[helper]?.isSome do
       throwError "projected failure restored consumed expansion resources"
@@ -137,6 +137,28 @@ run_elab do
     let consumedAgain ← reduction.session.get
     unless consumedAgain.steps == 2 && consumedAgain.nodes == 2 * consumed.nodes do
       throwError "cached projected expansion did not incur its occurrence and size costs"
+
+-- A helper does not change how independent native substitutions are accounted for.
+run_elab do
+  let config : Morew.Elab.DCP.Config := { maxExpansionNodes := 100 }
+  for term in #[
+      ← `(fun x : ℝ => expHelper x + (fun y : ℝ => y + y + y + y + y + y + y + y)
+        (x + x + x + x)),
+      ← `(fun x : ℝ => (fun y : ℝ => y + y + y + y + y + y + y + y)
+        (x + x + x + x) + expHelper x)] do
+    let source ← MorewTest.Affine.elaborate term
+    check source (← univDomain source) .convex true (some config)
+  let helper ← MorewTest.Affine.elaborate (← `(fun x : ℝ => expHelper x))
+  let native ← MorewTest.Affine.elaborate (← `(fun x : ℝ =>
+    (fun y : ℝ => y + y + y + y + y + y + y + y) (x + x + x + x)))
+  let domain ← univDomain helper
+  let session ← AnalysisSession.create (some config)
+  let .ok helperProof ← session.derive helper domain .convex
+    | throwError "expected helper certification within the node limit"
+  MorewTest.checkCompleteWithKernel helperProof "incomplete helper certification"
+  let .ok nativeProof ← session.derive native domain .affine
+    | throwError "a previous helper changed native substitution accounting"
+  MorewTest.checkCompleteWithKernel nativeProof "incomplete native certification"
 
 -- Metadata inspection closes independent lets and never opens a named helper.
 run_elab do

@@ -187,12 +187,7 @@ private def reject (expression : Expr) (kind : SmoothFailureKind)
 private def expansionAction (action : Expansion.ExpandM α)
     (attribution? : Option PendingHelperModel := none) : CertifyM α := do
   let state ← get
-  let lexicalHelper? := (← read).helpers.back?
-  let helper? := match attribution? with
-    | some model => some model.helper
-    | none => lexicalHelper?
-  let expansion := { state.toSession with helper? }
-  match ← Expansion.run action expansion with
+  match ← Expansion.run action state.toSession with
   | .ok (value, expansion) =>
     set { state with toSession := expansion }
     return value
@@ -258,7 +253,8 @@ private def closePendingModels (name : Name) (type binding value : Expr) : Certi
     let mut expression := model.expression
     if expression.containsFVar binding.fvarId! then
       expansionAction (Expansion.chargeBeta
-        (.lam name type (expression.abstract #[binding]) .default) #[value] bounds) (some model)
+        (.lam name type (expression.abstract #[binding]) .default) #[value] bounds
+        (some model.helper)) (some model)
       expression := expression.replaceFVars #[binding] #[value]
       expression ← closeModelParameters aliases expression
     if aliases.any expression.containsFVar then
@@ -329,16 +325,16 @@ private def checkPointwisePrefix (expression type : Expr) (power : Bool) : Certi
 
 -- Charge helper-origin structural substitutions to the shared budget.
 private def chargeSubstitution (value : Expr) (arguments : Array Expr) : CertifyM Unit := do
-  unless (← read).helpers.isEmpty do
-    expansionAction <| Expansion.chargeBeta value arguments (← read).expansion
+  if let some helper := (← read).helpers.back? then
+    expansionAction <| Expansion.chargeBeta value arguments (← read).expansion (some helper)
 
 private partial def reduceStructure (point expression : Expr)
     (preserveLets : Bool := true) : CertifyM Expr := do
   let reduce := fun expression preserve =>
     Expr.reduceStructure expression preserve (opaqueProblemDependencies? := some point)
-  if (← read).helpers.isEmpty then return ← reduce expression preserveLets
+  let some helper := (← read).helpers.back? | return ← reduce expression preserveLets
   let reduced ← expansionAction <|
-    Expansion.reduceChecked expression reduce (← read).expansion
+    Expansion.reduceChecked expression reduce (← read).expansion (some helper)
   if !preserveLets then
     if let .letE name type value body _ := reduced then
       chargeSubstitution (.lam name type body .default) #[value]

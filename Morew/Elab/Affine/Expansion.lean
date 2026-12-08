@@ -32,7 +32,7 @@ register_option morew.affine.maxExpansionNodes : Nat := {
 namespace Morew.Elab.Affine.Expansion
 
 open Lean Lean.Meta
-open Morew.Elab.Expansion (ExpandM reduceChecked unfoldHead? unfoldProjected?)
+open Morew.Elab.Expansion (ExpandM reduceChecked unfoldProjectedStep?)
 
 /-- The temporary expression and the number of helper occurrences expanded. -/
 structure Result where
@@ -113,87 +113,91 @@ def canUnfold (expression : Expr) : MetaM Bool :=
   Morew.Elab.Expansion.canUnfoldProjected expression
 
 private partial def visit (source : Expr) (reduce : Expr → Bool → MetaM Expr)
-    (bounds : Morew.Elab.Expansion.Config) (depth : Nat) : ExpandM Expr := do
-  let expression ← reduceChecked source reduce bounds
+    (bounds : Morew.Elab.Expansion.Config) (depth : Nat) (helper? : Option Expr) : ExpandM Expr := do
+  let again := fun expression => visit expression reduce bounds depth helper?
+  let checked := fun expression => reduceChecked expression reduce bounds helper?
+  let expression ← checked source
   match expression with
   | .lam name type body info =>
     return ← withLocalDecl name info type fun binding => do
-      let body ← visit (body.instantiate1 binding) reduce bounds depth
+      let body ← again (body.instantiate1 binding)
       return .lam name type (body.abstract #[binding]) info
   | .forallE name type body info =>
     return ← withLocalDecl name info type fun binding => do
-      let body ← visit (body.instantiate1 binding) reduce bounds depth
+      let body ← again (body.instantiate1 binding)
       return .forallE name type (body.abstract #[binding]) info
   | .letE name type value body nondep =>
     -- Keep proof and instance lets in scope; count the structure's helper toward expansion depth.
     let isContainer := (← whnf type).isAppOfArity ``Morew.Problem 2
     let value ← if (← isProp type) || (← isClass? type).isSome || isContainer then pure value
-      else visit value reduce bounds depth
+      else again value
     return ← withLetDecl name type value (nondep := nondep) fun binding => do
-      let body ← visit (body.instantiate1 binding) reduce bounds depth
+      let body ← again (body.instantiate1 binding)
       return .letE name type value (body.abstract #[binding]) nondep
   | .proj name index value =>
-    let rebuilt := Expr.proj name index (← visit value reduce bounds depth)
-    let reduced ← reduceChecked rebuilt reduce bounds
+    if let some step ← unfoldProjectedStep? bounds expression depth then
+      return ← visit step.expression reduce bounds (depth + 1) (some step.helper)
+    let rebuilt := Expr.proj name index (← again value)
+    let reduced ← checked rebuilt
     -- Expanding the tuple can expose a function or another helper at its field.
-    if reduced != rebuilt then return ← visit reduced reduce bounds depth
+    if reduced != rebuilt then return ← again reduced
     return rebuilt
   | _ => pure ()
   let head := expression.getAppFn
   let arguments := expression.getAppArgs
   -- Preserve `Matrix.of` and `Matrix.reindex` coercions; expand their matrix operands and aliases within budget.
   if head.isConstOf ``DFunLike.coe && arguments.size >= 6 then
-    let operation ← reduceChecked arguments[4]! reduce bounds
+    let operation ← checked arguments[4]!
     if operation.isAppOf ``Matrix.of || operation.isAppOf ``Matrix.reindex then
       let mut expanded := arguments.set! 4 operation
       for i in [5:arguments.size] do
-        expanded := expanded.set! i (← visit arguments[i]! reduce bounds depth)
+        expanded := expanded.set! i (← again arguments[i]!)
       return mkAppN head expanded
-    if let some expanded ← unfoldProjected? bounds operation depth then
-      return ← visit (mkAppN head (arguments.set! 4 expanded)) reduce bounds (depth + 1)
+    if let some step ← unfoldProjectedStep? bounds operation depth then
+      return ← visit (mkAppN head (arguments.set! 4 step.expression)) reduce bounds
+        (depth + 1) (some step.helper)
   if let some name := head.constName? then
     if name == `Morew.SymmMatrix.ofMatrix && arguments.size >= 3 then
       let mut expanded := arguments
-      expanded := expanded.set! 1 (← visit arguments[1]! reduce bounds depth)
+      expanded := expanded.set! 1 (← again arguments[1]!)
       for i in [3:arguments.size] do
-        expanded := expanded.set! i (← visit arguments[i]! reduce bounds depth)
+        expanded := expanded.set! i (← again arguments[i]!)
       return mkAppN head expanded
     if let some first := operandStart? name arguments.size then
       let mut expanded := arguments
       for i in [first:arguments.size] do
-        expanded := expanded.set! i (← visit arguments[i]! reduce bounds depth)
+        expanded := expanded.set! i (← again arguments[i]!)
       return mkAppN head expanded
   if (head.isConstOf ``Morew.Problem.objective ||
       head.isConstOf ``Morew.Problem.feasible) && arguments.size ≥ 3 then
-    if let some expanded ← unfoldProjected? bounds arguments[2]! depth then
+    if let some step ← unfoldProjectedStep? bounds expression depth then
       -- Visit the selected field at the structure's increased expansion depth.
-      return ← visit (mkAppN head (arguments.set! 2 expanded)) reduce bounds (depth + 1)
+      return ← visit step.expression reduce bounds (depth + 1) (some step.helper)
     -- Retain blocked projections as coefficients; expand value arguments within budget.
     let mut expanded := arguments
     for i in [3:arguments.size] do
-      expanded := expanded.set! i (← visit arguments[i]! reduce bounds depth)
+      expanded := expanded.set! i (← again arguments[i]!)
     return rawProblemProjections (mkAppN head expanded)
-  if let some step ← unfoldHead? bounds expression depth then
-    return ← visit step.expression reduce bounds (depth + 1)
+  if let some step ← unfoldProjectedStep? bounds expression depth then
+    return ← visit step.expression reduce bounds (depth + 1) (some step.helper)
   -- Visit applied local functions; stop at unknown constants, predicates, and standard mathematical operations.
   if !head.isConst then
     if let .app function argument := expression then
-      let rebuilt := mkApp (← visit function reduce bounds depth)
-        (← visit argument reduce bounds depth)
+      let rebuilt := mkApp (← again function) (← again argument)
       -- Charge beta substitution before visiting newly exposed helpers.
-      let reduced ← reduceChecked rebuilt reduce bounds
-      if reduced != rebuilt then return ← visit reduced reduce bounds depth
+      let reduced ← checked rebuilt
+      if reduced != rebuilt then return ← again reduced
       return rebuilt
   return expression
 
 /-- Prepare with the caller's persistent accounting and current lexical helper depth. -/
 def prepareWithSession (source : Expr) (reduce : Expr → Bool → MetaM Expr)
     (bounds : Morew.Elab.Expansion.Config) (session : IO.Ref Morew.Elab.Expansion.Session)
-    (depth : Nat) : MetaM Result := do
+    (depth : Nat) (helper? : Option Expr := none) : MetaM Result := do
   if !Morew.Elab.Expansion.enabled bounds then
     return { expression := source, expansions := 0 }
   let before := (← session.get).steps
-  match ← Morew.Elab.Expansion.runWithSession (visit source reduce bounds depth) session with
+  match ← Morew.Elab.Expansion.runWithSession (visit source reduce bounds depth helper?) session with
   | .ok expression => return { expression, expansions := (← session.get).steps - before }
   | .error error => throwError error.toMessageData bounds.label
 

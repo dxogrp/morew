@@ -59,16 +59,14 @@ structure LimitError where
 def LimitError.toMessageData (error : LimitError) (label : String) : MessageData :=
   m!"{label} helper expansion of {error.expressionMessage} exhausted {error.option} (limit {error.limit})"
 
-/-- Accounting per source expression; cached expansions still incur occurrence and size costs. -/
+/-- Accounting for one expansion session; cached expansions still incur occurrence and size costs. -/
 structure Session where
   /-- Number of helper occurrences already unfolded, including cache hits. -/
   steps : Nat := 0
-  /-- Cumulative expression size already charged to this source. -/
+  /-- Cumulative expression size already charged to this session. -/
   nodes : Nat := 0
   /-- Instantiated helper bodies; reuse does not waive occurrence or size costs. -/
   cache : ExprMap Expr := {}
-  /-- Lexical helper responsible for the current structural substitution. -/
-  helper? : Option Expr := none
 
 /-- Expansion actions share accounting and return structured limit failures. -/
 abbrev ExpandM := StateRefT Session (ExceptT LimitError MetaM)
@@ -194,13 +192,14 @@ private def exhausted (source : Expr) (option : Name) (limit : Nat) : ExpandM α
   let expressionMessage ← addMessageContext m!"{source}"
   throwThe LimitError { expression := source, option, limit, expressionMessage }
 
-/-- Attribute structural substitutions to `Session.helper?` in limit diagnostics. -/
-def chargeBeta (value : Expr) (arguments : Array Expr) (bounds : Config) :
+/-- Charge a structural substitution, attributing it to the helper that exposed it. -/
+def chargeBeta (value : Expr) (arguments : Array Expr) (bounds : Config)
+    (helper? : Option Expr := none) :
     ExpandM Unit := do
   let state ← get
   let cost := applicationSize value arguments (bounds.nodes - state.nodes)
   if cost > bounds.nodes - state.nodes then
-    exhausted (state.helper?.getD value) bounds.nodesOption bounds.nodes
+    exhausted (helper?.getD value) bounds.nodesOption bounds.nodes
   modify fun state => { state with nodes := state.nodes + cost }
 
 -- Use the same eligibility checks, limits, and cache for helpers defining values or structures.
@@ -223,8 +222,7 @@ private def unfoldHelper (expression : Expr) (helper : Helper) (bounds : Config)
   modify fun state => { state with
     steps := state.steps + 1
     nodes := state.nodes + cost
-    cache := state.cache.insert expression expanded
-    helper? := some expression }
+    cache := state.cache.insert expression expanded }
   return expanded
 
 /-- Unfold one eligible value-helper head after charging substitution cost.
@@ -238,20 +236,22 @@ def unfoldHead? (config : Config) (expression : Expr) (depth : Nat) :
 
 -- Visit only the head and its projected container; callers schedule operand traversal.
 private partial def visitProjected? {m : Type → Type} [Monad m]
-    (visitHead : Expr → m (Option Expr)) (expression : Expr) : m (Option Expr) := do
+    (visitHead : Expr → m (Option Step)) (expression : Expr) : m (Option Step) := do
   if let some result ← visitHead expression then return some result
   let head := expression.getAppFn
   let arguments := expression.getAppArgs
   if (head.isConstOf ``Morew.Problem.objective ||
       head.isConstOf ``Morew.Problem.feasible) && arguments.size ≥ 3 then
-    return (← visitProjected? visitHead arguments[2]!).map fun container =>
-      mkAppN head (arguments.set! 2 container)
+    return (← visitProjected? visitHead arguments[2]!).map fun step =>
+      { step with expression := mkAppN head (arguments.set! 2 step.expression) }
   match expression with
   | .proj name index value =>
-    return (← visitProjected? visitHead value).map (.proj name index ·)
+    return (← visitProjected? visitHead value).map fun step =>
+      { step with expression := .proj name index step.expression }
   | .app function argument =>
     if !head.isConst then
-      return (← visitProjected? visitHead function).map (mkApp · argument)
+      return (← visitProjected? visitHead function).map fun step =>
+        { step with expression := mkApp step.expression argument }
   | _ => pure ()
   return none
 
@@ -259,55 +259,60 @@ private partial def visitProjected? {m : Type → Type} [Monad m]
 unfolding, substituting, or charging expansion resources. -/
 def canUnfoldProjected (expression : Expr) : MetaM Bool := do
   return (← visitProjected? (fun head => do
-    return if ← canUnfoldHead head then some head else none) expression).isSome
+    return if ← canUnfoldHead head then some { expression := head, helper := head }
+      else none) expression).isSome
+
+/-- Unfold a helper at the head or in its projected container and retain its provenance. -/
+def unfoldProjectedStep? (config : Config) (expression : Expr) (depth : Nat) :
+    ExpandM (Option Step) :=
+  visitProjected? (fun head => unfoldHead? config head depth) expression
 
 /-- Unfold one helper at the head or in its projected container, preserving the
 inner helper's accounting and diagnostics. Callers advance lexical depth afterward. -/
 def unfoldProjected? (config : Config) (expression : Expr) (depth : Nat) :
-    ExpandM (Option Expr) :=
-  visitProjected? (fun head => do
-    return (← unfoldHead? config head depth).map (·.expression)) expression
+    ExpandM (Option Expr) := do
+  return (← unfoldProjectedStep? config expression depth).map (·.expression)
 
-/-- Before the first helper unfolding, use `reduce` without charging substitutions.
-Afterward, preserve lets and named `Problem` definitions and charge structural substitutions
-before construction. Callers visit operands of standard operations separately. -/
+/-- In a helper's expanded body, preserve lets and named `Problem` definitions and
+charge structural substitutions before construction. Native source uses `reduce`.
+Callers visit operands of standard operations separately. -/
 partial def reduceChecked (source : Expr) (reduce : Expr → Bool → MetaM Expr)
-    (bounds : Config) : ExpandM Expr := do
-  if (← get).steps == 0 then return ← reduce source true
+    (bounds : Config) (helper? : Option Expr := none) : ExpandM Expr := do
+  if helper?.isNone then return ← reduce source true
+  let again := fun expression => reduceChecked expression reduce bounds helper?
   let expression := (← instantiateMVars source).consumeMData
   match expression with
   | .fvar id =>
     if let some value := (← id.getDecl).value? (allowNondep := true) then
       -- Charge duplicated local-alias bodies.
-      chargeBeta value #[] bounds
-      return ← reduceChecked value reduce bounds
+      chargeBeta value #[] bounds helper?
+      return ← again value
     return expression
   | .letE .. => return expression
   | .proj name index value =>
-    let value ← reduceChecked value reduce bounds
+    let value ← again value
     if let .letE binding type value body nondep := value then
       -- Retain the let's scope; its eventual substitution is charged by the caller.
       return .letE binding type value (.proj name index body) nondep
     if name == ``Prod && value.isAppOf ``Prod.mk then
-      return ← reduceChecked value.getAppArgs[index + 2]! reduce bounds
+      return ← again value.getAppArgs[index + 2]!
     return .proj name index value
   | .app .. =>
     let arguments := expression.getAppArgs
-    let function ← reduceChecked expression.getAppFn reduce bounds
+    let function ← again expression.getAppFn
     if let .letE name type value body nondep := function then
       return .letE name type value
         (mkAppN body (arguments.map (·.liftLooseBVars 0 1))) nondep
     if function.isLambda then
-      chargeBeta function arguments bounds
-      return ← reduceChecked (function.beta arguments) reduce bounds
+      chargeBeta function arguments bounds helper?
+      return ← again (function.beta arguments)
     if (function.isConstOf ``Prod.casesOn || function.isConstOf ``Prod.rec) &&
         arguments.size ≥ 5 then
       let value := arguments[if function.isConstOf ``Prod.casesOn then 3 else 4]!
       let branch := arguments[if function.isConstOf ``Prod.casesOn then 4 else 3]!
       let fields := #[Expr.proj ``Prod 0 value, Expr.proj ``Prod 1 value]
-      chargeBeta branch fields bounds
-      return ← reduceChecked (mkAppN (branch.beta fields)
-        (arguments.extract 5 arguments.size)) reduce bounds
+      chargeBeta branch fields bounds helper?
+      return ← again (mkAppN (branch.beta fields) (arguments.extract 5 arguments.size))
     if let some name := function.constName? then
       if let some matcher ← getMatcherInfo? name then
         if matcher.numAlts == 1 && arguments.size ≥ matcher.arity then
@@ -318,28 +323,26 @@ partial def reduceChecked (source : Expr) (reduce : Expr → Bool → MetaM Expr
           if productsOnly then
             let declaration ← getConstInfo name
             if let some value := declaration.value? then
-              chargeBeta value arguments bounds
+              chargeBeta value arguments bounds helper?
               let value := value.instantiateLevelParams
                 declaration.levelParams function.constLevels!
-              return ← reduceChecked (value.beta arguments) reduce bounds
+              return ← again (value.beta arguments)
     if (function.isConstOf ``Prod.fst || function.isConstOf ``Prod.snd) &&
         arguments.size ≥ 3 then
       let projection := Expr.proj ``Prod
         (if function.isConstOf ``Prod.fst then 0 else 1) arguments[2]!
-      return ← reduceChecked (mkAppN projection (arguments.extract 3 arguments.size))
-        reduce bounds
+      return ← again (mkAppN projection (arguments.extract 3 arguments.size))
     if (function.isConstOf ``Morew.Problem.objective ||
         function.isConstOf ``Morew.Problem.feasible) && arguments.size ≥ 3 then
       -- Select fields of constructors; unfold named structures within the helper expansion limits.
-      let problem ← reduceChecked arguments[2]! reduce bounds
+      let problem ← again arguments[2]!
       if let .letE name type value body nondep := problem then
         -- Keep the structure's proofs and instances in scope around the selected field.
         let inner := (arguments.map (·.liftLooseBVars 0 1)).set! 2 body
         return .letE name type value (mkAppN function inner) nondep
       if problem.isAppOfArity ``Morew.Problem.mk 4 then
         let index := if function.isConstOf ``Morew.Problem.objective then 2 else 3
-        return ← reduceChecked (mkAppN problem.getAppArgs[index]!
-          (arguments.extract 3 arguments.size)) reduce bounds
+        return ← again (mkAppN problem.getAppArgs[index]! (arguments.extract 3 arguments.size))
       return mkAppN function (arguments.set! 2 problem)
     return mkAppN function arguments
   | _ => return expression

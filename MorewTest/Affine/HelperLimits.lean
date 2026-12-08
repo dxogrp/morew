@@ -401,6 +401,14 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   assertAffine (← `(fun x : ℝ =>
     applyHelper (fun y => y + y + y + y) (x + x + x + x + x + x + x + x)))
 
+-- Unfolding one operand leaves native substitutions in the other operand uncharged.
+set_option morew.affine.maxExpansionNodes 100 in
+run_cmd Lean.Elab.Command.liftTermElabM do
+  assertAffine (← `(fun x : ℝ => shift x +
+    (fun y : ℝ => y + y + y + y + y + y + y + y) (x + x + x + x)))
+  assertAffine (← `(fun x : ℝ =>
+    (fun y : ℝ => y + y + y + y + y + y + y + y) (x + x + x + x) + shift x))
+
 /-! Expanding a projected function must charge the beta reduction exposed when
 the projection and application are rebuilt, including successive applications. -/
 

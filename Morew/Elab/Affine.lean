@@ -44,20 +44,25 @@ structure EvidenceProvider where
 Returning `none` allows bounded numeral/rational evaluation. -/
   nonzeroEvidence? : Option (Expr → MetaM (Option Expr)) := none
 
-/-- Source-value reduction and finite-instance discovery supplied by the caller.
-Type, proof, and operation-instance checks use the certifier's own normalization. -/
-structure ReductionPolicy where
+/-- Source-value reductions used while recognizing a single subtree. -/
+structure SourceReduction where
   /-- Reduce a source expression relative to the decision point, optionally retaining lets. -/
   reduce : Expr → Expr → Bool → MetaM Expr :=
     fun _ expression preserveLets => Expr.reduceStructure expression preserveLets
   /-- Substitute one decision-dependent let, given the point, type, value, and body. -/
   substituteLet : Expr → Expr → Expr → Expr → MetaM Expr :=
     fun _ _ value body => pure (body.instantiate1 value)
+
+/-- Source-value reduction and finite-instance discovery supplied by the caller.
+Type, proof, and operation-instance checks use the certifier's own normalization. -/
+structure ReductionPolicy extends SourceReduction where
   /-- Discover finite instances used in the source function. -/
   finiteInstances : Expr → MetaM (Array Expr) := Expr.sourceFiniteInstances
   /-- Optionally open one helper after direct recognition has failed at its head.
 The caller supplies accounting and may retain consumed resources across failed attempts. -/
   unfold? : Option (Expr → Expr → Nat → MetaM (Option Expr)) := none
+  /-- Open a helper and select the source reductions for its expanded subtree. -/
+  unfoldScoped? : Option (Expr → Expr → Nat → MetaM (Option (Expr × SourceReduction))) := none
   /-- Lexical helper depth inherited from the caller; native operations do not increase it. -/
   expansionDepth : Nat := 0
   /-- Prepare a body for finite-instance discovery when direct recognition requests it.
@@ -209,13 +214,18 @@ private partial def reifyBody (point expression : Expr) (policy : RecognitionPol
     if let some requested := policy.preparationRequested? then
       if ← Expansion.canUnfold value then requested.set true
       return none
-    let some unfold := policy.unfold? | return none
-    let some expanded ← unfold point value policy.expansionDepth | return none
+    let unfolded? ← if let some unfold := policy.unfoldScoped? then
+        unfold point value policy.expansionDepth
+      else if let some unfold := policy.unfold? then
+        pure ((← unfold point value policy.expansionDepth).map (·, policy.toSourceReduction))
+      else pure none
+    let some (expanded, reduction) := unfolded? | return none
     let expanded := rebuild expanded
     let instances ← (← policy.finiteInstances expanded).filterM fun inst => do
       return !(← Expr.depends point inst)
     let certificate ← withFiniteInstances instances.toList do
-      reifyBody point expanded { policy with expansionDepth := policy.expansionDepth + 1 } provider
+      reifyBody point expanded { policy with
+        toSourceReduction := reduction, expansionDepth := policy.expansionDepth + 1 } provider
     return some (← finish point expression certificate)
   if let .letE name type value body nondep := expression then
     -- Substitute decision-dependent aliases before abstraction; retain independent proof and instance lets.
@@ -470,7 +480,8 @@ private partial def reifyBody (point expression : Expr) (policy : RecognitionPol
       return ← construct point expression ``Morew.Affine.Certified.eval #[vectorMap, index]
   if let some certificate ← expand expression id then return certificate
   -- Diagnose inner operands without spending helper resources on an unsupported outer operation.
-  let diagnosticPolicy := { policy with unfold? := none, preparationRequested? := none }
+  let diagnosticPolicy := { policy with
+    unfold? := none, unfoldScoped? := none, preparationRequested? := none }
   for argument in args do
     if (← Expr.depends point argument) && (← Expr.isSupportedSpace (← inferType argument)) then
       discard <| reifyBody point argument diagnosticPolicy provider
@@ -523,8 +534,8 @@ private def reifyCore (source : Expr) (policy : ReductionPolicy) (provider : Evi
       withFiniteInstances instances.toList do
         unless ← Expr.isSupportedSpace domain do
           reject source m!"unsupported decision space {domain}"
-        reifyBody point prepared
-          { toReductionPolicy := { policy with unfold? := none, prepare? := none } } provider
+        let direct := { policy with unfold? := none, unfoldScoped? := none, prepare? := none }
+        reifyBody point prepared { toReductionPolicy := direct } provider
   let map ← mkProjection certificate `map
   let equality ← mkProjection certificate `correct
   let map ← instantiateMVars map

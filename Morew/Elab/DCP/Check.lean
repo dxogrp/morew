@@ -230,22 +230,26 @@ private meta inductive AffineMode where
 private meta def affine (ctx : Context) (source : Expr) (mode : AffineMode) :
     MetaM (Except Expr.Error Expr) :=
   (withInstances `_dcpFinite ctx.finiteInstances do
+    let reductionPolicy := fun (reduction : Reduction) => ({
+      reduce := fun point expression preserve => reduction.reduce point expression preserve
+      substituteLet := fun _ => reduction.substituteLet } : Affine.SourceReduction)
     let policy : Affine.ReductionPolicy := {
-      reduce := fun point expression preserve => ctx.reduction.reduce point expression preserve
-      substituteLet := fun _ => ctx.reduction.substituteLet
+      toSourceReduction := reductionPolicy ctx.reduction
       finiteInstances := Expr.sourceFiniteInstancesSyntax }
     let policy := match mode with
       | .direct => policy
       | .expanding depth => { policy with
           expansionDepth := depth
-          unfold? := some fun _ expression depth => do
-            match ← ctx.reduction.unfold? expression depth with
-            | .ok expression => return expression
+          unfoldScoped? := some fun _ expression depth => do
+            match ← ctx.reduction.unfoldStep? expression depth with
+            | .ok (some step) =>
+              return some (step.expression, reductionPolicy { ctx.reduction with helper? := some step.helper })
+            | .ok none => return none
             | .error error => throwError error.reason
           prepare? := some fun point expression depth => do
             return (← Affine.Expansion.prepareWithSession expression
               (fun expression preserve => ctx.reduction.reduce point expression preserve)
-              ctx.reduction.config ctx.reduction.session depth).expression }
+              ctx.reduction.config ctx.reduction.session depth ctx.reduction.helper?).expression }
     let result ← liftM (m := MetaM) <|
       Affine.reifyAffineWith source policy { nonzeroEvidence? := some (fun goal => proveEvidence ctx goal) }
     match result with
@@ -322,11 +326,13 @@ private meta partial def reify (ctx : Context) (point original : Expr) (required
           derivation := ← mkLetFVars #[binding] result.derivation (generalizeNondepLet := false)
           facts := ← result.facts.mapM (mkLetFVars #[binding] · (generalizeNondepLet := false)) }
     let expand (selection? : Option AtomSelection) : CheckM (Option Result) := do
-      let some expanded ← ExceptT.mk (ctx.reduction.unfold? body depth) | return none
+      let some step ← ExceptT.mk (ctx.reduction.unfoldStep? body depth) | return none
+      let expanded := step.expression
       let instances ← Expr.sourceFiniteInstancesSyntax expanded
       let instances ← instances.filterM fun inst => do
         return !(← Expr.depends point inst)
       let expandedCtx := { ctx with
+        reduction := { ctx.reduction with helper? := some step.helper }
         finiteInstances := (ctx.finiteInstances ++ instances.toList).eraseDups }
       let result ← reify expandedCtx point expanded required (depth + 1) selection?
       return some { result with derivation := ← finish ctx point original result.derivation required }
