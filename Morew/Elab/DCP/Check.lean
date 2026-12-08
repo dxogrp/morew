@@ -125,11 +125,15 @@ private meta def reject (expression : Expr) (reason : MessageData) : CheckM α :
   throwThe Expr.Error { expression, reason := (← addMessageContext
     m!"cannot certify DCP expression {expression}: {reason}") }
 
-private meta def tick (ctx : Context) (expression : Expr) : CheckM Unit := do
+private meta def spendSearch (ctx : Context) : MetaM Bool := do
   let state ← ctx.session.get
-  if state.steps ≥ ctx.config.maxSearchSteps then
-    reject expression m!"exhausted morew.dcp.maxSearchSteps (limit {ctx.config.maxSearchSteps})"
+  if state.steps ≥ ctx.config.maxSearchSteps then return false
   ctx.session.modify fun state => { state with steps := state.steps + 1 }
+  return true
+
+private meta def tick (ctx : Context) (expression : Expr) : CheckM Unit := do
+  unless ← spendSearch ctx do
+    reject expression m!"exhausted morew.dcp.maxSearchSteps (limit {ctx.config.maxSearchSteps})"
 
 private meta def attempt (expression : Expr) (action : CheckM α) : CheckM (Except Expr.Error α) :=
   liftM <| State.withIsolatedMVars do
@@ -239,11 +243,8 @@ private meta def rangeEvidence (ctx : Context) (goal : Expr)
 
 private meta def prove (ctx : Context) (goal : Expr) (facts : Array Expr := #[]) :
     MetaM (Option Expr) :=
-  Evidence.prove? goal facts ctx.evidence.prove? ctx.config.maxSearchSteps (some do
-    let state ← ctx.session.get
-    if state.steps ≥ ctx.config.maxSearchSteps then return false
-    ctx.session.modify fun state => { state with steps := state.steps + 1 }
-    return true) (rangeEvidence ctx)
+  Evidence.prove? goal facts ctx.evidence.prove? ctx.config.maxSearchSteps
+    (some (spendSearch ctx)) (rangeEvidence ctx)
 
 private meta def mapsTo (ctx : Context) (point argument target : Expr)
     (facts : Array Expr := #[]) : CheckM Expr := do
