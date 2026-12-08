@@ -197,9 +197,33 @@ private def abstractAtom {X : Type*} [AddCommGroup X] [Module ℝ X] :
 run_elab do
   let expression ← MorewTest.Affine.elaborate (←
     `(fun (X : Type) [AddCommGroup X] [Module ℝ X] => (abstractValue : X → ℝ)))
-  lambdaBoundedTelescope expression 3 fun _ source => do
-    check source (← univDomain source) .constant true (some { maxExpansionDepth := 0 })
-      (selection? := some (.declaration ``abstractAtom))
+  lambdaBoundedTelescope expression 3 fun parameters source => do
+    let domain ← univDomain source
+    let expected ← mkAppM ``Morew.DCP.Derivation
+      #[domain.domain, mkConst ``Morew.DCP.Curvature.constant, source]
+    let verify := fun (unrelated : Array Expr) => do
+      let before ← getMCtx
+      let result ← Morew.Elab.DCP.derive source domain .constant
+        (some { maxExpansionDepth := 0 }) (selection? := some (.declaration ``abstractAtom))
+      assertExprMVarStateUnchanged before "DCP abstract algebra selection"
+      let .ok certificate := result
+        | throwError "DCP analysis lost the supplied abstract algebra"
+      checkCompleteWithKernel certificate "DCP abstract algebra selection returned incomplete evidence"
+      unless ← isDefEq (← inferType certificate) expected do
+        throwError "DCP abstract algebra selection changed the supplied structure"
+      for inst in unrelated do
+        if certificate.containsFVar inst.fvarId! then
+          throwError "DCP abstract certification captured an unrelated algebraic instance"
+    verify #[]
+    withLocalDecl `unrelatedModule .instImplicit (← inferType parameters[2]!) fun unrelated =>
+      verify #[unrelated]
+    withLocalDecl `unrelatedGroup .instImplicit (← inferType parameters[1]!) fun unrelatedGroup => do
+      let monoid ← mkAppOptM ``AddCommGroup.toAddCommMonoid
+        #[some parameters[0]!, some unrelatedGroup]
+      let moduleType ← inferType parameters[2]!
+      let unrelatedModuleType := mkAppN moduleType.getAppFn (moduleType.getAppArgs.set! 3 monoid)
+      withLocalDecl `unrelatedModule .instImplicit unrelatedModuleType fun unrelatedModule =>
+        verify #[unrelatedGroup, unrelatedModule]
 
 -- An explicitly supplied nonstandard algebra is retained and cannot justify standard atoms.
 run_elab do
@@ -213,10 +237,28 @@ run_elab do
     let convexity ← mkAppOptM ``convex_univ #[some (mkConst ``Real), some (mkConst ``Real),
       none, none, some monoid, some (← mkProjection actualModule `toSMul)]
     let domain : Morew.Elab.DCP.DomainContext := { domain, convexity }
-    check constantSource domain .constant
-    check customSource domain .constant true (some { maxExpansionDepth := 0 })
-      (selection? := some (.declaration ``abstractAtom))
-    check exponentialSource domain .convex false
+    let verify := fun (unrelated : Array Expr) => do
+      for source in #[constantSource, customSource] do
+        let expected ← mkAppOptM ``Morew.DCP.Derivation #[some (mkConst ``Real), some group,
+          some actualModule, some domain.domain, some (mkConst ``Morew.DCP.Curvature.constant),
+          some source]
+        let before ← getMCtx
+        let selection? := if source == customSource then some (.declaration ``abstractAtom) else none
+        let result ← Morew.Elab.DCP.derive source domain .constant
+          (some { maxExpansionDepth := 0 }) (selection? := selection?)
+        assertExprMVarStateUnchanged before "DCP nonstandard algebra selection"
+        let .ok certificate := result
+          | throwError "DCP analysis lost the supplied nonstandard algebra"
+        checkCompleteWithKernel certificate "DCP nonstandard algebra selection returned incomplete evidence"
+        unless ← isDefEq (← inferType certificate) expected do
+          throwError "DCP nonstandard algebra selection changed the supplied structure"
+        for inst in unrelated do
+          if certificate.containsFVar inst.fvarId! then
+            throwError "DCP nonstandard certification captured an unrelated algebraic instance"
+      check exponentialSource domain .convex false
+    verify #[]
+    withLocalDecl `unrelatedModule .instImplicit (← inferType module) fun unrelated =>
+      verify #[unrelated]
 
 private def rangeRise (x : ℝ) : ℝ := Real.exp x
 

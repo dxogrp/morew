@@ -661,25 +661,75 @@ meta def derive (source : Expr) (domain : DomainContext) (required : Curvature)
           -- Convexity on `univ` can erase its algebra under definitional reduction.
           return (← Expr.operationPrefixMismatch? actual expected 0).isNone
         isDefEq domainType expected
-      -- Prefer the standard algebra when it describes the supplied domain. An abstract
-      -- or explicitly nonstandard domain retains its compatible ambient structure.
+      let moduleType := fun group => do
+        mkAppOptM ``_root_.Module #[some q(ℝ), some input,
+          some q(inferInstance : Semiring ℝ),
+          some (← mkAppOptM ``AddCommGroup.toAddCommMonoid #[some input, some group])]
+      -- Retain full structures carried beneath the supplied monoid and scalar-action
+      -- projections, even when newer local instances shadow them.
+      let collectAlgebra := fun (roots : List Expr) => do
+        let mut pending := roots
+        let mut seen : ExprSet := {}
+        let mut groups := #[]
+        let mut modules := #[]
+        while let expression :: rest := pending do
+          pending := rest
+          if seen.contains expression || expression.hasLooseBVars then continue
+          seen := seen.insert expression
+          let type ← whnf (← inferType expression)
+          if type.isAppOfArity ``AddCommGroup 1 then
+            if ← isDefEq type.getAppArgs[0]! input then groups := groups.push expression
+            continue
+          if type.isAppOfArity ``_root_.Module 4 then
+            if (← isDefEq type.getAppArgs[0]! q(ℝ)) &&
+                (← isDefEq type.getAppArgs[1]! input) then
+              modules := modules.push expression
+              pending := type.getAppArgs[3]! :: pending
+            continue
+          match expression with
+          | .app function argument => pending := function :: argument :: pending
+          | .proj _ _ value | .mdata _ value => pending := value :: pending
+          | .letE _ _ value body _ => pending := body.instantiate1 value :: pending
+          | .fvar id =>
+            if let some value := (← id.getDecl).value? (allowNondep := true) then
+              pending := value :: pending
+          | _ => pure ()
+        return (groups, modules)
+      let (suppliedGroups, suppliedModules) ← collectAlgebra <|
+        match domainShape? with
+        | some shape => [shape.getAppArgs[4]!, shape.getAppArgs[5]!]
+        | none => []
       let canonical ← State.withIsolatedMVars do
         try
           let algebra ← Affine.Space.canonicalSpace input
-          unless ← matchesAlgebra algebra.1 algebra.2 do
-            return .error ()
           return .ok algebra
         catch error =>
           if error.isInterrupt || error.isMaxRecDepth || error.isMaxHeartbeat then throw error
           return .error ()
-      let (group, module) ← match canonical with
-        | .ok algebra => pure algebra
-        | .error _ => do
+      let (groups, modules) := match canonical with
+        | .ok (group, module) => (suppliedGroups.push group, suppliedModules.push module)
+        | .error _ => (suppliedGroups, suppliedModules)
+      let selectAlgebra := fun (groups modules : Array Expr) => do
+        for group in groups do
+          let expectedModule ← moduleType group
+          for module in modules do
+            unless ← isDefEq (← inferType module) expectedModule do continue
+            if ← matchesAlgebra group module then return some (group, module)
+        return none
+      let mut algebra? ← selectAlgebra groups modules
+      if algebra?.isNone then
+        let mut locals := []
+        for declaration in ← getLCtx do
+          let type ← whnf declaration.type
+          if type.isAppOfArity ``AddCommGroup 1 || type.isAppOfArity ``_root_.Module 4 then
+            locals := declaration.toExpr :: locals
+        let (localGroups, localModules) ← collectAlgebra locals.reverse
+        algebra? ← selectAlgebra (groups ++ localGroups) (modules ++ localModules)
+      let (group, module) ← match algebra? with
+        | some algebra => pure algebra
+        | none => do
           let group ← synthInstance (← mkAppM ``AddCommGroup #[input])
-          let moduleType ← mkAppOptM ``_root_.Module #[some q(ℝ), some input,
-            some q(inferInstance : Semiring ℝ),
-            some (← mkAppOptM ``AddCommGroup.toAddCommMonoid #[some input, some group])]
-          pure (group, ← synthInstance moduleType)
+          pure (group, ← synthInstance (← moduleType group))
       unless ← matchesAlgebra group module do
         throwError "the supplied convexity proof has the wrong domain or vector-space structure"
       checkWithKernel domain.convexity
