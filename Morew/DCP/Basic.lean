@@ -156,6 +156,23 @@ structure Form (p : Problem X ℝ) where
   /-- The objective and feasible predicate represent the entire problem exactly. -/
   represents : data.toProblem = p
 
+/-- Assemble a form from exact row predicates and an independent feasible-domain inclusion. -/
+def Form.ofRows (p : Problem X ℝ) (sense : ObjectiveSense) (domain : Set X)
+    (domain_convex : Convex ℝ domain)
+    (objective : Derivation domain
+      (match sense with | .minimize => .convex | .maximize => .concave) p.objective)
+    {n : Nat} (rows : Fin n → Row X domain)
+    (feasible_iff : ∀ x, (∀ i, (rows i).Holds x) ↔ p.feasible x)
+    (included : ∀ x, p.feasible x → x ∈ domain) : Form p where
+  data := {
+    sense, domain, domain_convex
+    objective := p.objective
+    objective_dcp := objective
+    rowCount := n
+    rows
+    feasible_mem_domain := fun x hx => included x ((feasible_iff x).mp hx) }
+  represents := Problem.ext _ _ (fun _ => rfl) feasible_iff
+
 /-- A represented DCP problem has a convex feasible set. -/
 theorem Form.feasibleSetConvex {p : Problem X ℝ} (form : Form p) :
     Convex ℝ {x | p.feasible x} := by
