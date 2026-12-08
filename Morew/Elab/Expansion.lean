@@ -249,6 +249,9 @@ partial def reduceChecked (source : Expr) (reduce : Expr → Bool → MetaM Expr
   | .letE .. => return expression
   | .proj name index value =>
     let value ← reduceChecked value reduce bounds
+    if let .letE binding type value body nondep := value then
+      -- Retain the let's scope; its eventual substitution is charged by the caller.
+      return .letE binding type value (.proj name index body) nondep
     if name == ``Prod && value.isAppOf ``Prod.mk then
       return ← reduceChecked value.getAppArgs[index + 2]! reduce bounds
     return .proj name index value

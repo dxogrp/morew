@@ -24,6 +24,16 @@ private noncomputable def nestedAffineHelper (x : ℝ) : ℝ := affineHelper x
 private noncomputable def aliasedHelper (x : ℝ) : ℝ :=
   let y := squareHelper x
   y + y
+private noncomputable def pairHelper (x : ℝ) : ℝ × ℝ :=
+  let y := x ^ 2
+  (y, y + y)
+private noncomputable def nestedPairHelper (x : ℝ) : (ℝ × ℝ) × ℝ :=
+  let y := x + x
+  let z := y + y
+  (pairHelper z, z)
+private noncomputable def pairDuplicate (x : ℝ) : ℝ × ℝ :=
+  let y := x + x + x + x + x + x + x + x
+  (y + y + y + y, y + y + y + y)
 private noncomputable def problemHelper (a : ℝ) : Morew.Problem ℝ ℝ where
   objective := fun x => x ^ 2 + a ^ 2
   feasible := fun _ => True
@@ -122,6 +132,32 @@ run_elab do
   check repeated domain .convex true (some { maxExpansionSteps := 3 })
   assertRejected (← `(fun x : ℝ => sealedHelper x)) .convex
   assertRejected (← `(fun x : ℝ => opaqueHelper x)) .convex
+
+-- Projected helper-local lets retain their scope and charged substitutions.
+run_elab do
+  for term in #[
+      ← `(fun x : ℝ => (pairHelper x).1),
+      ← `(fun x : ℝ => (pairHelper x).2)] do
+    let source ← MorewTest.Affine.elaborate term
+    let domain ← univDomain source
+    check source domain .convex true (some { maxExpansionDepth := 1 })
+    check source domain .convex false (some { maxExpansionDepth := 0 })
+  for term in #[
+      ← `(fun x : ℝ => (nestedPairHelper x).1.1),
+      ← `(fun x : ℝ => (nestedPairHelper x).1.2)] do
+    let source ← MorewTest.Affine.elaborate term
+    let domain ← univDomain source
+    check source domain .convex true (some { maxExpansionDepth := 2 })
+    check source domain .convex false (some { maxExpansionDepth := 1 })
+    check source domain .convex false (some { maxExpansionSteps := 1 })
+  -- The smaller budget admits unfolding, but not the dependent-let substitution.
+  for term in #[
+      ← `(fun x : ℝ => (pairDuplicate (x ^ 2)).1),
+      ← `(fun x : ℝ => (pairDuplicate (x ^ 2)).2)] do
+    let source ← MorewTest.Affine.elaborate term
+    let domain ← univDomain source
+    check source domain .convex true (some { maxExpansionNodes := 10000 })
+    check source domain .convex false (some { maxExpansionNodes := 1000 })
 
 -- Scaling alternatives share expansion accounting and stop after the first success.
 run_elab do

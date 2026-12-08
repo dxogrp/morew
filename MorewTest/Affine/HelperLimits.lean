@@ -32,6 +32,10 @@ private def applyHelper (f : ℝ → ℝ) (x : ℝ) : ℝ := f x
 private noncomputable def projectedDuplicate : (ℝ → ℝ) × ℝ :=
   ((fun y => y + y + y + y), 0)
 
+private noncomputable def projectedLetDuplicate : (ℝ → ℝ) × ℝ :=
+  let f := fun y => y + y + y + y
+  (f, 0)
+
 private noncomputable def projectedApply : ((ℝ → ℝ) → ℝ → ℝ) × ℝ :=
   ((fun f y => f y), 0)
 
@@ -294,12 +298,16 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     throwError "projected duplication regression no longer starts below the node limit"
   assertLimit term "node"
   assertLimit (← `(fun x : ℝ =>
+    projectedLetDuplicate.1 (x + x + x + x + x + x + x + x))) "node"
+  assertLimit (← `(fun x : ℝ =>
     projectedApply.1 duplicate (x + x + x + x + x + x + x + x))) "node"
 
 set_option morew.affine.maxExpansionNodes 1000 in
 run_cmd Lean.Elab.Command.liftTermElabM do
   assertAffine (← `(fun x : ℝ =>
     projectedDuplicate.1 (x + x + x + x + x + x + x + x)))
+  assertAffine (← `(fun x : ℝ =>
+    projectedLetDuplicate.1 (x + x + x + x + x + x + x + x)))
   assertAffine (← `(fun x : ℝ =>
     projectedApply.1 duplicate (x + x + x + x + x + x + x + x)))
 
