@@ -37,7 +37,8 @@ private structure Context where
   extra : Expr → MetaM (Option Expr)
   spend? : Option (MetaM Bool)
   rules : RuleProvider
-  ranges : RangeProvider
+  ranges : Option RangeProvider
+  linear : Bool := true
   active : ExprSet := {}
 
 private abbrev SearchM := ReaderT Context (StateRefT Nat MetaM)
@@ -266,6 +267,7 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
       return some proof
     for fact in facts do
       if let some proof ← fromFact goal fact depth .default then return some proof
+    unless (← read).linear do return none
     return ← proveLinear goal facts depth
 
 -- Complete a scoped comparison using the existing premise solver. Its remaining
@@ -311,14 +313,14 @@ private partial def collectLinearFacts (proof : Expr) (arguments : Array Expr)
 
 private partial def linearWithRanges (goal : Expr) (facts arguments : Array Expr)
     (depth : Nat) : SearchM (Option Expr) := do
-  if depth ≥ 64 || !(← spend) then return none
+  let some ranges := (← read).ranges | return none
+  if facts.isEmpty || depth ≥ 64 || !(← spend) then return none
   let mut known : ExprSet := {}
   let mut sources := #[goal]
   for fact in facts do
     let type ← inferType fact
     known := known.insert type
     sources := sources.push type
-  let ranges := (← read).ranges
   attempt goal <| controlAt MetaM fun run =>
     ranges sources (fun premise => run (proveCore premise (depth + 1))) (fun fact => run do
       unless (← isProp (← inferType fact)) &&
@@ -357,6 +359,9 @@ private partial def proveLinear (goal : Expr) (facts : Array Expr)
   -- a different quantified fact. Retry only after obtaining new arguments.
   while !sources.isEmpty do
     let (visited, candidates) ← linearArguments sources seen arguments
+    -- Try ranges before another specialization pass. A family can keep
+    -- exposing fresh index terms even when current facts and ranges suffice.
+    if let some proof ← linearWithRanges goal comparisons candidates depth then return some proof
     if !first && candidates.size == arguments.size then break
     first := false
     seen := visited
@@ -371,8 +376,7 @@ private partial def proveLinear (goal : Expr) (facts : Array Expr)
       comparisons := comparisons ++ specialized
     unless sources.isEmpty do
       if let some proof ← tryLinearArithmetic goal comparisons then return some proof
-  if comparisons.isEmpty then return none
-  linearWithRanges goal comparisons arguments depth
+  return none
 
 private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
   if goal.isAppOf ``Membership.mem then
@@ -525,6 +529,24 @@ private partial def rule (goal : Expr) (name : Name) (values : Array Expr)
       fact := fact.apply argument
     return none
 
+private partial def proveSignThroughEquality (goal : Expr) (sign : Sign) (value : Expr)
+    (comparison : Expr) (fact : ScopedFact) (depth : Nat) : SearchM (Option Expr) := do
+  for matchLeft in #[true, false] do
+    if let some result ← attempt goal do
+        let args := comparison.getAppArgs
+        unless ← withReducible (isDefEq value args[if matchLeft then 1 else 2]!) do
+          return none
+        let some proof ← solveArguments comparison fact depth | return none
+        let comparison ← instantiateMVars comparison
+        let bound := comparison.getAppArgs[if matchLeft then 2 else 1]!
+        let some margin ← proveCore (signGoal sign bound) (depth + 1) | return none
+        let proof ← if matchLeft then mkAppM ``Eq.symm #[proof] else pure proof
+        let predicate ← withLocalDeclD `a q(ℝ) fun a => mkLambdaFVars #[a] (signGoal sign a)
+        let equality ← mkAppM ``congrArg #[predicate, proof]
+        return some (← mkAppM ``Eq.mp #[equality, margin]) then
+      return some result
+  return none
+
 -- When a scoped comparison bounds the whole expression, proving the bound's
 -- sign can be much cheaper than attempting to prove signs for both operands.
 private partial def proveSignThroughBound (goal : Expr) (sign : Sign) (value : Expr)
@@ -535,7 +557,8 @@ private partial def proveSignThroughBound (goal : Expr) (sign : Sign) (value : E
     if let some result ← attempt goal <| visitFact goal { proof } .scoped (requireGoal := false)
         fun fact => do
           let some comparison ← realComparison? (← inferType fact.proof) | return none
-          if comparison.isAppOf ``Eq then return none
+          if comparison.isAppOf ``Eq then
+            return ← proveSignThroughEquality goal sign value comparison fact depth
           let args := comparison.getAppArgs
           unless ← withReducible (isDefEq value args[if lower then 3 else 2]!) do
             return none
@@ -655,24 +678,18 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
         (``nonposSum, #[args[3]!, args[4]!])]
   for (name, operands) in rules do
     if let some proof ← rule goal name operands depth then return some proof
-  if sign == .nonneg then return ← rule goal ``weakenPositive #[value] depth
-  if sign == .nonpos then return ← rule goal ``weakenNegative #[value] depth
+  if sign == .nonneg || sign == .nonpos then
+    -- Let the original nonstrict comparison drive linear search. Its strict
+    -- variant can still use the structural rules and supplied evidence.
+    return ← withReader (fun context => { context with linear := false }) <|
+      rule goal (if sign == .nonneg then ``weakenPositive else ``weakenNegative) #[value] depth
   return none
 
 end
 
-/-- Prove a supplied domain or sign obligation using bounded structural rules.
-Facts must be complete proofs; atom ranges must already be lifted to the supplied
-domain. Search shares `maxSteps` across fact matching and recursive obligations,
-uses at most 64 nested obligations and 2,000,000 internal heartbeats, and preserves
-caller metavariables. The optional evidence callback is checked like every other
-proof. `spend?`, when supplied, also charges each search step to the caller's budget.
-Additional `rules` share recursive search, cycle detection, and the same budget. -/
-def proveWithRanges? (goal : Expr) (facts : Array Expr := #[])
-    (extra : Expr → MetaM (Option Expr) := fun _ => pure none)
-    (maxSteps : Nat := 4096) (spend? : Option (MetaM Bool) := none)
-    (rules : RuleProvider := fun _ _ _ => pure none)
-    (ranges : RangeProvider := fun _ _ _ => pure none) : MetaM (Option Expr) := do
+private def proveWithContext? (goal : Expr) (facts : Array Expr)
+    (extra : Expr → MetaM (Option Expr)) (maxSteps : Nat) (spend? : Option (MetaM Bool))
+    (rules : RuleProvider) (ranges : Option RangeProvider) : MetaM (Option Expr) := do
   let saved ← saveState
   let result : Except Unit Expr ← tryCatchRuntimeEx
     (State.withIsolatedMVars do
@@ -707,12 +724,26 @@ def proveWithRanges? (goal : Expr) (facts : Array Expr := #[])
       throw exception
   return result.toOption
 
+/-- Prove a supplied domain or sign obligation using bounded structural rules.
+Facts must be complete proofs; atom ranges must already be lifted to the supplied
+domain. Search shares `maxSteps` across fact matching and recursive obligations,
+uses at most 64 nested obligations and 2,000,000 internal heartbeats, and preserves
+caller metavariables. The optional evidence callback is checked like every other
+proof. `spend?`, when supplied, also charges each search step to the caller's budget.
+Additional `rules` share recursive search, cycle detection, and the same budget. -/
+def proveWithRanges? (goal : Expr) (facts : Array Expr := #[])
+    (extra : Expr → MetaM (Option Expr) := fun _ => pure none)
+    (maxSteps : Nat := 4096) (spend? : Option (MetaM Bool) := none)
+    (rules : RuleProvider := fun _ _ _ => pure none)
+    (ranges : RangeProvider := fun _ _ _ => pure none) : MetaM (Option Expr) :=
+  proveWithContext? goal facts extra maxSteps spend? rules (some ranges)
+
 /-- Prove a supplied domain or sign obligation with the standard bounded search.
 Additional rules share recursive search, cycle detection, and the same budget. -/
 def prove? (goal : Expr) (facts : Array Expr := #[])
     (extra : Expr → MetaM (Option Expr) := fun _ => pure none)
     (maxSteps : Nat := 4096) (spend? : Option (MetaM Bool) := none)
     (rules : RuleProvider := fun _ _ _ => pure none) : MetaM (Option Expr) :=
-  proveWithRanges? goal facts extra maxSteps spend? rules
+  proveWithContext? goal facts extra maxSteps spend? rules none
 
 end Morew.Elab.DCP.Evidence

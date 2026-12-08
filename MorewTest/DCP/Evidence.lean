@@ -93,6 +93,28 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     (_ : j ∈ s i) (a : ℝ) (_ : 0 < a) => Set.MapsTo
       (fun x : (Fin n → ℝ) × (Fin n → ℝ) => x.1 i + x.2 j)
       (Set.univ ∩ { x | ∀ i, ∀ j ∈ s i, a ≤ x.1 i + x.2 j }) (Set.Ioi 0)))
+  checkEvidence (← `(fun (n : ℕ) (x y : Fin n → ℝ) (i : Fin n)
+    (_ : ∀ i, x i + y i = 1) => 0 < x i + y i))
+  checkEvidence (← `(fun (n : ℕ) (s : Fin n → Finset (Fin n)) (i j : Fin n)
+    (_ : j ∈ s i) => Set.MapsTo
+      (fun x : (Fin n → ℝ) × (Fin n → ℝ) => x.1 i + x.2 j)
+      (Set.univ ∩ { x | ∀ i, ∀ j ∈ s i, (1 : ℝ) = x.1 i + x.2 j }) (Set.Ioi 0)))
+
+-- Unrelated reindexing must leave time for a range required by a specialized fact.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (x y : Fin 2 → ℝ) (j : Fin 2 → Fin 2)
+      (_ : ∀ i, (x i)^2 ≤ y i) (_ : ∀ i, x i ≤ x (j i)) => 0 ≤ y 0))
+  let squareRange ← MorewTest.Affine.elaborate (← `(fun x : Fin 2 → ℝ => sq_nonneg (x 0)))
+  lambdaTelescope statement fun locals goal => do
+    let before ← getMCtx
+    let some proof ← Evidence.proveWithRanges? goal
+      (ranges := fun _ _ use => use (squareRange.beta #[locals[0]!]))
+      | throwError "finite reindexing prevented range evidence for {goal}"
+    MorewTest.assertExprMVarStateUnchanged before "DCP range evidence"
+    MorewTest.checkCompleteWithKernel proof "incomplete DCP range evidence"
+    unless ← isDefEq (← inferType proof) goal do
+      throwError "DCP range evidence proves the wrong proposition"
 
 -- Numeric evidence uses the goal's canonical real order despite unrelated local instances.
 run_cmd Lean.Elab.Command.liftTermElabM do
