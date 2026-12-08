@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.DCP.Rules
-public meta import Morew.Elab.DCP.Context
+public meta import Morew.Elab.DCP.Check.Context
 public meta import Morew.Elab.DCP.Match
 public meta import Morew.Elab.DCP.Atoms
 public meta import Morew.Elab.DCP.Evidence
