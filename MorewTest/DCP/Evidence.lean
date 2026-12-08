@@ -16,21 +16,24 @@ open Lean Lean.Meta Lean.Elab.Term
 open Morew.Elab.DCP
 open Matrix
 
+private meta def checkEvidenceExpr (goal : Expr) (success : Bool := true)
+    (facts : Array Expr := #[]) (maxSteps : Nat := 4096) : MetaM Unit := do
+  let before ← getMCtx
+  let proof? ← Evidence.prove? goal facts (maxSteps := maxSteps)
+  MorewTest.assertExprMVarStateUnchanged before "DCP evidence"
+  match proof?, success with
+  | some proof, true =>
+    MorewTest.checkCompleteWithKernel proof "incomplete DCP evidence"
+    unless ← isDefEq (← inferType proof) goal do
+      throwError "DCP evidence proves the wrong proposition"
+  | none, false => pure ()
+  | some _, false => throwError "unexpected evidence for {goal}"
+  | none, true => throwError "missing evidence for {goal}"
+
 private meta def checkEvidence (term : TSyntax `term) (success : Bool := true)
     (facts : Array Expr := #[]) (maxSteps : Nat := 4096) : TermElabM Unit := do
   let expression ← MorewTest.Affine.elaborate term
-  lambdaTelescope expression fun _ goal => do
-    let before ← getMCtx
-    let proof? ← Evidence.prove? goal facts (maxSteps := maxSteps)
-    MorewTest.assertExprMVarStateUnchanged before "DCP evidence"
-    match proof?, success with
-    | some proof, true =>
-      MorewTest.checkCompleteWithKernel proof "incomplete DCP evidence"
-      unless ← isDefEq (← inferType proof) goal do
-        throwError "DCP evidence proves the wrong proposition"
-    | none, false => pure ()
-    | some _, false => throwError "unexpected evidence for {goal}"
-    | none, true => throwError "missing evidence for {goal}"
+  lambdaTelescope expression fun _ goal => checkEvidenceExpr goal success facts maxSteps
 
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `((0 : ℝ) ≤ 2))
@@ -63,6 +66,26 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun [LE ℝ] [LT ℝ] [Preorder ℝ] => @LE.le ℝ Real.instLE 0 2))
   checkEvidence (← `(fun [LT ℝ] => @LT.lt ℝ inferInstance 0 2)) false
   checkEvidence (← `(@LT.lt ℝ ⟨fun a b => b < a⟩ 0 2)) false
+
+-- Local lets may close numeric goals, including chains of arithmetic values.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let two ← MorewTest.Affine.elaborate (← `((2 : ℝ)))
+  let lowerBound ← MorewTest.Affine.elaborate (← `(fun a : ℝ => 1 ≤ a))
+  let strictBound ← MorewTest.Affine.elaborate (← `(fun a : ℝ => 2 < a))
+  let successor ← MorewTest.Affine.elaborate (← `(fun a : ℝ => a + 1))
+  let reversedBound ← MorewTest.Affine.elaborate
+    (← `(fun a : ℝ => @LE.le ℝ ⟨fun x y => y ≤ x⟩ 1 a))
+  withLetDecl `a (mkConst ``Real) two fun a => do
+    checkEvidenceExpr (lowerBound.beta #[a])
+    checkEvidenceExpr (strictBound.beta #[a]) false
+    withLetDecl `b (mkConst ``Real) a fun b => do
+      checkEvidenceExpr (lowerBound.beta #[b])
+      checkEvidenceExpr (reversedBound.beta #[b]) false
+      withLetDecl `c (mkConst ``Real) (successor.beta #[b]) fun c => do
+        checkEvidenceExpr (strictBound.beta #[c])
+  withLocalDeclD `a (mkConst ``Real) fun a => do
+    withLetDecl `b (mkConst ``Real) a fun b => do
+      checkEvidenceExpr (lowerBound.beta #[b]) false
 
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) => 0 ≤ x • y))

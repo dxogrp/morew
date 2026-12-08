@@ -80,6 +80,35 @@ private meta def onWithoutExpansion (term domain convexity : TSyntax `term)
   check source { domain, convexity } required success
     (some { maxExpansionDepth := 0 }) (selection? := selection?)
 
+private def lowerBoundedScale (a x : ℝ) : ℝ := a * x ^ 2
+
+@[morew_dcp] private def lowerBoundedScaleAtom (a : ℝ) (ha : 1 ≤ a) :
+    Atom Set.univ .convex (lowerBoundedScale a) where
+  sound := Atoms.square.sound.smul_nonneg a (zero_le_one.trans ha)
+
+-- Numeric atom premises treat independent local lets like their values.
+run_elab do
+  for term in #[
+      ← `(fun x : ℝ => lowerBoundedScale 2 x),
+      ← `(fun x : ℝ => let a : ℝ := 2; lowerBoundedScale a x),
+      ← `(fun x : ℝ => let a : ℝ := 2; let b := a + 1; lowerBoundedScale b x)] do
+    let source ← MorewTest.Affine.elaborate term
+    let domain ← univDomain source
+    check source domain .convex
+      (selection? := some (.declaration ``lowerBoundedScaleAtom))
+    check source domain .convex true (some { maxExpansionDepth := 0 })
+  for (term, parameterCount, success) in #[
+      (← `(fun x : ℝ => let a : ℝ := 0; lowerBoundedScale a x), 0, false),
+      (← `(fun a x : ℝ => let b := a; lowerBoundedScale b x), 1, false),
+      (← `(fun (a : ℝ) (_ : 1 ≤ a) (x : ℝ) =>
+        let b := a; lowerBoundedScale b x), 2, true)] do
+    let expression ← MorewTest.Affine.elaborate term
+    lambdaBoundedTelescope expression parameterCount fun _ source => do
+      let domain ← univDomain source
+      check source domain .convex success
+        (selection? := some (.declaration ``lowerBoundedScaleAtom))
+      check source domain .convex success (some { maxExpansionDepth := 0 })
+
 run_elab do
   withoutExpansion (← `(fun x : ℝ => rise (x ^ 2))) .convex
   withoutExpansion (← `(fun x : ℝ => fall (-(x ^ 2)))) .convex

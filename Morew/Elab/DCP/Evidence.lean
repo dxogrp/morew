@@ -325,11 +325,12 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
       else if ← isDefEq args[1]! q((0 : ℝ)) then
         if let some proof ← rule goal ``nonzeroSymmetric #[args[2]!] depth then
           return some proof
-  -- Numeric evaluation is deliberately restricted to closed propositions.
-  if !goal.hasFVar then
+  -- Numeric evaluation requires a closed proposition after resolving local lets.
+  let numericGoal ← zetaReduce goal (beta := false)
+  if !numericGoal.hasFVar then
     if let some proof ← attempt goal do
         let proof ← RealOrder.withInstances do
-          let ⟨true, proof⟩ ← Mathlib.Meta.NormNum.deriveBool goal
+          let ⟨true, proof⟩ ← Mathlib.Meta.NormNum.deriveBool numericGoal
             | throwError "closed numerical evidence was not established"
           return proof
         pure (some proof) then
