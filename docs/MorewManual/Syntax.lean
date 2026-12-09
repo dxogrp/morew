@@ -196,36 +196,6 @@ problem as its source. For a quadratic conic problem, for instance, use `epigrap
 followed by `conic` for minimization, or `hypograph t` followed by `conic` for
 maximization, when the resulting bound has a supported conic representation.
 
-## Disciplined convex programming
-
-With `Morew.Reformulation.DCP` or `Morew.Reformulation` imported, use `dcp` to
-certify the current problem under the rules of disciplined convex programming.
-It certifies convexity of a minimization objective or concavity of a
-maximization objective, and convexity of the feasible set. The form records a
-convex evaluation domain that contains the feasible set. The command preserves
-the current variables, objective, and constraints.
-
-Supply manual certificates for the objective or selected constraints as needed.
-Each clause belongs to the same terminal `dcp` command.
-
-```
-reformulation convexModel : original := by
-  dcp using objectiveCert
-    at bound using boundCert
-    at budget using budgetCert
-```
-
-`objectiveCert` has type `DCP.CertifiedMin` or `DCP.CertifiedMax` for the
-current objective. A `DCP.CertifiedConstraint` must match the complete predicate
-of its current label, including any conjunction or finite family. Each label
-can appear once. The checker intersects the manual and inferred domains and proves
-that the intersection contains every feasible point.
-Invalid manual evidence causes the command to fail.
-
-`dcp` ends the script. Use the certified model as the source of a new
-reformulation to continue, as in the
-{ref "examples-getting-started"}[getting-started examples].
-
 # Certificates
 %%%
 tag := "certificates"
@@ -241,13 +211,13 @@ tag := "certificates"
   * `q.equiv`
   * The global equivalence between the source and `q`.
 *
-  * `q.conicForm`, `q.quadConicForm`, `q.nlpForm`, or `q.dcpForm`
-  * A conic, quadratic conic, smooth NLP, or DCP representation of `q`, with its proof.
+  * `q.conicForm`, `q.quadConicForm`, or `q.nlpForm`
+  * A conic, quadratic conic, or smooth NLP representation of `q`, with its proof.
 *
-  * The form's `.represents` field
+  * `q.conicForm.represents`, `q.quadConicForm.represents`, or `q.nlpForm.represents`
   * Equality of the represented problem with `q`, including its objective and feasibility conditions.
 *
-  * `q.isConic`, `q.isQuadConic`, `q.isSmoothNLP`, or `q.isDCP`
+  * `q.isConic`, `q.isQuadConic`, or `q.isSmoothNLP`
   * A proof that the problem has the corresponding form.
 :::
 

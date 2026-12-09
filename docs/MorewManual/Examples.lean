@@ -37,7 +37,6 @@ tag := "examples-getting-started"
 
 {includeExample Examples.GettingStarted.Basic "Basic modeling"}
 {includeExample Examples.GettingStarted.Conic "Conic reformulations"}
-{includeExample Examples.GettingStarted.DCP "Disciplined convex programming"}
 {includeExample Examples.GettingStarted.NLP "Smooth nonlinear problems"}
 {includeExample Examples.GettingStarted.GraphImpl "Epigraphs and hypographs"}
 
