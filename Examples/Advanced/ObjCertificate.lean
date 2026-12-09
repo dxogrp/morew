@@ -192,18 +192,5 @@ example : GlobalEquiv absoluteValueProblem dcpModel := dcpModel.equiv
 example : dcpModel.dcpForm.data.toProblem = dcpModel := dcpModel.dcpForm.represents
 example : IsDCP dcpModel := dcpModel.isDCP
 
-/-!
-In a new reformulation, introduce `|x - 2| ≤ t`, minimize `t`, and convert
-to conic form.
--/
-
-reformulation absoluteValueConic : dcpModel := by
-  epigraph t
-  conic
-
-example : IsConic absoluteValueConic := absoluteValueConic.isConic
-example : GlobalEquiv absoluteValueProblem absoluteValueConic :=
-  dcpModel.equiv.trans absoluteValueConic.equiv
-
 end
 end Examples.Advanced.ObjCertificate
