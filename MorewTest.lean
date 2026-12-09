@@ -134,6 +134,7 @@ public import MorewTest.Imports.Conic
 public import MorewTest.Imports.ConicBackend
 public import MorewTest.Imports.ConicNLP
 public import MorewTest.Imports.ConicSuites
+public import MorewTest.Imports.DCP
 public import MorewTest.Imports.DCPBackend
 public import MorewTest.Imports.DCPSemantic
 public import MorewTest.Imports.Library
@@ -319,6 +320,9 @@ public import MorewTest.Reformulation.TerminalConic
 public import MorewTest.Reformulation.TerminalConicCustom
 public import MorewTest.Reformulation.TerminalConicFailures
 public import MorewTest.Reformulation.TerminalConicSection
+public import MorewTest.Reformulation.TerminalDCP
+public import MorewTest.Reformulation.TerminalDCPFailures
+public import MorewTest.Reformulation.TerminalDCPImported
 public import MorewTest.Reformulation.TerminalEvidence
 public import MorewTest.Reformulation.TerminalNLP
 public import MorewTest.Reformulation.TerminalNLPEvidence
