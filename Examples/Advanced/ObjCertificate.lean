@@ -6,6 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.Reformulation.Conic
+public import Morew.Reformulation.DCP
 public import Mathlib.LinearAlgebra.Matrix.PosDef
 
 /-!
@@ -13,6 +14,8 @@ public import Mathlib.LinearAlgebra.Matrix.PosDef
 
 Use `conic using cert` or `qconic using cert` to supply a representation of
 the objective. Constraints are converted automatically.
+The terminal `dcp` command accepts optional objective and named constraint
+certificates.
 -/
 
 @[expose] public section
@@ -152,5 +155,59 @@ example : (matrixEpigraphConic.conicForm P c d).data.toProblem =
   (matrixEpigraphConic.conicForm P c d).represents
 
 end
+
+/-!
+## DCP certificates
+
+Minimize `|x - 2|` over `x ≥ 0`. The objective certificate composes absolute
+value with the affine map `x ↦ x - 2`. The constraint certificate proves
+convexity of the half-line defined by `0 ≤ x`. Both certificates use the whole
+real line as their evaluation domain.
+-/
+
+def absoluteValueProblem :=
+  problem (x : ℝ)
+    minimize |x - 2|
+    subject to
+      nonnegative : 0 ≤ x
+
+def absoluteValueCertificate : DCP.CertifiedMin (fun x : ℝ => |x - 2|) where
+  domain := Set.univ
+  domain_convex := convex_univ
+  derivation := .compAffine DCP.Atoms.abs (AffineMap.id ℝ ℝ - AffineMap.const ℝ ℝ 2)
+    convex_univ (fun _ _ => Set.mem_univ _)
+
+def nonnegativeCertificate : DCP.CertifiedConstraint (fun x : ℝ => 0 ≤ x) where
+  domain := Set.univ
+  domain_convex := convex_univ
+  derivation := .convexSet (convex_univ.inter (convex_Ici (0 : ℝ)))
+
+/-!
+`dcp using` supplies the objective certificate; `at nonnegative using` supplies
+the certificate for the complete named constraint. Both clauses belong to one
+terminal command.
+-/
+
+reformulation dcpModel : absoluteValueProblem := by
+  dcp using absoluteValueCertificate
+    at nonnegative using nonnegativeCertificate
+
+example : GlobalEquiv absoluteValueProblem dcpModel := dcpModel.equiv
+example : dcpModel.dcpForm.data.toProblem = dcpModel := dcpModel.dcpForm.represents
+example : IsDCP dcpModel := dcpModel.isDCP
+
+/-!
+Start a new reformulation from the certified model. Introduce the bound
+`|x - 2| ≤ t`, minimize `t`, and convert the constraints to conic form.
+-/
+
+reformulation absoluteValueConic : dcpModel := by
+  epigraph t
+  conic
+
+example : IsConic absoluteValueConic := absoluteValueConic.isConic
+example : GlobalEquiv absoluteValueProblem absoluteValueConic :=
+  dcpModel.equiv.trans absoluteValueConic.equiv
+
 end
 end Examples.Advanced.ObjCertificate
