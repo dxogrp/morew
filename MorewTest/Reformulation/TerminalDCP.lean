@@ -167,6 +167,28 @@ end
 example (n : ℕ) : (certifiedAlias.dcpForm n).data.toProblem = certifiedAlias n :=
   (certifiedAlias.dcpForm n).represents
 
+def productObjective :=
+  problem (x : ℝ × ℝ)
+    minimize |x.1|
+    subject to
+      bound : True
+
+section
+variable [scalarModule : Module ℝ ℝ] [decisionModule : Module ℝ (ℝ × ℝ)]
+
+-- Inline certificates use the selected algebra even when local instances differ.
+reformulation canonicalManual : productObjective := by
+  dcp using ⟨Set.univ, convex_univ,
+      .compAffine Atoms.abs (AffineMap.fst (k := ℝ) (P1 := ℝ) (P2 := ℝ))
+        convex_univ (fun _ _ => Set.mem_univ _)⟩
+    at bound using ⟨Set.univ, convex_univ, .truth convex_univ⟩
+
+end
+
+example : canonicalManual.dcpForm.data.toProblem = canonicalManual :=
+  canonicalManual.dcpForm.represents
+example : IsDCP canonicalManual := canonicalManual.isDCP
+
 def parameterized (predicate : ℝ → Prop) (offset : ℝ) :=
   problem (x : ℝ)
     minimize x + offset

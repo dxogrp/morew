@@ -15,7 +15,7 @@ public meta section
 
 namespace Morew.Elab.Reformulation
 
-open Lean Lean.Meta Lean.Elab Lean.Elab.Command Lean.Elab.Term
+open Lean Lean.Meta Lean.Elab Lean.Elab.Command Lean.Elab.Term Qq
 
 private def terminalDCPAdapter : TerminalAdapter :=
   TerminalAdapter.ofForm ``Morew.DCP.Form
@@ -24,13 +24,18 @@ private def terminalDCPAdapter : TerminalAdapter :=
 
 private def elabDCPCertificate (term : Term) (expected : Expr) : TermElabM Expr :=
   withRef term do
-    let proof ← elabTermEnsuringType term (some expected)
-    synthesizeSyntheticMVarsNoPostponing
-    if (← getThe Core.State).messages.hasErrors then throwAbortTerm
-    let proof ← instantiateMVars proof
-    unless ← Morew.Elab.Evidence.complete proof do
-      throwError "explicit DCP certificate contains unresolved terms or placeholders"
-    return proof
+    let args := expected.getAppArgs
+    -- Match the form builder's real scalar and selected decision algebra.
+    Morew.Elab.State.withInstances `_dcpManualAlgebra
+      [q(inferInstance : AddCommGroup ℝ), q(inferInstance : Module ℝ ℝ),
+        args[1]!, args[2]!] do
+      let proof ← elabTermEnsuringType term (some expected)
+      synthesizeSyntheticMVarsNoPostponing
+      if (← getThe Core.State).messages.hasErrors then throwAbortTerm
+      let proof ← instantiateMVars proof
+      unless ← Morew.Elab.Evidence.complete proof do
+        throwError "explicit DCP certificate contains unresolved terms or placeholders"
+      return proof
 
 private def elabManualCertificates (presentation : PresentationState)
     (objective? : Option Term) (rows : Array (Nat × Term)) : TermElabM DCP.ManualCertificates := do
