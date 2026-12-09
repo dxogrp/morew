@@ -180,8 +180,8 @@ def nonnegativeCertificate : DCP.CertifiedConstraint (fun x : ℝ => 0 ≤ x) wh
   derivation := .convexSet (convex_univ.inter (convex_Ici (0 : ℝ)))
 
 /-!
-`using` supplies the objective certificate; `at nonnegative using` supplies
-the constraint certificate.
+`using` supplies the objective certificate, and `at label using cert` supplies
+a constraint certificate within the same terminal `dcp` command.
 -/
 
 reformulation dcpModel : absoluteValueProblem := by
