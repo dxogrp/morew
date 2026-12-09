@@ -76,6 +76,16 @@ syntax (name := quadConicStep) "qconic" (" using " term)? : reformulationStep
 /-- Certify every objective and residual as a smooth NLP and finish the script. -/
 syntax (name := nlpStep) "nlp" : reformulationStep
 
+/-- A certificate for a complete named constraint in a terminal DCP step. -/
+declare_syntax_cat dcpConstraintClause
+/-- Select the current label and supply its complete DCP certificate. -/
+syntax (name := dcpConstraintClauseStx) "at " ident " using " term : dcpConstraintClause
+
+/-- Certify the current problem as DCP, optionally supplying explicit certificates. -/
+syntax (name := dcpStep)
+  withPosition("dcp" (" using " term)? (ppIndent(ppLine colGt dcpConstraintClause))*) :
+  reformulationStep
+
 /-- Declare a transformed problem together with its global-equivalence
 certificate. -/
 syntax (name := reformulationCmd)
