@@ -72,6 +72,48 @@ private meta def withInstances (name : Name) (instances : List Expr)
     mapLetDeclZeta name (← inferType inst) inst fun _ =>
       withInstances name rest action
 
+private meta def objectiveCertificateKind : ObjectiveSense → Name
+  | .minimize => ``Morew.DCP.CertifiedMin
+  | .maximize => ``Morew.DCP.CertifiedMax
+
+private meta def presentationFiniteInstances (presentation : PresentationState) :
+    MetaM (List Expr) := do
+  let sources := #[presentation.objective] ++ presentation.constraints.map (·.predicate)
+  return (← sources.flatMapM (m := MetaM) Expr.sourceFiniteInstancesSyntax).toList.eraseDups
+
+private meta def selectFormDataType (domain : Expr) : MetaM Expr := do
+  let (dataType, structuralDomain?) ← try
+      let dataType ← Cone.Space.withCanonicalDomain domain <|
+        mkAppOptM ``Morew.DCP.Data #[some domain, none, none, none]
+      pure (dataType, some (← Cone.Space.structuralDomain domain))
+    catch error =>
+      if error.isInterrupt || error.isMaxRecDepth || error.isMaxHeartbeat then throw error
+      pure (← mkAppOptM ``Morew.DCP.Data #[some domain, none, none, none], none)
+  let dataType ← whnf dataType
+  unless dataType.isAppOfArity ``Morew.DCP.Data 4 do
+    throwError "could not recover the selected finite-dimensional decision algebra"
+  -- Expose decision aliases for instance synthesis in manual certificates and stored forms,
+  -- while retaining the selected algebra.
+  let args := dataType.getAppArgs
+  let input := structuralDomain?.getD args[0]!
+  return mkAppN dataType.getAppFn (args.set! 0 input)
+
+/-- Expected types for the objective and selected rows, using the form's decision algebra. -/
+meta def manualCertificateTypes (presentation : PresentationState)
+    (predicates : Array Expr) : MetaM (Expr × Array Expr) := do
+  unless ← isDefEq presentation.valueType q(ℝ) do
+    throwError "DCP forms require a real-valued objective"
+  let instances ← presentationFiniteInstances presentation
+  let dataType ← State.withInstances `_dcpFinite instances <|
+    selectFormDataType presentation.domainType
+  let args := dataType.getAppArgs
+  let certificateType (kind : Name) (source : Expr) :=
+    mkAppOptM kind #[some args[0]!, some args[1]!, some args[2]!, some source]
+  let objective ← certificateType (objectiveCertificateKind presentation.sense)
+    presentation.objective
+  let constraints ← predicates.mapM (certificateType ``Morew.DCP.CertifiedConstraint)
+  return (objective, constraints)
+
 private meta def checkManual (input source certificate : Expr) (kind : Name)
     (label : MessageData) : MetaM Domain.Manual := do
   unless ← Morew.Elab.Evidence.complete certificate do
@@ -117,9 +159,7 @@ private meta def buildWithAlgebra (presentation : PresentationState)
   let feasible ← mkAppM ``Morew.Problem.feasible #[canonical]
   let mut manuals : Array Domain.Manual := #[]
   if let some certificate := manual.objective? then
-    let kind := match presentation.sense with
-      | .minimize => ``Morew.DCP.CertifiedMin
-      | .maximize => ``Morew.DCP.CertifiedMax
+    let kind := objectiveCertificateKind presentation.sense
     let checked ← checkAt presentation.objective m!"objective" <|
       checkManual input presentation.objective certificate kind m!"objective"
     manuals := manuals.push checked
@@ -232,27 +272,17 @@ private meta def buildFormCore (presentation : PresentationState)
   let canonical ← presentation.canonicalProblem
   let session ← AnalysisSession.create config? evidence
   try
-    let sources := #[presentation.objective] ++ presentation.constraints.map (·.predicate)
-    let instances := (← sources.flatMapM (m := MetaM) Expr.sourceFiniteInstancesSyntax).toList.eraseDups
+    let instances ← presentationFiniteInstances presentation
     withInstances `_dcpFinite instances do
       -- Choose once. Failure inside form construction must not select different algebra.
-      let (dataType, structuralDomain?) ← try
-          let dataType ← Cone.Space.withCanonicalDomain presentation.domainType <|
-            mkAppOptM ``Morew.DCP.Data #[some presentation.domainType, none, none, none]
-          pure (dataType, some (← Cone.Space.structuralDomain presentation.domainType))
-        catch error =>
-          if error.isInterrupt || error.isMaxRecDepth || error.isMaxHeartbeat then throw error
-          pure (← mkAppOptM ``Morew.DCP.Data #[some presentation.domainType, none, none, none], none)
-      let dataType ← whnf dataType
-      unless dataType.isAppOfArity ``Morew.DCP.Data 4 do
-        throwError "could not recover the selected finite-dimensional decision algebra"
+      let dataType ← selectFormDataType presentation.domainType
       let args := dataType.getAppArgs
       let form ← withInstances `_dcpFormAlgebra
         [q(inferInstance : AddCommGroup ℝ), q(inferInstance : Module ℝ ℝ),
           args[1]!, args[2]!, args[3]!] <|
         buildWithAlgebra presentation manual session canonical
       -- Expose native decision aliases for instance synthesis when projecting stored forms.
-      let some input := structuralDomain? | return form
+      let input := args[0]!
       if input == presentation.domainType then return form
       let publicType ← mkAppOptM ``Morew.DCP.Form
         #[some input, some args[1]!, some args[2]!, some args[3]!, some canonical]
