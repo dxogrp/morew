@@ -1,0 +1,147 @@
+/-
+Copyright 2026 Hao Zhu
+SPDX-License-Identifier: Apache-2.0
+-/
+
+module
+
+public meta import Lean.Elab.Command
+public import Morew.Reformulation.DCP
+public import MorewTest.CommandSupport
+import MorewTest.DiagnosticsSupport
+
+/-! Invalid explicit evidence and terminal errors roll back declarations and presentations. -/
+
+namespace MorewTest.Reformulation.TerminalDCPFailures
+
+open Morew Morew.DCP
+noncomputable section
+
+elab "assert_dcp_atomic% " nested:command : command => do
+  let `(command| reformulation $target:ident : $_source:ident
+      $[certificate $_alias:ident]? := by $_steps:reformulationStep*) := nested
+    | Lean.throwError "expected a reformulation command"
+  let before ← Lean.getEnv
+  let name := (← Lean.getCurrNamespace) ++ target.getId
+  MorewTest.elabNoNewDeclarations nested fun declaration =>
+    m!"failed DCP step leaked declaration {declaration}"
+  let after ← Lean.getEnv
+  for name in #[name, Lean.mkPrivateName after name] do
+    if (Syntax.getProblemView? before name).isNone && (Syntax.getProblemView? after name).isSome ||
+        (Syntax.getProblemDisplayView? before name).isNone &&
+          (Syntax.getProblemDisplayView? after name).isSome ||
+        (Syntax.getProblemPrintPresentation? before name).isNone &&
+          (Syntax.getProblemPrintPresentation? after name).isSome then
+      Lean.throwError "failed DCP step leaked presentation metadata"
+
+private def minimum :=
+  problem (x : ℝ)
+    minimize x
+    subject to
+      bound : 0 ≤ x
+
+private def maximum := problem (x : ℝ) maximize x
+
+private def lower : CertifiedConstraint (fun x : ℝ => 0 ≤ x) :=
+  ⟨Set.univ, convex_univ, .convexSet (by
+    change Convex ℝ (Set.univ ∩ Set.Ici (0 : ℝ))
+    exact convex_univ.inter (convex_Ici 0))⟩
+
+private def narrowLower : CertifiedConstraint (fun x : ℝ => 0 ≤ x) :=
+  ⟨Set.Ioi 0, convex_Ioi 0, lower.derivation.restrict (Set.subset_univ _) (convex_Ioi 0)⟩
+
+private def upper : CertifiedConstraint (fun x : ℝ => x ≤ 0) :=
+  ⟨Set.univ, convex_univ, .convexSet (by
+    change Convex ℝ (Set.univ ∩ Set.Iic (0 : ℝ))
+    exact convex_univ.inter (convex_Iic 0))⟩
+
+private def otherSpace : CertifiedConstraint (fun _ : ℝ × ℝ => True) :=
+  ⟨Set.univ, convex_univ, .truth convex_univ⟩
+
+private def affine : CertifiedMin (fun x : ℝ => x) :=
+  ⟨Set.univ, convex_univ,
+    (Derivation.affine convex_univ (AffineMap.id ℝ ℝ)).weaken .affineConvex⟩
+
+private def narrow : CertifiedMin (fun x : ℝ => x) :=
+  ⟨Set.Ioi 0, convex_Ioi 0,
+    (Derivation.affine (convex_Ioi 0) (AffineMap.id ℝ ℝ)).weaken .affineConvex⟩
+
+#guard_error_fragments ["unknown or stale constraint label", "missing"] in
+assert_dcp_atomic%
+reformulation unknown : minimum := by
+  dcp at missing using lower
+
+#guard_error_fragments ["unknown or stale constraint label", "bound"] in
+assert_dcp_atomic%
+reformulation stale : minimum := by
+  rename bound to renamed
+  dcp at bound using lower
+
+#guard_error_fragments ["duplicate", "bound"] in
+assert_dcp_atomic%
+reformulation duplicate : minimum := by
+  dcp at bound using lower
+    at bound using lower
+
+#guard_error_fragments ["CertifiedConstraint"] in
+assert_dcp_atomic%
+reformulation wrongPredicate : minimum := by
+  dcp at bound using upper
+
+#guard_error_fragments ["CertifiedConstraint"] in
+assert_dcp_atomic%
+reformulation wrongDecisionSpace : minimum := by
+  dcp at bound using otherSpace
+
+#guard_error_fragments ["CertifiedMax"] in
+assert_dcp_atomic%
+reformulation wrongSense : maximum := by
+  dcp using affine
+
+section
+variable (alternate : Module ℝ ℝ)
+  (incompatible : @CertifiedMin ℝ inferInstance alternate (fun x => x))
+
+#guard_error_fragments ["CertifiedMin"] in
+assert_dcp_atomic%
+reformulation wrongModule : minimum := by
+  dcp using incompatible
+
+end
+
+#guard_error_fragments ["CertifiedMin"] in
+assert_dcp_atomic%
+reformulation wrongObjective : minimum := by
+  dcp using (⟨Set.univ, convex_univ, .atom Atoms.abs⟩ : CertifiedMin (fun x : ℝ => |x|))
+
+#guard_error_fragments ["objective", "supplied domain"] in
+assert_dcp_atomic%
+reformulation unprovedDomain : minimum := by
+  dcp using narrow
+
+#guard_error_fragments ["constraint `bound`", "supplied domain"] in
+assert_dcp_atomic%
+reformulation unprovedConstraintDomain : minimum := by
+  dcp at bound using narrowLower
+
+#guard_error_fragments ["cannot apply a reformulation step after a terminal step"] in
+assert_dcp_atomic%
+reformulation lateStep : minimum certificate lateStepAlias := by
+  epigraph t
+  dcp
+  epigraph u
+
+private def collision.dcpForm : Nat := 7
+
+#guard_error_fragments ["collision.dcpForm", "already been declared"] in
+assert_dcp_atomic%
+reformulation collision : minimum := by dcp
+
+example : collision.dcpForm = 7 := rfl
+
+#guard_error_fragments ["duplicate generated declaration name", "aliasCollision.isDCP"] in
+assert_dcp_atomic%
+reformulation aliasCollision : minimum certificate aliasCollision.isDCP := by dcp
+
+end
+end MorewTest.Reformulation.TerminalDCPFailures

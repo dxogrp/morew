@@ -39,6 +39,8 @@ def prepareStep (state : ReformState) (step : Syntax) : CommandElabM SurfaceStep
         "Morew.Reformulation.Conic"
       else if step.isOfKind ``Morew.nlpStep || step.isOfKind ``Morew.nlpAtStep then
         "Morew.Reformulation.NLP"
+      else if step.isOfKind ``Morew.dcpStep then
+        "Morew.Reformulation.DCP"
       else "Morew.Reformulation.Basic"
     throwErrorAt step "reformulation step is unavailable; import {required}"
   | _ => throwErrorAt step

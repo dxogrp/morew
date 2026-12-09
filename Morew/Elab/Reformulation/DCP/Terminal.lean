@@ -1,0 +1,97 @@
+/-
+Copyright 2026 Hao Zhu
+SPDX-License-Identifier: Apache-2.0
+-/
+
+module
+
+public import Morew.Elab.DCP.Form
+public import Morew.Elab.Reformulation.Registry
+public import Morew.Elab.Reformulation.Rows
+
+/-! Certify the current presentation and retain its problem and recovery maps. -/
+
+public meta section
+
+namespace Morew.Elab.Reformulation
+
+open Lean Lean.Meta Lean.Elab Lean.Elab.Command Lean.Elab.Term Qq
+
+private def terminalDCPAdapter : TerminalAdapter :=
+  TerminalAdapter.ofForm ``Morew.DCP.Form
+    (formDescription := "DCP.Form") (description := "DCP")
+    (formSuffix := `dcpForm) (propertySuffix := `isDCP)
+
+private def elabDCPCertificate (term : Term) (expected : Expr) : TermElabM Expr :=
+  withRef term do
+    let args := expected.getAppArgs
+    -- Match the form builder's real scalar and selected decision algebra.
+    Morew.Elab.State.withInstances `_dcpManualAlgebra
+      [q(inferInstance : AddCommGroup ℝ), q(inferInstance : Module ℝ ℝ),
+        args[1]!, args[2]!] do
+      let proof ← elabTermEnsuringType term (some expected)
+      synthesizeSyntheticMVarsNoPostponing
+      if (← getThe Core.State).messages.hasErrors then throwAbortTerm
+      let proof ← instantiateMVars proof
+      unless ← Morew.Elab.Evidence.complete proof do
+        throwError "explicit DCP certificate contains unresolved terms or placeholders"
+      return proof
+
+private def elabManualCertificates (presentation : PresentationState)
+    (objective? : Option Term) (rows : Array (Nat × Term)) : TermElabM DCP.ManualCertificates := do
+  if objective?.isNone && rows.isEmpty then return {}
+  let predicates := rows.map fun (index, _) => presentation.constraints[index]!.predicate
+  let (objectiveType, rowTypes) ← DCP.manualCertificateTypes presentation predicates
+  let objective? ← objective?.mapM (elabDCPCertificate · objectiveType)
+  let mut constraints := Array.replicate presentation.constraints.size none
+  for ((index, term), expected) in rows.zip rowTypes do
+    let proof ← elabDCPCertificate term expected
+    constraints := constraints.set! index (some proof)
+  return { objective?, constraints }
+
+private def materializeTerminalDCP (state : ReformState) (step : Syntax)
+    (objective? : Option Term) (rows : Array (Nat × Term)) : CommandElabM SurfaceStepResult :=
+  runTermElabM fun sectionFVars => withRef step <| withoutErrToSorry do
+    let context ← instantiateLCtxMVars (← getLCtx)
+    withLCtx' context do
+      let presentation := state.typed.presentation.replaceFVars state.sectionFVars sectionFVars
+      let manual ← elabManualCertificates presentation objective? rows
+      let form ← match ← DCP.buildForm presentation manual with
+        | .ok result => pure result
+        | .error error => throwError error.reason
+      let formName ← mkAuxDeclName (kind := `_terminalDCPForm)
+      let stored ← mkAuxDefinitionFor formName form (zetaDelta := true) (compile := false)
+      modifyEnv (addNoncomputable · formName)
+      return {
+        view := state.view
+        semantic := state.semantic
+        semanticDomainType := state.semanticDomainType
+        primitiveCertificate := ← liftMacroM <| certificateReflTerm state.runner state.semantic
+        simplifyExpLogTerms := state.simplifyExpLogTerms
+        hasSubstitution := state.hasSubstitution
+        liveCheckpointRows := state.liveCheckpointRows
+        removedCheckpointRows := state.removedCheckpointRows
+        normalizationLemmas := state.normalizationLemmas
+        terminalForm? := some (terminalDCPAdapter, ← exactExpressionSyntax stored)
+        status := .terminal
+      }
+
+/-- Elaborate terminal `dcp` with manual certificates for the selected current rows. -/
+@[morew_reformulation_step Morew.dcpStep]
+def elabDCP : StepHandler := fun state step => do
+  let `(reformulationStep| dcp $[using $objective:term]? $clauses:dcpConstraintClause*) := step
+    | throwUnsupportedSyntax
+  let mut selected : Std.HashSet Nat := {}
+  let mut rows := #[]
+  for clause in clauses do
+    let `(dcpConstraintClause| at $selector:ident using $proof:term) := clause
+      | throwUnsupportedSyntax
+    let index ← Rows.findConstraint state selector
+    if selected.contains index then
+      throwErrorAt selector "duplicate DCP constraint label `{selector.getId.eraseMacroScopes}`"
+    selected := selected.insert index
+    rows := rows.push (index, proof)
+  return { nameRequests := #[], materialize := fun _ =>
+    materializeTerminalDCP state step objective rows }
+
+end Morew.Elab.Reformulation

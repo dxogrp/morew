@@ -6,13 +6,14 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.Reformulation.Conic
+public import Morew.Reformulation.DCP
 public import Mathlib.LinearAlgebra.Matrix.PosDef
 
 /-!
 # Providing objective certificates
 
-Use `conic using cert` or `qconic using cert` to supply a representation of
-the objective. Constraints are converted automatically.
+Use `conic using cert`, `qconic using cert`, or `dcp using cert` to supply
+an objective certificate.
 -/
 
 @[expose] public section
@@ -152,5 +153,44 @@ example : (matrixEpigraphConic.conicForm P c d).data.toProblem =
   (matrixEpigraphConic.conicForm P c d).represents
 
 end
+
+/-!
+## DCP certificates
+
+Minimize `|x - 2|` subject to `x ≥ 0`. The objective is convex by affine
+composition, and the constraint set `[0, ∞)` is convex. Both certificates
+use `ℝ` as their domain.
+-/
+
+def absoluteValueProblem :=
+  problem (x : ℝ)
+    minimize |x - 2|
+    subject to
+      nonnegative : 0 ≤ x
+
+def absoluteValueCertificate : DCP.CertifiedMin (fun x : ℝ => |x - 2|) where
+  domain := Set.univ
+  domain_convex := convex_univ
+  derivation := .compAffine DCP.Atoms.abs (AffineMap.id ℝ ℝ - AffineMap.const ℝ ℝ 2)
+    convex_univ (fun _ _ => Set.mem_univ _)
+
+def nonnegativeCertificate : DCP.CertifiedConstraint (fun x : ℝ => 0 ≤ x) where
+  domain := Set.univ
+  domain_convex := convex_univ
+  derivation := .convexSet (convex_univ.inter (convex_Ici (0 : ℝ)))
+
+/-!
+`using` supplies the objective certificate, and `at label using cert` supplies
+a constraint certificate within the same terminal `dcp` command.
+-/
+
+reformulation dcpModel : absoluteValueProblem := by
+  dcp using absoluteValueCertificate
+    at nonnegative using nonnegativeCertificate
+
+example : GlobalEquiv absoluteValueProblem dcpModel := dcpModel.equiv
+example : dcpModel.dcpForm.data.toProblem = dcpModel := dcpModel.dcpForm.represents
+example : IsDCP dcpModel := dcpModel.isDCP
+
 end
 end Examples.Advanced.ObjCertificate

@@ -19,8 +19,10 @@ reformulation targeted : source := by
   nlp at second
 reformulation asConic : targeted := by conic
 reformulation asNLP : targeted := by nlp
+reformulation asDCP : source := by dcp
 example : IsConic asConic := asConic.isConic
 example : IsSmoothNLP asNLP := asNLP.isSmoothNLP
+example : IsDCP asDCP := asDCP.isDCP
 example : GlobalEquiv source asConic := targeted.equiv.trans asConic.equiv
 example : GlobalEquiv source asNLP := targeted.equiv.trans asNLP.equiv
 end

@@ -17,10 +17,13 @@ open Lean Lean.Meta
 
 /-- Install instances in order, then substitute their values into the result.
 Instantiate assigned metavariables before leaving the temporary local context. -/
-def withInstances (name : Name) (instances : List Expr) (action : MetaM Expr) :
-    MetaM Expr := do
+def withInstances {m : Type → Type} [Monad m] [MonadControlT MetaM m]
+    [MonadLiftT MetaM m] (name : Name) (instances : List Expr) (action : m Expr) :
+    m Expr := do
   match instances with
-  | [] => instantiateMVars (← action)
+  | [] => do
+      let result ← action
+      liftM (m := MetaM) <| instantiateMVars result
   | inst :: rest =>
       mapLetDeclZeta name (← inferType inst) inst fun _ =>
         withInstances name rest action

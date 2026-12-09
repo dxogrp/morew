@@ -11,6 +11,7 @@ public import Examples.Applications.RidgeReg
 public import Examples.Applications.RobustReg
 public import Examples.GettingStarted.Basic
 public import Examples.GettingStarted.Conic
+public import Examples.GettingStarted.DCP
 public import Examples.GettingStarted.GraphImpl
 public import Examples.GettingStarted.NLP
 public import Examples.Models.Exponential

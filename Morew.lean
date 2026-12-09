@@ -104,6 +104,7 @@ public import Morew.Elab.Reformulation.Cone.Rewrite
 public import Morew.Elab.Reformulation.Cone.Terminal
 public import Morew.Elab.Reformulation.Cone.View
 public import Morew.Elab.Reformulation.Conic.Terminal
+public import Morew.Elab.Reformulation.DCP.Terminal
 public import Morew.Elab.Reformulation.NLP.Rewrite
 public import Morew.Elab.Reformulation.NLP.Terminal
 public import Morew.Elab.Reformulation.Names
@@ -159,6 +160,7 @@ public import Morew.QuadConic.Objective
 public import Morew.Reformulation
 public import Morew.Reformulation.Basic
 public import Morew.Reformulation.Conic
+public import Morew.Reformulation.DCP
 public import Morew.Reformulation.NLP
 public import Morew.Rewrite
 public import Morew.Rewrite.Basic

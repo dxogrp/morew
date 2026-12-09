@@ -20,6 +20,7 @@ assert_not_imported Morew.Elab.Reformulation.Cone.Rewrite
 assert_not_imported Morew.Elab.Reformulation.Cone.Terminal
 assert_not_imported Morew.Elab.Reformulation.Conic.Terminal
 assert_not_imported Morew.Elab.Reformulation.QuadConic.Terminal
+assert_not_imported Morew.Reformulation.DCP
 assert_not_imported Morew.Elab.Reformulation.Cone.View
 assert_not_imported Morew.Elab.NLP.Rewrite
 assert_not_imported Morew.Elab.NLP.Terminal
@@ -99,6 +100,9 @@ reformulation missingNLPAt : source := by nlp at tag
 /-- error: reformulation step is unavailable; import Morew.Reformulation.Conic -/
 #guard_msgs in
 reformulation missingQuadratic : source := by qconic
-assert_not_exists missingConic missingConicAt missingNLP missingNLPAt missingQuadratic
+/-- error: reformulation step is unavailable; import Morew.Reformulation.DCP -/
+#guard_msgs in
+reformulation missingDCP : source := by dcp
+assert_not_exists missingConic missingConicAt missingNLP missingNLPAt missingQuadratic missingDCP
 end
 end MorewTest.Imports.Basic
