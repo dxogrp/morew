@@ -12,10 +12,8 @@ public import Mathlib.LinearAlgebra.Matrix.PosDef
 /-!
 # Providing objective certificates
 
-Use `conic using cert` or `qconic using cert` to supply a representation of
-the objective. Constraints are converted automatically.
-The terminal `dcp` command accepts optional objective and named constraint
-certificates.
+Use `conic using cert`, `qconic using cert`, or `dcp using cert` to supply
+an objective certificate.
 -/
 
 @[expose] public section
@@ -159,10 +157,9 @@ end
 /-!
 ## DCP certificates
 
-Minimize `|x - 2|` over `x ≥ 0`. The objective certificate composes absolute
-value with the affine map `x ↦ x - 2`. The constraint certificate proves
-convexity of the half-line defined by `0 ≤ x`. Both certificates use the whole
-real line as their evaluation domain.
+Minimize `|x - 2|` subject to `x ≥ 0`. The objective is convex by affine
+composition, and the constraint set `[0, ∞)` is convex. Both certificates
+use `ℝ` as their domain.
 -/
 
 def absoluteValueProblem :=
@@ -183,9 +180,8 @@ def nonnegativeCertificate : DCP.CertifiedConstraint (fun x : ℝ => 0 ≤ x) wh
   derivation := .convexSet (convex_univ.inter (convex_Ici (0 : ℝ)))
 
 /-!
-`dcp using` supplies the objective certificate; `at nonnegative using` supplies
-the certificate for the complete named constraint. Both clauses belong to one
-terminal command.
+`using` supplies the objective certificate; `at nonnegative using` supplies
+the constraint certificate.
 -/
 
 reformulation dcpModel : absoluteValueProblem := by
@@ -197,8 +193,8 @@ example : dcpModel.dcpForm.data.toProblem = dcpModel := dcpModel.dcpForm.represe
 example : IsDCP dcpModel := dcpModel.isDCP
 
 /-!
-Start a new reformulation from the certified model. Introduce the bound
-`|x - 2| ≤ t`, minimize `t`, and convert the constraints to conic form.
+In a new reformulation, introduce `|x - 2| ≤ t`, minimize `t`, and convert
+to conic form.
 -/
 
 reformulation absoluteValueConic : dcpModel := by
