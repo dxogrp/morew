@@ -155,9 +155,9 @@ private def attemptProof (goal? : Option Expr) (action : SearchM (Option Expr)) 
       pure (if valid then some proof else none)
     else pure none
   catch exception =>
-    saved.restore
-    setEnv saved.core.env
     if exception.isInterrupt || exception.isMaxRecDepth || exception.isMaxHeartbeat then
+      saved.restore
+      setEnv saved.core.env
       throw exception
     pure none
   if result.isNone then
