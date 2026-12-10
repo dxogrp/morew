@@ -959,12 +959,16 @@ private partial def linearWithRanges (goal : Expr) (linear : LinearFacts)
         if linear.sourceTypes.contains type || linear.byType.contains type then return none
         let templates ← linearTemplates fact
         let prepared ← IO.mkRef (← collected.get)
+        -- Reuse the insertion while both pools have the same proofs.
+        let shared ← IO.mkRef true
         let accept (proof : Expr) : SearchM (Option Expr) := do
           unless (collectFVars {} proof).fvarIds.all caller.contains do return none
           let facts ← (← prepared.get).add proof
           prepared.set facts
           if proof.getUsedConstants.all environment.contains then
-            collected.set (← (← collected.get).add proof)
+            let retained ← if ← shared.get then pure facts else (← collected.get).add proof
+            collected.set retained
+          else shared.set false
           return facts.byType[goal]?
         let known : SearchM (ExprMap Expr) := return (← prepared.get).byType
         for template in templates do
