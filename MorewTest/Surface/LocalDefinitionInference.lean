@@ -42,6 +42,29 @@ reformulation maximumLifted : inferredMaximum := by
 
 example (x t : ℝ) : maximumLifted.feasible (x, t) ↔ t ≤ x + 1 := Iff.rfl
 
+-- Maximization also shares inferred decision types without local definitions.
+def directGroupedMaximum : Problem ((ℝ × ℝ) × Nat) (OrderDual ℝ) :=
+  problem (x y : _) (n : _)
+    maximize min x y + (n : ℝ)
+    subject to cap : x ≤ y
+
+example (x y : ℝ) (n : Nat) :
+    (directGroupedMaximum.objective ((x, y), n) : ℝ) = min x y + (n : ℝ) := rfl
+example (x y : ℝ) (n : Nat) :
+    directGroupedMaximum.feasible ((x, y), n) ↔ x ≤ y := Iff.rfl
+
+def directPairMaximum : Problem (ℝ × ℝ) (OrderDual ℝ) :=
+  problem (xy : _)
+    maximize min xy.1 xy.2
+
+example (x y : ℝ) : (directPairMaximum.objective (x, y) : ℝ) = min x y := rfl
+
+def directInferredMaximum :=
+  problem (x : _)
+    maximize min (x : ℝ) 3
+
+example (x : ℝ) : (directInferredMaximum.objective x : ℝ) = min x 3 := rfl
+
 -- The product domain supplies distinct types to grouped and separate binders.
 def grouped : Problem ((ℝ × ℝ) × Nat) ℝ :=
   problem (x y : _) (n : _)
