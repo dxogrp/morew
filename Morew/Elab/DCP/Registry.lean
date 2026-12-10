@@ -89,12 +89,29 @@ private partial def operandHeads (expression : Expr) : MetaM (Array OperandHead)
     heads := heads.push { position, name, operands := ← operandHeads argument }
   return heads
 
+private def projectionHead (name : Name) : Bool :=
+  name == ``Prod.fst || name == ``Prod.snd || name == ``Subtype.val
+
 -- Registry and DCP source reduction can expose different heads at these applications.
 private def mayReduceHead (name : Name) : MetaM Bool := do
-  if #[``Prod.casesOn, ``Prod.rec, ``Prod.fst, ``Prod.snd, ``Subtype.val,
+  if projectionHead name || #[``Prod.casesOn, ``Prod.rec,
       `Morew.Problem.objective, `Morew.Problem.feasible, `Matrix.vecCons].contains name then
     return true
   return (← getMatcherInfo? name).isSome
+
+-- Follow projections of variables while leaving constructors and other reducible forms eligible.
+private partial def rigidLocalHead (expression : Expr) : MetaM Bool := do
+  let expression := expression.consumeMData
+  match expression.getAppFn with
+  | .proj _ _ value => rigidLocalHead value
+  | .const name _ =>
+    unless projectionHead name do return false
+    let some value := expression.getAppArgs[2]? | return false
+    rigidLocalHead value
+  | .fvar id =>
+    let some declaration := (← getLCtx).find? id | return false
+    return (declaration.value? (allowNondep := true)).isNone
+  | _ => return false
 
 private partial def operandHeadMismatch (arguments : Array Expr) (expected : OperandHead) :
     MetaM Bool := do
@@ -102,14 +119,12 @@ private partial def operandHeadMismatch (arguments : Array Expr) (expected : Ope
   let expression := expression.consumeMData
   match expression.getAppFn with
   | .const actual _ =>
-    if actual != expected.name then return !(← mayReduceHead actual)
+    if actual != expected.name then
+      if !(← mayReduceHead actual) then return true
+      return ← rigidLocalHead expression
     let arguments := expression.getAppArgs
     expected.operands.anyM (operandHeadMismatch arguments)
-  | .fvar id =>
-    -- A local definition may expose an operation during matching.
-    let some declaration := (← getLCtx).find? id | return false
-    return (declaration.value? (allowNondep := true)).isNone
-  | _ => return false
+  | _ => rigidLocalHead expression
 
 -- Do not evaluate arbitrary certificate constructors merely to obtain discovery metadata.
 private def mayHaveRanges (declaration : ConstantInfo) : Bool := Id.run do

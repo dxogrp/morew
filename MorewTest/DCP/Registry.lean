@@ -162,6 +162,14 @@ run_elab do
     MorewTest.DCP.Check.check source domain .convex true
       (some { maxExpansionDepth := 0, maxSearchSteps := 32 })
 
+-- Projecting a product variable gives a rigid operand and leaves the same sum budget.
+run_elab do
+  let source ← elaborateUnchecked (← `(fun p : ℝ × ℝ =>
+    p.1 + (p.1 + (p.1 + (p.1 + (p.1 + (p.1 + (p.1 + (p.1 + Real.exp p.2)))))))))
+  let domain ← MorewTest.DCP.Check.univDomain source
+  MorewTest.DCP.Check.check source domain .convex true
+    (some { maxExpansionDepth := 0, maxSearchSteps := 32 })
+
 private def budgetProbe (x : ℝ) : ℝ := x
 
 @[morew_dcp] private def budgetConvex (_premise : False) : Atom Set.univ .convex budgetProbe where
