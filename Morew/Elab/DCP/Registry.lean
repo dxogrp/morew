@@ -29,6 +29,8 @@ structure Entry where
   curvature? : Option Curvature := none
   /-- Canonical natural literals by argument position. -/
   natLiterals : Array (Nat × Nat) := #[]
+  /-- Fixed operation heads at real-valued argument positions. -/
+  operandHeads : Array (Nat × Name) := #[]
   /-- False only when a direct atom constructor has a syntactically empty range list. -/
   mayHaveRanges : Bool := true
   deriving BEq, Inhabited
@@ -60,6 +62,13 @@ private def natLiteral? (expression : Expr) : Option Nat := do
   guard (getRawNatValue? ofNat.appArg! == some value)
   return value
 
+-- Structural reduction preserves these operation heads. Other shapes remain eligible.
+private def operandHead? (expression : Expr) : Option Name := do
+  let head ← expression.consumeMData.getAppFn.constName?
+  guard (#[``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``HDiv.hDiv, ``HPow.hPow, ``Neg.neg,
+    `Real.exp, `Real.log, ``Finset.sum].contains head)
+  return head
+
 -- Do not evaluate arbitrary certificate constructors merely to obtain discovery metadata.
 private def mayHaveRanges (declaration : ConstantInfo) : Bool := Id.run do
   let .defnInfo definition := declaration | return true
@@ -79,12 +88,17 @@ private def entry (declaration : Name) : MetaM Entry := do
         | throwError "cannot register {declaration}: the atom function must have a fixed operation head"
       let arguments := body.getAppArgs
       let mut natLiterals := #[]
+      let mut operandHeads := #[]
       for i in [:arguments.size] do
-        if let some n := natLiteral? arguments[i]! then
+        let argument := arguments[i]!
+        if let some n := natLiteral? argument then
           natLiterals := natLiterals.push (i, n)
+        if let some head := operandHead? argument then
+          if (← inferType argument).isConstOf ``Real then
+            operandHeads := operandHeads.push (i, head)
       let curvature? ← knownCurvature? curvature
       return {
-        declaration, head, curvature?, natLiterals, mayHaveRanges
+        declaration, head, curvature?, natLiterals, operandHeads, mayHaveRanges
         arity? := some arguments.size }
 
 /-- Active atom declarations and their operation-head index. -/
@@ -145,16 +159,17 @@ def candidates (body : Expr) : MetaM (Array Name) := do
   let body ← Morew.Elab.Rewrite.Registry.structural body
   return (← entriesForHead body).map (·.declaration)
 
-/-- Discover entries for a reduced source application. Match requires equal outer
-application arity. Two unequal canonical Nat literals cannot match definitionally.
-Other operands are left to typed matching, as are unknown curvatures. -/
+/-- Discover entries for a reduced source application. Exclude mismatched outer arities,
+canonical natural literals, and fixed operand heads. Typed matching checks the remaining
+applications and their operation instances. -/
 def candidateEntries (body : Expr) : MetaM (Array Entry) := do
   let body ← Morew.Elab.Rewrite.Registry.structural body
   let arguments := body.getAppArgs
   return (← entriesForHead body).filter fun entry =>
-    entry.arity?.all (· == arguments.size) && entry.natLiterals.all fun (position, expected) =>
-      match arguments[position]?.bind natLiteral? with
-      | some actual => actual == expected
-      | none => true
+    entry.arity?.all (· == arguments.size) &&
+    (entry.natLiterals.all fun (position, expected) =>
+      (arguments[position]?.bind natLiteral?).all (· == expected)) &&
+    (entry.operandHeads.all fun (position, expected) =>
+      (arguments[position]?.bind operandHead?).all (· == expected))
 
 end Morew.Elab.DCP.Registry

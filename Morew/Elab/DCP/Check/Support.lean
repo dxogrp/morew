@@ -150,6 +150,16 @@ private meta def mapsTo (ctx : Context) (source argument target : Expr)
     if target == ctx.domain.domain then
       return ← mkAppM ``Set.mapsTo_id #[target]
   let goal ← mkAppM ``Set.MapsTo #[source, ctx.domain.domain, target]
+  -- Try one certified range directly before analyzing the argument's arithmetic.
+  if ranges.isSome then
+    let direct : Except Unit Expr ← liftM (m := MetaM) <| State.withIsolatedMVars do
+      let some proof ← ranges.prove (fun proof => pure (some proof)) | return .error ()
+      unless ← isDefEq (← inferType proof) goal do return .error ()
+      let proof ← instantiateMVars proof
+      unless ← Morew.Elab.Evidence.complete proof do return .error ()
+      checkWithKernel proof
+      return .ok proof
+    if let .ok proof := direct then return proof
   match ← proveEvidence ctx goal (ranges := ranges) with
   | .ok proof => return proof
   | .error .unavailable => reject argument m!"missing domain evidence: {goal}"

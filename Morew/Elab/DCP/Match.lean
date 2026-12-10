@@ -42,8 +42,8 @@ private abbrev structural := Morew.Elab.Rewrite.Registry.structural
 
 -- Definitional equality is used beneath equal operation heads, never to replace
 -- a source operation by an unrelated implementation before matching its instances.
-private partial def matchValue (reduceSource : Expr → MetaM Expr)
-    (expected actual : Expr) : MetaM Unit := do
+private partial def matchValue (reduceSource : Expr → MetaM Expr) (wholeInput? : Option Expr)
+    (expected actual : Expr) (indices : Array Expr := #[]) : MetaM Unit := do
   let expected ← structural expected
   if expected.isMVar then
     unless ← isDefEq expected actual do
@@ -54,6 +54,14 @@ private partial def matchValue (reduceSource : Expr → MetaM Expr)
       throwError "atom numeral does not match {actual}"
     return
   let type ← inferType expected
+  -- A vector input applied to an opened index can capture the complete coordinate function.
+  if let .app input index := expected then
+    if some input == wholeInput? && indices.contains index && type.isConstOf ``Real then
+      let indexType ← whnf (← inferType index)
+      if indexType.isAppOfArity ``Fin 1 then
+        unless ← isDefEq expected actual do
+          throwError "indexed atom argument does not match {actual}"
+        return
   if (← isProp type) || ((← isType expected) && !(← isProp expected)) ||
       (← isClass? type).isSome then
     unless ← isDefEq expected actual do
@@ -64,17 +72,20 @@ private partial def matchValue (reduceSource : Expr → MetaM Expr)
   | .lam _ domain body _, .lam _ otherDomain otherBody _ =>
     unless ← isDefEq domain otherDomain do throwError "atom binder types differ"
     withLocalDeclD `index domain fun index =>
-      matchValue reduceSource (body.instantiate1 index) (otherBody.instantiate1 index)
+      matchValue reduceSource wholeInput? (body.instantiate1 index) (otherBody.instantiate1 index)
+        (indices.push index)
   | .lam _ domain body _, _ =>
     withLocalDeclD `index domain fun index =>
-      matchValue reduceSource (body.instantiate1 index) (mkApp actual index)
+      matchValue reduceSource wholeInput? (body.instantiate1 index) (mkApp actual index)
+        (indices.push index)
   | _, .lam _ domain body _ =>
     withLocalDeclD `index domain fun index =>
-      matchValue reduceSource (mkApp expected index) (body.instantiate1 index)
+      matchValue reduceSource wholeInput? (mkApp expected index) (body.instantiate1 index)
+        (indices.push index)
   | .proj name index value, .proj otherName otherIndex otherValue =>
     unless name == otherName && index == otherIndex do
       throwError "atom projection does not match {actual}"
-    matchValue reduceSource value otherValue
+    matchValue reduceSource wholeInput? value otherValue indices
   | .const name _, .const otherName _ =>
     unless name == otherName && (← isDefEq expected actual) do
       throwError "atom operation does not match {actual}"
@@ -88,7 +99,7 @@ private partial def matchValue (reduceSource : Expr → MetaM Expr)
       let expectedArguments := expected.getAppArgs
       let actualArguments := actual.getAppArgs
       for i in [:expectedArguments.size] do
-        matchValue reduceSource expectedArguments[i]! actualArguments[i]!
+        matchValue reduceSource wholeInput? expectedArguments[i]! actualArguments[i]! indices
     else unless expected == actual do
       throwError "atom expression does not match {actual}"
 
@@ -173,7 +184,7 @@ private def attempt (original point body : Expr) (prove? : Prove)
       let argument ← mkFreshExprMVar inputType
       pure (mkApp function argument, argument)
   -- Source occurrences first constrain fixed data and operation instances.
-  matchValue reduceSource template body
+  matchValue reduceSource (if coordinates then none else some argument) template body
   for parameter in parameters do solveParameter point parameter prove?
   let atom ← instantiateMVars atom
   let argument ← instantiateMVars argument

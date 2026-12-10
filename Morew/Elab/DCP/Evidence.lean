@@ -693,6 +693,19 @@ private partial def continueLinear (goal : Expr) (initial : LinearWork)
     if work.sources.isEmpty && work.pending.isEmpty then return none
 
 private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
+  if goal.isAppOf ``Matrix.PosSemidef then
+    let matrix := goal.getAppArgs.back!
+    if matrix.isAppOf ``Neg.neg then
+      let mut theorems : SimpTheorems := {}
+      for name in #[``neg_neg, ``neg_zero] do
+        theorems ← theorems.addConst name
+      let context ← Simp.mkContext (simpTheorems := #[theorems])
+      let (simplified, _) ← simp goal context
+      if simplified.expr != goal then
+        let some proof ← proveCore simplified.expr (depth + 1) | return none
+        return some (← simplified.mkEqMPR proof)
+    if let some proof ← rule goal ``posSemidefZero #[] depth then return some proof
+    return ← rule goal ``posSemidefEmpty #[matrix] depth
   if goal.isAppOf ``Membership.mem then
     let simplified ← simp goal (← membershipContext)
     if simplified.1.expr != goal then
