@@ -488,6 +488,32 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     MorewTest.assertExprMVarStateUnchanged before "DCP structural premise callback"
     MorewTest.checkCompleteWithKernel proof "incomplete structural premise evidence"
 
+-- A standalone structural sign can use bounds specialized at its operand's index.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (i : Fin 2)
+    (_ : ∀ j, 1 ≤ x j) => 0 < (x i)⁻¹))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i : Fin 2)
+    (_ : ∀ j ∈ s, 1 ≤ x j) (_ : i ∈ s) => 0 < (x i)⁻¹))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i : Fin 2)
+    (_ : ∀ j ∈ s, 1 ≤ x j) => 0 < (x i)⁻¹)) false
+
+-- A structural sign used by arithmetic can take an exact nonzero premise.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (x w : ℝ) (_ : x ≠ 0 ∧ 2 ≤ w) => 2 < x ^ 2 + w))
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (x w : ℝ) (_ : PLift (x ≠ 0)) (_ : 2 ≤ w) => 2 < x ^ 2 + w))
+  lambdaTelescope statement fun parameters goal => do
+    let nonzero ← mkProjection parameters[2]! `down
+    checkEvidenceExpr goal (facts := #[nonzero])
+    let premise ← inferType nonzero
+    let extra (target : Expr) : MetaM (Option Expr) :=
+      pure (if target == premise then some nonzero else none)
+    let before ← getMCtx
+    let some proof ← Evidence.prove? goal (extra := extra)
+      | throwError "square sign did not use the supplied nonzero premise"
+    MorewTest.assertExprMVarStateUnchanged before "DCP structural nonzero callback"
+    MorewTest.checkCompleteWithKernel proof "incomplete structural nonzero evidence"
+
 private meta def checkRangeEvidence (goal : Expr) (ranges : Evidence.RangeProvider)
     (rules : Evidence.RuleProvider := fun _ _ _ => pure none) (maxSteps : Nat := 4096) :
     MetaM Unit := do

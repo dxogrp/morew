@@ -618,5 +618,23 @@ example : (certifiedEntropyUpperBound.dcpForm n).data.toProblem = entropyUpperBo
 
 end
 
+def squaredParameterMargin (a : ℝ) :=
+  problem (w : ℝ)
+    maximize Real.log (a ^ 2 + w - 2)
+    subject to
+      lower : 2 ≤ w
+
+section
+variable (a : ℝ) (ha : a ≠ 0 ∧ True)
+
+include ha in
+reformulation certifiedSquaredParameterMargin : (squaredParameterMargin a) := by dcp
+
+example : (certifiedSquaredParameterMargin.dcpForm a ha).data.toProblem =
+    squaredParameterMargin a :=
+  (certifiedSquaredParameterMargin.dcpForm a ha).represents
+
+end
+
 end
 end MorewTest.Reformulation.TerminalDCP

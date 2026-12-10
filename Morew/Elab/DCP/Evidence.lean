@@ -75,6 +75,7 @@ private structure LinearTemplate where
 private structure LinearFacts where
   proofs : Array Expr := #[]
   byType : ExprMap Expr := {}
+  exact : ExprMap Expr := {}
   sourceTypes : ExprSet := {}
   families : Array (Array LinearTemplate) := #[]
   indexSources : Array Expr := #[]
@@ -203,10 +204,14 @@ private inductive FactMode where
   | complete
   deriving BEq
 
-private partial def linearTemplates (proof : Expr) (parameters : Array Expr := #[]) :
+private partial def linearTemplates (proof : Expr) (parameters : Array Expr := #[])
+    (exact? : Option (IO.Ref (ExprMap Expr)) := none) :
     SearchM (Array LinearTemplate) := do
   unless ← spend do return #[]
   let type ← inferType proof
+  if parameters.isEmpty then
+    if let some exact := exact? then
+      exact.modify fun proofs => if proofs.contains type then proofs else proofs.insert type proof
   if let some comparison ← realComparison? type then
     -- Open templates can be matched before the comparison is specialized.
     let comparison ← if parameters.isEmpty then pure comparison
@@ -215,14 +220,14 @@ private partial def linearTemplates (proof : Expr) (parameters : Array Expr := #
       else mkAppOptM ``id #[some comparison, some proof]
     return #[{ proof := ← mkLambdaFVars parameters proof, arity := parameters.size }]
   if let some exposed ← exposeMembership? proof type then
-    return ← linearTemplates exposed parameters
+    return ← linearTemplates exposed parameters exact?
   let type ← whnf type
   if let .forallE name domain _ info := type then
     return ← withLocalDecl name info domain fun argument =>
       linearTemplates (mkApp proof argument) (parameters.push argument)
   if type.isAppOfArity ``And 2 then
-    let left ← linearTemplates (← mkAppM ``And.left #[proof]) parameters
-    let right ← linearTemplates (← mkAppM ``And.right #[proof]) parameters
+    let left ← linearTemplates (← mkAppM ``And.left #[proof]) parameters exact?
+    let right ← linearTemplates (← mkAppM ``And.right #[proof]) parameters exact?
     return left ++ right
   return #[]
 
@@ -483,7 +488,7 @@ private def withIntrinsicBudget (linear : LinearFacts) (search : SearchM (Option
   let action : MetaM (Option α) :=
     (search.run { context with
       intrinsic? := some { linear, connectedArithmetic, pass }
-      facts := linear.proofs
+      facts := context.facts ++ linear.proofs
       charge := charge
       remaining? := some remaining.get }).run' {}
   let saved ← (saveState : MetaM SavedState)
@@ -615,17 +620,17 @@ private partial def tryIntrinsic (goal : Expr) (depth : Nat) (linear : LinearFac
 private partial def proveIntrinsicPremise (goal : Expr) (depth : Nat)
     (intrinsic : IntrinsicEvidence) : SearchM (Option Expr) := do
   if let some proof := intrinsic.linear.byType[goal]? then return some proof
+  if let some proof := intrinsic.linear.exact[goal]? then return some proof
   -- Structural rules can open an index and its membership after the comparison pool was built.
   if let some proof ← (← getLCtx).findDeclM? fun declaration => do
       if declaration.isImplementationDetail || declaration.type != goal then return none
       unless ← Morew.Elab.Evidence.complete declaration.toExpr do return none
       return some declaration.toExpr then
     return some proof
+  if let some proof ← attempt goal do
+      (← read).extra goal then
+    return some proof
   let structuralPass := intrinsic.pass == .structural
-  unless structuralPass do
-    if let some proof ← attempt goal do
-        (← read).extra goal then
-      return some proof
   if structuralPass && !goal.hasFVar then return ← proveNumeric goal
   let comparison? ← (← realComparison? goal).mapM (normalizeComparisonOperands · spend)
   let structuralGoal := comparison?.getD goal
@@ -662,7 +667,7 @@ private partial def proveIntrinsicPremise (goal : Expr) (depth : Nat)
     return ← withReader
       (fun context => { context with
         intrinsic? := some { intrinsic with linear := specialized }
-        facts := specialized.proofs }) structural
+        facts := context.facts ++ specialized.proofs }) structural
   if let some proof ← structural then return some proof
   return (← specializeLocalComparisons comparison targets linear depth).1
 
@@ -1066,13 +1071,14 @@ private partial def localLinearFacts (goal originalGoal : Expr) (facts : Array E
       else
         localValues := localValues.push declaration.toExpr
   let mut linear : LinearFacts := { indexSources, localValues }
+  let exact ← IO.mkRef ({} : ExprMap Expr)
   for fact in facts do
     let type ← inferType fact
     if linear.sourceTypes.contains type then continue
     let indexSource := linear.indexSources.contains type
     linear := { linear with sourceTypes := linear.sourceTypes.insert type }
     let mut family := #[]
-    for template in ← linearTemplates fact do
+    for template in ← linearTemplates fact (exact? := some exact) do
       if template.arity == 0 then
         if let some proof ← completeLinearFact { proof := template.proof } #[] linear.byType depth then
           linear ← linear.add proof
@@ -1082,7 +1088,7 @@ private partial def localLinearFacts (goal originalGoal : Expr) (facts : Array E
         family := family.push template
     unless family.isEmpty do
       linear := { linear with families := linear.families.push family }
-  return linear
+  return { linear with exact := ← exact.get }
 
 -- Specialization uses the local sources before any ranges are added.
 private partial def groundLinearFacts (goal : Expr) (initial : LinearFacts) (depth : Nat) :
@@ -1104,6 +1110,11 @@ private partial def prepareLinear (goal originalGoal : Expr) (facts : Array Expr
   let linear ← localLinearFacts goal originalGoal facts depth
   let (result, complete) ← tryFocusedLinearFacts goal linear
   if result.isSome then return (result, complete)
+  -- The initial structural attempt used direct premises. If the local pool
+  -- exposes scoped bounds, allow its structural rule to specialize them.
+  if !(← tryLinearBeforeSignRules goal) && !complete.families.isEmpty &&
+      (← signView? goal).isSome then
+    if let some proof ← tryIntrinsic goal depth complete then return (some proof, complete)
   let (result, signed) ← collectGoalSigns goal complete depth
   if result.isSome then return (result, signed)
   let (result, grounded) ← withReader (fun context => { context with checkedRanges := none }) <|
