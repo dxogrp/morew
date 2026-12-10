@@ -38,11 +38,16 @@ structure Application where
 /-- Caller-supplied proofs of decision-independent atom premises. -/
 abbrev Prove := Expr → MetaM (Option Expr)
 
+private structure InputEquation where
+  expected : Expr
+  actual : Expr
+  indexed? : Option Expr
+
 -- Local placeholders keep their identities when structural reduction instantiates parameters.
 private structure WholeInput where
   placeholder : Expr
   argument : Expr
-  deferred : IO.Ref (Array (Expr × Expr))
+  deferred : IO.Ref (Array InputEquation)
 
 private structure Captures where
   values : FVarIdMap Expr
@@ -99,18 +104,15 @@ private partial def matchValue (reduceSource : Expr → MetaM Expr) (captures : 
     return
   if let some input := captures.wholeInput? then
     if inputRoot expected == input.placeholder then
-      let value? ← if (← instantiateMVars input.argument).isMVar then do
-          let index? ← captureIndex? input.placeholder expected type indices
-          pure (index?.map (mkApp input.argument))
-        else pure (some value)
-      if let some value := value? then
-        unless ← isDefEq value actual do
-          throwError "atom input does not match {actual}"
-      else
-        -- Prefer a bare input capture to inferring the input from this spine.
+      if (← instantiateMVars input.argument).isMVar then
+        -- Wait for a bare input occurrence before reconstructing it from a spine.
+        let index? ← captureIndex? input.placeholder expected type indices
+        let indexed? ← index?.mapM fun index => mkLambdaFVars indices (mkApp input.argument index)
         let expected ← mkLambdaFVars indices expected
         let actual ← mkLambdaFVars indices actual
-        input.deferred.modify fun deferred => deferred.push (expected, actual)
+        input.deferred.modify fun deferred => deferred.push { expected, actual, indexed? }
+      else unless ← isDefEq value actual do
+        throwError "atom input does not match {actual}"
       return
   let actual ← reduceSource actual
   match expected, actual with
@@ -160,18 +162,23 @@ private def checkDeferredInputs (reduceSource : Expr → MetaM Expr) (captures :
   let deferred ← input.deferred.get
   if deferred.isEmpty then return
   let validate := do
-    for (expected, actual) in deferred do
+    for { expected, actual, .. } in deferred do
       unless ← isDefEq (captures.resolve expected) actual do
         throwError "atom input does not match {actual}"
   if !(← instantiateMVars input.argument).isMVar then
     validate
     return
-  -- A matching rigid source spine can reveal the input root. Try another spine
-  -- if that input fails an equation or if its root refers to a local index.
+  -- Try indexed abstractions before rigid source spines, until the input
+  -- satisfies all deferred equations.
+  let (coordinates, spines) := deferred.partition (·.indexed?.isSome)
   let saved ← saveState
-  for (expected, actual) in deferred do
+  for { expected, actual, indexed? } in coordinates ++ spines do
     try
-      matchValue reduceSource { captures with wholeInput? := none } expected actual
+      if let some indexed := indexed? then
+        unless ← isDefEq indexed actual do
+          throwError "atom input does not match {actual}"
+      else
+        matchValue reduceSource { captures with wholeInput? := none } expected actual
       if (← instantiateMVars input.argument).isMVar then
         throwError "the atom template does not determine the whole input"
       validate

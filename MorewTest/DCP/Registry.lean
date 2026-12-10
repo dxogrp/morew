@@ -427,6 +427,29 @@ run_elab do
 
 end
 
+private def withIndexedInput (_ : Fin 2 → ℝ) (x : Fin 2 → ℝ) : ℝ := x 0
+
+private def indexedAndBareAtom : Atom Set.univ .affine
+    (fun x : Fin 2 → ℝ => withIndexedInput (fun i => x i) x) where
+  sound := Curvature.Holds.affineMap (AffineMap.proj 0 : (Fin 2 → ℝ) →ᵃ[ℝ] ℝ) convex_univ
+
+private def shiftedCoordinates (x : Fin 2 → ℝ) : Fin 2 → ℝ := fun i => x i + 1
+
+section
+attribute [local morew_dcp] indexedAndBareAtom
+
+-- The bare input supplies affine coordinates without expanding the indexed helper.
+run_elab do
+  let source ← elaborateUnchecked (← `(fun x : Fin 2 → ℝ =>
+    withIndexedInput (fun i => shiftedCoordinates x i) (fun i => x i + 1)))
+  MorewTest.DCP.Check.check source (← MorewTest.DCP.Check.univDomain source) .affine true
+    (some { maxExpansionDepth := 0 })
+  checkMatch (← `(fun x : Fin 2 → ℝ =>
+    withIndexedInput (fun i => shiftedCoordinates x i) (fun i => x i + 2)))
+    (← `(fun (x : Fin 2 → ℝ) (i : Fin 2) => x i + 2)) ``indexedAndBareAtom false
+
+end
+
 private def mixedCoordinate (_ : ℝ) (_ : (Fin 2 → ℝ) × ℝ) (coordinate : ℝ) : ℝ :=
   coordinate
 
