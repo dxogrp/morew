@@ -774,6 +774,7 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
   let value ← reduceCoordinates source
   if value != source then
     if let some proof ← proveCore (signGoal sign value) (depth + 1) then return some proof
+  if let some proof ← proveLiteralCoordinateSign goal sign value then return some proof
   let function := value.getAppFn
   let args := value.getAppArgs
   let head := function.constName?

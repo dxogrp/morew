@@ -39,6 +39,12 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => 0 < Real.sqrt x)) false
   checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ x) => 0 < x)) false
 
+-- A symbolic index requires every entry to satisfy the requested sign.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun i : Fin 3 => 0 ≤ (![1, 0, 3] : Fin 3 → ℝ) i))
+  checkEvidence (← `(fun i : Fin 3 => 0 < (![1, 0, 3] : Fin 3 → ℝ) i)) false
+  checkEvidence (← `(fun i : Fin 2 => 0 < (![![-1, 2], ![0, 3]] : Fin 2 → Fin 2 → ℝ) i 1))
+
 -- Intrinsic signs must not spend their allowance specializing unrelated bounds.
 run_cmd Lean.Elab.Command.liftTermElabM do
   let source ← MorewTest.Affine.elaborate (← `(fun (f : ℕ → ℝ) (x y : ℝ) =>

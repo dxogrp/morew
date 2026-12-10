@@ -496,6 +496,61 @@ def proveNumeric (goal : Expr) : SearchM (Option Expr) := do
       return some proof
   return none
 
+-- Visit only the entries present in explicit vector notation, using the
+-- shared allowance. Each recursive result proves the predicate at every index.
+private partial def proveLiteralEntries (predicate vector : Expr)
+    (proveEntry : Expr → SearchM (Option Expr)) : SearchM (Option Expr) := do
+  unless ← spend do return none
+  if vector.isAppOfArity ``Matrix.vecEmpty 1 then
+    let indexType := mkApp (mkConst ``Fin) (mkNatLit 0)
+    return some (← withLocalDeclD `i indexType fun i => do
+      let proof ← mkAppOptM ``Fin.elim0 #[some (mkApp predicate (mkApp vector i)), some i]
+      mkLambdaFVars #[i] proof)
+  unless vector.isAppOfArity ``Matrix.vecCons 4 do return none
+  let args := vector.getAppArgs
+  let some head ← proveEntry args[2]! | return none
+  let some tail ← proveLiteralEntries predicate args[3]! proveEntry | return none
+  return some (← mkAppOptM ``vecConsProperty
+    #[some args[0]!, some args[1]!, some predicate, some args[2]!, some args[3]!,
+      some head, some tail])
+
+-- Matrix literal notation wraps the rows with Matrix.of.
+private def matrixOfLookup? (value : Expr) : Option Expr := do
+  guard (value.isAppOf ``DFunLike.coe)
+  let args := value.getAppArgs
+  guard (args.size ≥ 7 && args[4]!.isAppOfArity ``Matrix.of 3)
+  return mkAppN args[5]! (args.extract 6 args.size)
+
+-- Subsequent indices, as in a matrix lookup, are handled in each selected row.
+private partial def proveLiteralSign (sign : Sign) (value : Expr) : SearchM (Option Expr) := do
+  let value ← Expr.reduceStructure value
+  if let some lookup := matrixOfLookup? value then
+    unless ← spend do return none
+    return ← proveLiteralSign sign lookup
+  let args := value.getAppArgs
+  let vectorArity := if value.isAppOf ``Matrix.vecCons then 4
+    else if value.isAppOf ``Matrix.vecEmpty then 1 else 0
+  if vectorArity == 0 || args.size ≤ vectorArity then
+    return ← proveNumeric (signGoal sign value)
+  unless ← spend do return none
+  if let some coordinate ← Expr.literalVectorCoordinate? value then
+    return ← proveLiteralSign sign coordinate
+  let remaining := args.extract (vectorArity + 1) args.size
+  let predicate ← withLocalDeclD `entry args[0]! fun entry =>
+    mkLambdaFVars #[entry] (signGoal sign (mkAppN entry remaining))
+  let vector := mkAppN value.getAppFn (args.extract 0 vectorArity)
+  let some proof ← proveLiteralEntries predicate vector
+    (fun entry => proveLiteralSign sign (mkAppN entry remaining)) | return none
+  return some (mkApp proof args[vectorArity]!)
+
+/-- Prove a sign of an explicit numerical vector or matrix lookup. A known index
+selects one entry, while a symbolic index requires the sign at every entry. -/
+def proveLiteralCoordinateSign (goal : Expr) (sign : Sign) (value : Expr) :
+    SearchM (Option Expr) := do
+  unless value.isAppOf ``Matrix.vecCons || value.isAppOf ``Matrix.vecEmpty ||
+      (matrixOfLookup? value).isSome do return none
+  attempt goal (proveLiteralSign sign value)
+
 /-- Check that an expression contains no free variables or unresolved arguments. -/
 def isClosedExpression (value : Expr) : Bool :=
   !value.hasFVar && !value.hasMVar && !value.hasLooseBVars

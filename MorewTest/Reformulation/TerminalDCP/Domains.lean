@@ -14,7 +14,33 @@ public import Morew.Reformulation.DCP
 namespace MorewTest.Reformulation.TerminalDCP
 
 open Morew Morew.DCP
+open scoped Matrix
 noncomputable section
+
+def klProjection (q : Fin 4 → ℝ) :=
+  problem (x : Fin 4 → ℝ)
+    minimize ∑ i, (x i * Real.log (x i / q i) - x i + q i)
+    subject to
+      nonnegative : 0 ≤ x
+      mass : ∑ i, x i = 1
+
+reformulation certifiedLiteralKlProjection : (klProjection ![1, 2, 3, 4]) := by dcp
+
+example : certifiedLiteralKlProjection.dcpForm.data.toProblem = klProjection ![1, 2, 3, 4] :=
+  certifiedLiteralKlProjection.dcpForm.represents
+
+def klTransport (q : Matrix (Fin 2) (Fin 3) ℝ) :=
+  problem (x : Fin 2 → Fin 3 → ℝ)
+    minimize ∑ i, ∑ j, Fn.klDiv (x i j) (q i j)
+    subject to
+      nonnegative : 0 ≤ x
+      rows : ∀ i, ∑ j, x i j = 1
+      columns : ∀ j, ∑ i, x i j = 2 / 3
+
+reformulation certifiedLiteralKlTransport : (klTransport !![1, 2, 3; 4, 5, 6]) := by dcp
+
+example : certifiedLiteralKlTransport.dcpForm.data.toProblem = klTransport !![1, 2, 3; 4, 5, 6] :=
+  certifiedLiteralKlTransport.dcpForm.represents
 
 abbrev margin (x : ℝ) : ℝ := x + 1
 
