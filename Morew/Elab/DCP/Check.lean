@@ -29,6 +29,7 @@ open Check
 private meta structure DeferredAtom where
   entry : Registry.Entry
   matched? : Option MatchedAtom := none
+  requiresConstantInputs : Bool := false
 
 private meta partial def reify (ctx : Check.Context) (point original : Expr) (required : Curvature)
     (depth : Nat := 0) (selection? : Option AtomSelection := none) : CheckM Result := do
@@ -100,12 +101,12 @@ where
         let phaseCtx := ctx.withConstantInputs allowConstantInputs
         let mut phaseFailure? : Option Expr.Error := none
         let mut deferred : Array DeferredAtom := #[]
-        for { entry, matched? } in pending do
+        for { entry, matched?, requiresConstantInputs } in pending do
           unless allowConstantInputs do
             if let some curvature := entry.curvature? then
               if (← weakening? curvature required).isNone then
                 ctx.deferConstantInputs
-                deferred := deferred.push { entry }
+                deferred := deferred.push { entry, requiresConstantInputs := true }
                 continue
           let matched ← if let some matched := matched? then pure (.ok matched)
             else do
@@ -113,7 +114,8 @@ where
               matchAtom ctx point body (.declaration entry.declaration)
           let marker ← ctx.constantMarker
           let candidate ← match matched with
-            | .error error => pure (.error error)
+            | .error error => pure (.error
+                (if requiresConstantInputs then markConstantInputPremise error else error))
             | .ok matched => attempt ctx body do
               setEnv matched.environment
               compose (phaseCtx.withSkipCompoundAffine false)

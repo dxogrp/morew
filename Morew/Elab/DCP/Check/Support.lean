@@ -213,12 +213,22 @@ private meta def exactRange? (goal : Expr) (ranges : OutputRanges) : MetaM (Opti
   return result.toOption
 
 private def domainEvidenceTag : Name := `morew.dcp.domainEvidence
+private def constantInputPremiseTag : Name := `morew.dcp.constantInputPremise
 
-/-- Preserve missing evidence for a matched atom across recognition alternatives. -/
+/-- Record that a missing premise arose before an incompatible atom's input was
+shown to be constant. -/
+meta def markConstantInputPremise (error : Expr.Error) : Expr.Error :=
+  if Match.isMissingPremise error.reason then
+    { error with reason := .tagged constantInputPremiseTag error.reason }
+  else error
+
+/-- Prefer domain obligations and premises of curvature-compatible atoms across
+recognition alternatives. -/
 meta def preferEvidenceFailure (preferred other : Expr.Error) : Expr.Error :=
   let priority (error : Expr.Error) : Nat :=
-    if error.reason.hasTag (· == domainEvidenceTag) then 2
-    else if Match.isMissingPremise error.reason then 1
+    if error.reason.hasTag (· == domainEvidenceTag) then 3
+    else if error.reason.hasTag (· == constantInputPremiseTag) then 1
+    else if Match.isMissingPremise error.reason then 2
     else 0
   if priority other > priority preferred then other else preferred
 

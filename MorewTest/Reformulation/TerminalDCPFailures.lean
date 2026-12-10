@@ -57,8 +57,14 @@ private def huberLoss (threshold : ℝ) :=
 private def logSumExpLoss (n : ℕ) :=
   problem (x : Fin n → ℝ) minimize Fn.logSumExp x
 
+private def quadraticMinimum (Q : Matrix (Fin 2) (Fin 2) ℝ) :=
+  problem (x : Fin 2 → ℝ) minimize Fn.quadForm x Q
+
+private def quadraticMaximum (Q : Matrix (Fin 2) (Fin 2) ℝ) :=
+  problem (x : Fin 2 → ℝ) maximize Fn.quadForm x Q
+
 section
-variable (threshold : ℝ) (n : ℕ)
+variable (threshold : ℝ) (n : ℕ) (Q : Matrix (Fin 2) (Fin 2) ℝ)
 
 #guard_error_fragments ["objective", "missing evidence for atom premise", "0 ≤ threshold"] in
 assert_dcp_atomic%
@@ -67,6 +73,14 @@ reformulation missingHuberThreshold : (huberLoss threshold) := by dcp
 #guard_error_fragments ["objective", "missing evidence for atom premise", "0 < n"] in
 assert_dcp_atomic%
 reformulation missingLogSumExpDimension : (logSumExpLoss n) := by dcp
+
+#guard_error_fragments ["objective", "missing evidence for atom premise Q.PosSemidef"] in
+assert_dcp_atomic%
+reformulation missingPositiveSemidefinite : (quadraticMinimum Q) := by dcp
+
+#guard_error_fragments ["objective", "missing evidence for atom premise (-Q).PosSemidef"] in
+assert_dcp_atomic%
+reformulation missingNegativeSemidefinite : (quadraticMaximum Q) := by dcp
 
 end
 
