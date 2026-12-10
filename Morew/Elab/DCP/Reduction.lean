@@ -63,13 +63,8 @@ partial def reduce (reduction : Reduction) (point expression : Expr)
   if !preserveLets then
     if let .letE _ type value body _ := expression then
       return ← reduction.reduce point (← reduction.substituteLet type value body) false
-  let arguments := expression.getAppArgs
-  if expression.isAppOfArity ``Matrix.vecCons 5 then
-    let some index ← getNatValue? (← whnf (← mkAppM ``Fin.val #[arguments[4]!]))
-      | return expression
-    if index == 0 then return ← reduction.reduce point arguments[2]! preserveLets
-    let tailIndex ← mkAppM ``Fin.ofNat #[arguments[1]!, mkNatLit (index - 1)]
-    return ← reduction.reduce point (mkApp arguments[3]! tailIndex) preserveLets
+  if let some coordinate ← Expr.literalVectorCoordinate? expression then
+    return ← reduction.reduce point coordinate preserveLets
   return expression
 
 /-- Unfold one helper head and retain attribution, including for a projected problem field. -/

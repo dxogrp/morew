@@ -7,6 +7,7 @@ module
 public import Morew.DCP.Atom
 public import Morew.Elab.Rewrite.Registry
 public meta import Morew.DCP.Curvature
+public meta import Morew.Elab.Expr
 
 /-! Scoped discovery of typed DCP atoms. Mathematical metadata remains in the
 registered definitions; discovery keys do not certify a matching application. -/
@@ -113,18 +114,45 @@ private partial def rigidLocalHead (expression : Expr) : MetaM Bool := do
     return (declaration.value? (allowNondep := true)).isNone
   | _ => return false
 
+-- Look through structural syntax without unfolding named problem containers.
+private partial def reduceOperand (expression : Expr) : MetaM Expr := do
+  let expression ← Morew.Elab.Rewrite.Registry.structural expression
+  if let some coordinate ← Expr.literalVectorCoordinate? expression then
+    return ← reduceOperand coordinate
+  return expression
+
+-- An unfinished structural probe leaves the candidate available for typed matching.
+private def reduceOperand? (expression : Expr) : MetaM (Option Expr) := do
+  let context ← readThe Core.Context
+  let elapsed := (← IO.getNumHeartbeats) - context.initHeartbeats
+  let allowance := if context.maxHeartbeats == 0 then 100_000
+    else min 100_000 ((context.maxHeartbeats - elapsed) / 32)
+  if allowance == 0 then return none
+  tryCatchRuntimeEx
+    (withTheReader Core.Context (fun context => { context with maxHeartbeats := elapsed + allowance })
+      (withoutModifyingState do
+        try some <$> reduceOperand expression catch _ => pure none))
+    fun exception => do
+      if exception.isMaxRecDepth then return none
+      unless exception.isMaxHeartbeat do throw exception
+      Core.checkMaxHeartbeats "DCP operand discovery"
+      return none
+
 private partial def operandHeadMismatch (arguments : Array Expr) (expected : OperandHead) :
     MetaM Bool := do
   let some expression := arguments[expected.position]? | return false
+  let check (expression : Expr) : MetaM (Option Bool) := do
+    if let .const actual _ := expression.getAppFn then
+      if actual == expected.name then
+        return some (← expected.operands.anyM (operandHeadMismatch expression.getAppArgs))
+      unless ← mayReduceHead actual do return some true
+    if ← rigidLocalHead expression then return some true
+    return none
   let expression := expression.consumeMData
-  match expression.getAppFn with
-  | .const actual _ =>
-    if actual != expected.name then
-      if !(← mayReduceHead actual) then return true
-      return ← rigidLocalHead expression
-    let arguments := expression.getAppArgs
-    expected.operands.anyM (operandHeadMismatch arguments)
-  | _ => rigidLocalHead expression
+  if let some mismatch ← check expression then return mismatch
+  let some reduced ← reduceOperand? expression | return false
+  if reduced == expression then return false
+  return (← check reduced).getD false
 
 -- Do not evaluate arbitrary certificate constructors merely to obtain discovery metadata.
 private def mayHaveRanges (declaration : ConstantInfo) : Bool := Id.run do

@@ -7,6 +7,7 @@ module
 public import Morew.Core
 public import Morew.Matrix.SymmMatrix
 public import Mathlib.Analysis.InnerProductSpace.PiL2
+public import Mathlib.Data.Fin.VecNotation
 public import Lean.Meta.Basic
 public import Lean.Meta.Transform
 public import Lean.Meta.Match.MatcherInfo
@@ -180,6 +181,16 @@ partial def reduceStructure (expression : Expr) (preserveLets : Bool := false)
           (arguments.extract 3 arguments.size)) preserveLets opaqueProblemDependencies?
     return mkAppN function arguments
   | _ => pure expression
+
+/-- Select one coordinate of an explicit vector when its index is a literal. -/
+meta def literalVectorCoordinate? (expression : Expr) : MetaM (Option Expr) := do
+  unless expression.isAppOfArity ``Matrix.vecCons 5 do return none
+  let args := expression.getAppArgs
+  let some index ← getNatValue? (← whnf (← mkAppM ``Fin.val #[args[4]!]))
+    | return none
+  if index == 0 then return some args[2]!
+  let tailIndex ← mkAppM ``Fin.ofNat #[args[1]!, mkNatLit (index - 1)]
+  return some (mkApp args[3]! tailIndex)
 
 /-- Recognize exactly a real Euclidean space indexed by `Fin n`, including aliases. -/
 def euclideanDimension? (type : Expr) : MetaM (Option Expr) := do

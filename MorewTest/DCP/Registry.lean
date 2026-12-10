@@ -136,12 +136,14 @@ run_elab do
   unless varying[0]!.curvature?.isNone do
     throwError "the registry fixed a parameter-dependent curvature"
 
--- Candidate discovery rejects stable mismatches and keeps operands that may reduce.
+-- Candidate discovery looks through structural syntax while preserving named operations.
 run_elab do
   discard <| checkCandidates (← `(Real.exp (1 : ℝ) + 2)) #[]
   discard <| checkCandidates (← `(Real.log (1 + Real.exp (2 : ℝ))))
     #[``Atoms.log, ``Atoms.softplusNative]
-  discard <| checkCandidates (← `((![Real.exp (1 : ℝ), 0] : Fin 2 → ℝ) 0 + 2))
+  discard <| checkCandidates (← `((![Real.exp (1 : ℝ), 0] : Fin 2 → ℝ) 0 + 2)) #[]
+  discard <| checkCandidates (← `(
+    (![0, (1 : ℝ) * Real.log (1 / 2) - 1] : Fin 2 → ℝ) 1 + 2))
     #[``Atoms.klDivNative]
   discard <| checkCandidates (← `((((1 : ℝ) * Real.log (1 / 2), true).1 - 1) + 2))
     #[``Atoms.klDivNative]
@@ -151,7 +153,10 @@ run_elab do
 -- Unrelated additions leave the search allowance for the ordinary sum rule.
 run_elab do
   for term in #[← `(fun x : ℝ => x), ← `(fun _ : ℝ => (1 : ℝ)),
-      ← `(fun x : ℝ => max x 1), ← `(fun x : ℝ => |x|), ← `(fun x : ℝ => x ^ 2 - 1)] do
+      ← `(fun x : ℝ => max x 1), ← `(fun x : ℝ => |x|), ← `(fun x : ℝ => x ^ 2 - 1),
+      ← `(fun x : ℝ => (![x, 0] : Fin 2 → ℝ) 0),
+      ← `(fun x : ℝ => (x, true).1),
+      ← `(fun x : ℝ => (let a := x; a))] do
     let prefixFn ← elaborateUnchecked term
     let source ← withLocalDeclD `x (mkConst ``Real) fun x => do
       let left := prefixFn.beta #[x]
@@ -169,6 +174,18 @@ run_elab do
   let domain ← MorewTest.DCP.Check.univDomain source
   MorewTest.DCP.Check.check source domain .convex true
     (some { maxExpansionDepth := 0, maxSearchSteps := 32 })
+
+-- A repeated input can retain a literal coordinate selection in the source.
+run_elab do
+  let domain ← elaborateUnchecked (← `(Set.Ici (0 : ℝ)))
+  let convexity ← elaborateUnchecked (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ)))
+  for term in #[← `(fun x : ℝ =>
+      (![x, 0] : Fin 2 → ℝ) 0 * Real.log ((![x, 0] : Fin 2 → ℝ) 0 / 1)),
+      ← `(fun x : ℝ => (![x, 0] : Fin 2 → ℝ) 0 *
+        Real.log ((![x, 0] : Fin 2 → ℝ) 0 / 1) - (![x, 0] : Fin 2 → ℝ) 0 + 1)] do
+    let source ← elaborateUnchecked term
+    MorewTest.DCP.Check.check source { domain, convexity } .convex true
+      (some { maxExpansionDepth := 0 })
 
 private def budgetProbe (x : ℝ) : ℝ := x
 

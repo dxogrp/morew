@@ -67,6 +67,8 @@ private partial def matchValue (reduceSource : Expr → MetaM Expr) (wholeInput?
     unless ← isDefEq expected actual do
       throwError "atom type or operation instance does not match {actual}"
     return
+  -- A repeated input may still have the exact syntax captured at its first occurrence.
+  if expected == actual.consumeMData then return
   let actual ← reduceSource actual
   match expected, actual with
   | .lam _ domain body _, .lam _ otherDomain otherBody _ =>
