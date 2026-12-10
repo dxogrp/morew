@@ -188,13 +188,6 @@ meta def OutputRanges.first? : OutputRanges → MetaM (Option Expr)
   | none => pure none
   | some provide => provide.first?
 
-/-- Consume range facts until an obligation is proved. -/
-meta def OutputRanges.prove (ranges : OutputRanges) (use : Expr → MetaM (Option Expr)) :
-    MetaM (Option Expr) :=
-  match ranges with
-  | none => pure none
-  | some provide => provide.use use
-
 /-- Generate a bound range in its original scope, then consume its closed proof
 in the caller context, which may contain additional hypotheses. -/
 meta def OutputRanges.bind (ranges : OutputRanges) (close : Expr → MetaM Expr) :

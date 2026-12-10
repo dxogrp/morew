@@ -86,11 +86,11 @@ the objective, feasible set, and optimization sense.
 
 Automatic certification uses registered atoms and structural expression and
 constraint rules. Bounded side-condition search uses local proofs, structural
-signs, scoped bounds, and certified ranges. Scoped bounds are specialized by
-matching terms in the goal or connected comparisons, with their premises
-discharged from local evidence. Linear arithmetic uses comparisons connected
-to the goal. Comparison normalization exposes reducible aliases of scalar
-arithmetic.
+signs, scoped bounds, and certified ranges from checked subexpressions.
+Scoped bounds are specialized by matching terms in the goal or connected
+comparisons, with their premises discharged from local evidence. Linear
+arithmetic uses comparisons connected to the goal. Comparison normalization
+exposes reducible aliases of scalar arithmetic.
 When search leaves an obligation, `using` supplies a `DCP.CertifiedMin`
 or `DCP.CertifiedMax` for the whole objective, and `at label using` supplies a
 `DCP.CertifiedConstraint` for the named constraint. Each supplied domain must

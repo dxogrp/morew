@@ -222,20 +222,6 @@ run_elab do
 
 end
 
-private noncomputable def rangeFunction (_count : Nat) (x : ℝ) : ℝ := Real.exp x
-
-@[morew_dcp] private noncomputable def aEmptyRanges (count : Nat) (_premise : False) :
-    Atom Set.univ .convex (rangeFunction count) where
-  sound := convexOn_exp
-
-@[morew_dcp] private noncomputable def zVariableRanges (count : Nat) :
-    Atom Set.univ .convex (rangeFunction count) where
-  sound := convexOn_exp
-  ranges := List.replicate count { target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }
-
-@[morew_dcp] private noncomputable opaque opaqueRanges (count : Nat) :
-    Atom Set.univ .convex (rangeFunction count) := zVariableRanges count
-
 private noncomputable def delayedAtom : Nat → Atom Set.univ .convex Real.exp
   | 0 => Atoms.exp
   | n + 1 => delayedAtom n
@@ -249,50 +235,16 @@ set_option maxRecDepth 64 in
 attribute [local morew_dcp] wrappedRanges
 
 run_elab do
-  unless ((← Registry.entries).find? (·.declaration == ``wrappedRanges)).any (·.mayHaveRanges) do
-    throwError "an unevaluated atom wrapper was treated as having no ranges"
+  unless (← Registry.entries).any (·.declaration == ``wrappedRanges) do
+    throwError "registration did not retain the wrapped atom"
 
 end
 
 run_elab do
-  let entries ← Registry.entries
-  for name in #[``zVariableRanges, ``opaqueRanges] do
-    unless (entries.find? (·.declaration == name)).any (·.mayHaveRanges) do
-      throwError "an unresolved atom range list was treated as empty"
   -- The imported atom has no ranges but remains available for curvature analysis.
   let source ← elaborateUnchecked (← `(fun x : ℝ => shiftedExp 2 x))
   MorewTest.DCP.Check.check source (← MorewTest.DCP.Check.univDomain source) .convex true
     (some { maxExpansionDepth := 0 })
-
-section
-attribute [local irreducible] rangeFunction
-
--- Empty range lists need no atom premises; parameter-dependent lists remain available.
-run_elab do
-  for count in #[0, 1] do
-    let source ← withLocalDeclD `x (mkConst ``Real) fun x => do
-      let value ← mkAppM ``rangeFunction #[mkNatLit count, x]
-      let zero ← elaborateUnchecked (← `((0 : ℝ)))
-      mkLambdaFVars #[x] (← mkAppM ``LT.lt #[zero, value])
-    let domain ← MorewTest.DCP.Check.univDomain source
-    lambdaTelescope source fun _ goal => do
-      let premiseRequests ← IO.mkRef (0 : Nat)
-      let evidence : EvidenceProvider := { prove? := fun condition => do
-        if condition.isConstOf ``False then premiseRequests.modify (· + 1)
-        return none }
-      let session ← AnalysisSession.create (evidence := evidence)
-      match ← session.prove domain goal with
-      | some proof =>
-        unless count == 1 do throwError "an empty range list supplied evidence"
-        checkCompleteWithKernel proof "range discovery returned an incomplete proof"
-        unless ← isDefEq (← inferType proof) goal do
-          throwError "range discovery changed the requested proposition"
-      | none =>
-        unless count == 0 do throwError "parameter-dependent ranges were filtered out"
-      unless (← premiseRequests.get) == 0 do
-        throwError "range discovery requested a premise from an atom without ranges"
-
-end
 
 private meta def checkMatch (source expectedArgument : TSyntax `term) (name : Name)
     (success : Bool := true) : TermElabM Unit := do

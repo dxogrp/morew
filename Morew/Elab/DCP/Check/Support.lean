@@ -99,58 +99,6 @@ private meta def exposeRangeList? (list : MetaM Expr) : MetaM (Option Expr) := d
       Core.checkSystem "DCP range list exposure"
       return none
 
-/-- Derive pointwise range facts from registered atoms when ordinary evidence is insufficient. -/
-private meta def rangeFacts (ctx : Context) (sources : Array Expr)
-    (provePremise useFact : Expr → MetaM (Option Expr)) : MetaM (Option Expr) := do
-  -- Pointwise range proofs may use parameters depending on the bound evaluation point.
-  -- This fresh point is used only for matching, never for source reduction.
-  let discover : CheckM (Option Expr) := withLocalDeclD `_rangePoint (mkConst ``Unit) fun point => do
-    let mut pending := sources.toList.flatMap (·.getAppArgs.toList)
-    let mut seen : ExprSet := {}
-    while let expression :: rest := pending do
-      pending := rest
-      if seen.contains expression || expression.hasLooseBVars then continue
-      seen := seen.insert expression
-      tick ctx expression .evidence
-      if expression.isLambda || expression.isForall then continue
-      let type ← inferType expression
-      if (← isProp type) || (← isType expression) || (← isClass? type).isSome then continue
-      for entry in ← Registry.candidateEntries expression (cacheReductions := true) do
-        unless entry.mayHaveRanges do continue
-        tick ctx expression .atom
-        let candidate : CheckM (Option Expr) := do
-          let .ok app ← liftM (m := MetaM) <|
-              Match.declaration entry.declaration point expression provePremise
-                ctx.session.config.maxSearchSteps (chargeCoordinates := fun n => charge ctx.session .atom n)
-            | return none
-          let some first ← exposeRangeList? (mkProjection app.atom `ranges) | return none
-          let mut ranges := first
-          unless ranges.isAppOf ``List.cons do return none
-          let membershipGoal ← mkAppM ``Set.Mem #[app.domain, app.argument]
-          let some membership ← provePremise membershipGoal | return none
-          repeat
-            unless ranges.isAppOf ``List.cons do break
-            tick ctx expression .evidence
-            let args := ranges.getAppArgs
-            let sound ← mkProjection args[1]! `sound
-            let fact := mkAppN sound #[app.argument, membership]
-            if let some proof ← useFact fact then return some proof
-            let some tail ← exposeRangeList? (pure args[2]!) | break
-            ranges := tail
-          return none
-        let result ← liftM (m := MetaM) <| State.withIsolatedMVars do
-          let .ok (some proof) ← candidate.runCatching expression | return .error ()
-          return .ok proof
-        if let .ok proof := result then return some proof
-      match expression with
-      | .app .. => pending := expression.getAppArgs.toList ++ expression.getAppFn :: pending
-      | .proj _ _ value | .mdata _ value => pending := value :: pending
-      | _ => pure ()
-    return none
-  match ← discover.run with
-  | .ok proof => return proof
-  | .error error => throwError error.reason
-
 -- Leave time for arithmetic on checked ranges when direct matching tries unrelated terms.
 private meta def directRange? (action : MetaM (Option Expr)) : MetaM (Option Expr) := do
   let context ← readThe Core.Context
@@ -169,17 +117,12 @@ private meta def directRange? (action : MetaM (Option Expr)) : MetaM (Option Exp
 meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr := #[])
     (ranges : OutputRanges := none) : MetaM (Except Evidence.Failure Expr) := do
   let denials := (← denialMarker ctx.session)
-  let discover := fun sources prove use => do
-    if let some proof ← ranges.prove use then return some proof
-    rangeFacts ctx sources prove use
-  let direct := fun goal prove use =>
-    if ranges.isSome then
-      directRange? do
-        if let some proof ← rangeFacts ctx #[goal] prove use then return some proof
-        ranges.prove use
-    else rangeFacts ctx #[goal] prove use
+  let direct : Evidence.RuleProvider := fun _ _ use =>
+    if let some producer := ranges then directRange? (producer.use use) else pure none
+  let offered : Option Evidence.RangeProvider := ranges.map fun producer _ _ use =>
+    producer.use use
   let result ← Evidence.proveWithBudget goal (charge ctx.session .evidence) facts
-    ctx.session.evidence.prove? direct (some discover)
+    ctx.session.evidence.prove? direct offered
     (remaining? := some ctx.session.remaining) (checkedRanges := ranges.map (·.useRelevant))
   match result with
   | .ok proof => return .ok proof

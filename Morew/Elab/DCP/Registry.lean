@@ -42,8 +42,6 @@ structure Entry where
   natLiterals : Array (Nat × Nat) := #[]
   /-- Fixed operation heads in real-valued operands. -/
   operandHeads : Array OperandHead := #[]
-  /-- False only when a direct atom constructor has a syntactically empty range list. -/
-  mayHaveRanges : Bool := true
   deriving BEq, Inhabited
 
 /-- Read the input type, domain, curvature, and function of an indexed atom. -/
@@ -126,19 +124,10 @@ private partial def operandHeadMismatch (reduceSource : Expr → MetaM Expr)
   -- The structural view can still resolve an open or unresolved expression later.
   return !expression.hasMVar && !expression.hasLooseBVars && (head.isConst || head.isFVar || head.isProj)
 
--- Do not evaluate arbitrary certificate constructors merely to obtain discovery metadata.
-private def mayHaveRanges (declaration : ConstantInfo) : Bool := Id.run do
-  let .defnInfo definition := declaration | return true
-  let mut value := definition.value.consumeMData
-  while value.isLambda do value := value.bindingBody!.consumeMData
-  unless value.isAppOfArity ``Morew.DCP.Atom.mk 9 do return true
-  return !value.getAppArgs.back!.consumeMData.isAppOf ``List.nil
-
 private def entry (declaration : Name) : MetaM Entry := do
   let information ← getConstInfo declaration
   forallTelescopeReducing information.type fun _ type => do
     let (inputType, _, curvature, function) ← atom type
-    let mayHaveRanges := mayHaveRanges information
     withLocalDeclD `input inputType fun input => do
       let body ← Reduction.structural (mkApp function input)
       let some head := body.getAppFn.constName?
@@ -152,7 +141,7 @@ private def entry (declaration : Name) : MetaM Entry := do
       let operandHeads ← operandHeads body
       let curvature? ← knownCurvature? curvature
       return {
-        declaration, head, curvature?, natLiterals, operandHeads, mayHaveRanges
+        declaration, head, curvature?, natLiterals, operandHeads
         arity? := some arguments.size }
 
 /-- Active atom declarations and their operation-head index. -/
