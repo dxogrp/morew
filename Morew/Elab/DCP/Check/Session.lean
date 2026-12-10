@@ -146,7 +146,7 @@ meta structure RangeProducer where
   first? : MetaM (Option Expr) := pure none
   /-- Offer stable certificates only for accepted functions. Use the same stability
   contract as `Evidence.CheckedRanges`. -/
-  useRelevant : Evidence.CheckedRanges := fun _ _ => pure none
+  useRelevant : Evidence.CheckedRanges := fun _ _ _ => pure none
 
 /-- Optional lazy range evidence retained by a checked expression. -/
 meta abbrev OutputRanges := Option RangeProducer
@@ -161,9 +161,10 @@ meta def OutputRanges.join : OutputRanges → OutputRanges → OutputRanges
     use := fun use => do
       if let some proof ← left.use use then return some proof
       right.use use
-    useRelevant := fun relevant use => do
-      if let some proof ← left.useRelevant relevant use then return some proof
-      right.useRelevant relevant use }
+    useRelevant := fun proceed relevant use => do
+      if let some proof ← left.useRelevant proceed relevant use then return some proof
+      unless ← proceed do return none
+      right.useRelevant proceed relevant use }
 
 /-- Test whether any lazy range facts remain available. -/
 meta def OutputRanges.mayHaveFact : OutputRanges → MetaM Bool
@@ -200,10 +201,10 @@ meta def OutputRanges.bind (ranges : OutputRanges) (close : Expr → MetaM Expr)
       withLCtx context instances <| provide.use fun proof => do
         let proof ← close proof
         withLCtx caller callerInstances (use proof)
-    useRelevant := fun relevant use => do
+    useRelevant := fun proceed relevant use => do
       let caller ← getLCtx
       let callerInstances ← getLocalInstances
-      withLCtx context instances <| provide.useRelevant
+      withLCtx context instances <| provide.useRelevant proceed
         (fun function => do
           let function ← close function
           withLCtx caller callerInstances (relevant function))

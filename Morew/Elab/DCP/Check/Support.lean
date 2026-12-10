@@ -319,12 +319,13 @@ meta def outputRanges (ctx : Context) (source : Expr) (app : Match.Application)
     -- Keep the application visible to comparison search and linear arithmetic.
     let type ← mkAppM ``Set.MapsTo #[function, ctx.domain.domain, target]
     mkAppOptM ``id #[some type, some proof]
-  let visit := fun function initial use => do
+  let visit := fun function initial proceed use => do
     let mut list : Expr := initial
     while list.isAppOf ``List.cons do
       unless ← charge ctx.session .evidence do return none
       let args := list.getAppArgs
       if let some result ← use (← proveRange function args[1]!) then return some result
+      unless ← proceed do return none
       let some tail ← exposeRangeList? (pure args[2]!) | return none
       list := tail
     return none
@@ -338,13 +339,13 @@ meta def outputRanges (ctx : Context) (source : Expr) (app : Match.Application)
       return some (← proveRange (← composed) list.getAppArgs[1]!)
     use := fun use => do
       let some initial ← entries | return none
-      visit (← composed) initial use
-    useRelevant := fun relevant use => do
-      if (← empty.get) || (← ctx.session.remaining) == 0 then return none
+      visit (← composed) initial (pure true) use
+    useRelevant := fun proceed relevant use => do
+      if (← empty.get) || !(← proceed) then return none
       let function ← composed
-      unless ← relevant function do return none
+      unless (← relevant function) && (← proceed) do return none
       let some initial ← entries | return none
-      visit function initial use }
+      visit function initial proceed use }
 
 /-- Read the monotonicity relation and its proof from a matched atom. -/
 meta def relation? (app : Match.Application) : MetaM (Option (Expr × Expr)) := do

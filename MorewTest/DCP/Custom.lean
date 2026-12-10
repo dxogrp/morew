@@ -551,6 +551,11 @@ run_elab do
   let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (shiftedCosh x - 1) ^ 2))
   check source (← univDomain source) .convex true
     (some { maxExpansionDepth := 0, maxSearchSteps := 96 })
+  let family ← MorewTest.Affine.elaborate (←
+    `(fun (y : ℝ) (_hy : 0 ≤ y) (x : ℝ) => (shiftedCosh x + y - 1) ^ 2))
+  lambdaBoundedTelescope family 2 fun _ source => do
+    check source (← univDomain source) .convex true
+      (some { maxExpansionDepth := 0, maxSearchSteps := 96 })
 
 private def deferredExpRanges : Nat → List (RangeFact Set.univ deferredExp)
   | 0 => [{ target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }]
@@ -579,7 +584,11 @@ private def expWithDelayedTail : Atom Set.univ .convex Real.exp where
   sound := convexOn_exp
   ranges := { target := Set.univ, sound := fun _ _ => Set.mem_univ _ } :: nativeExpRangeDelay 100000
 
--- Intrinsic sign rules remain available after a deferred first range or tail.
+private def expWithTrivialRanges : Atom Set.univ .convex Real.exp where
+  sound := convexOn_exp
+  ranges := List.replicate 128 { target := Set.univ, sound := fun _ _ => Set.mem_univ _ }
+
+-- Intrinsic sign rules remain available when optional ranges add no usable facts.
 section
 attribute [-morew_dcp] Morew.DCP.Atoms.exp
 
@@ -591,6 +600,16 @@ end
 section
 attribute [local morew_dcp] expWithDelayedTail
 run_elab withoutExpansion (← `(fun x : ℝ => (1 + Real.exp x) ^ 2)) .convex
+end
+
+section
+attribute [local morew_dcp] expWithTrivialRanges
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (1 + Real.exp x) ^ 2))
+  let domain ← univDomain source
+  for config in #[{ maxExpansionDepth := 0 }, { maxExpansionDepth := 0, maxSearchSteps := 96 }] do
+    check source domain .convex (config? := some config)
+      (selection? := some (.declaration ``Morew.DCP.Atoms.squareNonneg))
 end
 
 end
