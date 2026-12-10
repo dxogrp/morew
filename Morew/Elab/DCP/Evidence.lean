@@ -119,7 +119,6 @@ private structure Context where
   rules : RuleProvider
   ranges : Option RangeProvider
   checkedRanges : Option CheckedRanges
-  membershipTheorems : IO.Ref (Option SimpTheorems)
   evaluation? : Option (Expr × Expr) := none
   comparisonSearch : ComparisonSearch := .full
   intrinsic? : Option IntrinsicEvidence := none
@@ -172,16 +171,21 @@ private def attempt (goal : Expr) (action : SearchM (Option Expr)) : SearchM (Op
 private def canonical (source expected : Expr) (operands : Nat) : MetaM Bool := do
   return (← Expr.operationPrefixMismatch? source expected operands).isNone
 
-private def membershipContext : SearchM Simp.Context := do
-  let cache := (← read).membershipTheorems
-  let theorems ← if let some theorems ← cache.get then pure theorems
+-- The simp rules can refer to auxiliary declarations created during
+-- preprocessing. Keep them in the same environment as those declarations.
+private initialize membershipExtension : EnvExtension (Option SimpTheorems) ←
+  registerEnvExtension (pure none) (asyncMode := .local)
+
+private def membershipContext : MetaM Simp.Context := do
+  let theorems ← if let some theorems := membershipExtension.getState (← getEnv) then
+      pure theorems
     else do
       let mut theorems : SimpTheorems := {}
       for name in #[``Set.mem_univ, ``Set.mem_setOf_eq, ``Set.mem_inter_iff,
           ``Set.mem_Ioi, ``Set.mem_Iio, ``Set.mem_Ici, ``Set.mem_Iic,
           ``Set.mem_Icc, ``Set.mem_Ico, ``Set.mem_Ioc, ``Set.mem_Ioo, ``Set.mem_pi] do
         theorems ← theorems.addConst name
-      cache.set (some theorems)
+      modifyEnv fun env => membershipExtension.setState env (some theorems)
       pure theorems
   Simp.mkContext (config := { zeta := false, contextual := false })
     (simpTheorems := #[theorems])
@@ -193,7 +197,7 @@ private def reduceMembership (expression : Expr) : MetaM Expr :=
     pure (!(expression.isForall || #[``And, ``Or, ``Not, ``Eq, ``Ne, ``LE.le, ``LT.lt,
       ``True, ``False].any expression.isAppOf))
 
-private def exposeMembership? (proof type : Expr) : SearchM (Option Expr) := do
+private def exposeMembership? (proof type : Expr) : MetaM (Option Expr) := do
   unless type.isAppOf ``Membership.mem do return none
   let simplified ← simp type (← membershipContext)
   if simplified.1.expr != type then return some (← simplified.1.mkEqMP proof)
@@ -1669,10 +1673,9 @@ def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[
             if ← spend then return true
             denied.set true
             return false
-          let membershipTheorems ← IO.mkRef none
           let (proof?, state) ← ((proveCore goal 0).run
             { facts, indexFacts := facts, extra, charge, remaining?, rules, ranges,
-              checkedRanges, membershipTheorems }).run {}
+              checkedRanges }).run {}
           let some proof := proof? | return .error <|
             if state.exhausted || (← denied.get) then .steps
             else if state.depthLimited then .depth else .unavailable

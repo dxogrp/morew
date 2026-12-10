@@ -35,6 +35,27 @@ private meta def checkEvidence (term : TSyntax `term) (success : Bool := true)
   let expression ← MorewTest.Affine.elaborate term
   lambdaTelescope expression fun _ goal => checkEvidenceExpr goal success facts maxSteps
 
+-- Failed membership search leaves its simp rules usable by later attempts.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (p : Prop) (_ : PLift ((0 : ℕ) ∈ (Set.univ : Set ℕ) → p)) => p))
+  let impossible ← MorewTest.Affine.elaborate (← `((0 : ℕ) ∈ (∅ : Set ℕ)))
+  let membership ← MorewTest.Affine.elaborate (← `((0 : ℕ) ∈ (Set.univ : Set ℕ)))
+  lambdaTelescope statement fun parameters goal => do
+    let implication ← mkProjection parameters[1]! `down
+    let rules : Evidence.RuleProvider := fun target prove use => do
+      unless target == goal do return none
+      unless (← prove impossible).isNone do return none
+      let some proof ← prove membership | return none
+      use (mkApp implication proof)
+    let before ← getMCtx
+    let some proof ← Evidence.prove? goal (rules := rules)
+      | throwError "true membership failed after false membership"
+    MorewTest.assertExprMVarStateUnchanged before "DCP membership alternatives"
+    MorewTest.checkCompleteWithKernel proof "incomplete membership-based evidence"
+    unless ← isDefEq (← inferType proof) goal do
+      throwError "membership-based evidence proves the wrong proposition"
+
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `((0 : ℝ) ≤ 2))
   checkEvidence (← `((-2 : ℝ) < 0))
