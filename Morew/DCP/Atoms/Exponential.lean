@@ -34,6 +34,16 @@ def entr : Atom (Set.Ici 0) .concave Fn.entr where
 def negMulLog : Atom (Set.Ici 0) .concave Real.negMulLog :=
   entr
 
+/-- Entropy written as the product of a negated input and its logarithm. -/
+def entrNative : Atom (Set.Ici 0) .concave (fun x : ℝ => -x * Real.log x) :=
+  entr
+
+/-- Entropy written as a negated product. -/
+def entrNegProductNative : Atom (Set.Ici 0) .concave (fun x : ℝ => -(x * Real.log x)) where
+  sound := by
+    change ConcaveOn ℝ (Set.Ici 0) (fun x : ℝ => -(x * Real.log x))
+    exact entr.sound.congr (fun x _ => neg_mul x (Real.log x))
+
 /-- Relative entropy is jointly convex and nonincreasing in the second argument.
 Its first argument is nonnegative and its second argument is positive. -/
 def relEntr : Atom {x : Fin 2 → ℝ | 0 ≤ x 0 ∧ 0 < x 1} .convex

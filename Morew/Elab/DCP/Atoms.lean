@@ -33,8 +33,12 @@ attribute [morew_dcp]
   Morew.DCP.Atoms.quadFormNative
   Morew.DCP.Atoms.quadFormConcave
   Morew.DCP.Atoms.quadFormNativeConcave
+  Morew.DCP.Atoms.dotProductSelf
+  Morew.DCP.Atoms.norm2Sq
   Morew.DCP.Atoms.entr
   Morew.DCP.Atoms.negMulLog
+  Morew.DCP.Atoms.entrNative
+  Morew.DCP.Atoms.entrNegProductNative
   Morew.DCP.Atoms.relEntr
   Morew.DCP.Atoms.relEntrNative
   Morew.DCP.Atoms.klDiv

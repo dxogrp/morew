@@ -10,7 +10,7 @@ public import Morew.Fn.Matrix
 
 import Morew.QuadConic.Basic
 
-/-! DCP certificates for quadratic forms with fixed semidefinite matrices. -/
+/-! DCP certificates for squared Euclidean norms and fixed semidefinite quadratic forms. -/
 
 @[expose] public section
 
@@ -19,6 +19,27 @@ namespace Morew.DCP.Atoms
 open Matrix
 
 noncomputable section
+
+/-- A real vector's self-dot product is convex and nonnegative. -/
+def dotProductSelf {ι : Type*} [Fintype ι] :
+    Atom Set.univ .convex (fun x : ι → ℝ => x ⬝ᵥ x) where
+  sound := by
+    change ConvexOn ℝ Set.univ (fun x : ι → ℝ => x ⬝ᵥ x)
+    exact QuadConic.convexOn_quadratic
+      (LinearMap.BilinMap.toQuadraticMap (dotProductBilin ℝ ℝ))
+      (fun x => Finset.sum_nonneg fun i _ => mul_self_nonneg (x i))
+  ranges := [{ target := Set.Ici 0, sound := fun x _ =>
+    Finset.sum_nonneg fun i _ => mul_self_nonneg (x i) }]
+
+/-- The square of the Euclidean norm is convex and nonnegative, including in dimension zero. -/
+def norm2Sq {n : Nat} : Atom Set.univ .convex (fun x : Fin n → ℝ => Fn.norm2 x ^ 2) where
+  sound := by
+    change ConvexOn ℝ Set.univ (fun x : Fin n → ℝ => Fn.norm2 x ^ 2)
+    have convex : ConvexOn ℝ Set.univ (fun x : Fin n → ℝ => x ⬝ᵥ x) := dotProductSelf.sound
+    refine convex.congr fun x _ => ?_
+    rw [Fn.norm2_sq_eq_sum]
+    simp only [dotProduct, pow_two]
+  ranges := [{ target := Set.Ici 0, sound := fun x _ => sq_nonneg (Fn.norm2 x) }]
 
 private theorem quadForm_nonpos {n : Nat} (Q : Matrix (Fin n) (Fin n) ℝ)
     (hQ : (-Q).PosSemidef) (x : Fin n → ℝ) : Fn.quadForm x Q ≤ 0 := by

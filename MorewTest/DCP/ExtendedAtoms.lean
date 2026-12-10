@@ -83,9 +83,15 @@ run_elab do
   let domain ← MorewTest.Affine.elaborate (← `(Set.Ici (0 : ℝ)))
   let convexity ← MorewTest.Affine.elaborate (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ)))
   let config := some { maxExpansionDepth := 0 }
-  for term in #[← `(fun x : ℝ => Fn.entr x), ← `(fun x : ℝ => Real.negMulLog x)] do
+  for term in #[
+      ← `(fun x : ℝ => Fn.entr x),
+      ← `(fun x : ℝ => Real.negMulLog x),
+      ← `(fun x : ℝ => -x * Real.log x),
+      ← `(fun x : ℝ => -(x * Real.log x))] do
     let source ← MorewTest.Affine.elaborate term
     check source { domain, convexity } .concave true config
+    check source { domain, convexity } .convex false config
+    check source (← univDomain source) .concave false config
   for term in #[
       ← `(fun x : ℝ => Fn.relEntr x (Real.sqrt (x + 1))),
       ← `(fun x : ℝ => x * Real.log (x / Real.sqrt (x + 1))),
@@ -96,7 +102,6 @@ run_elab do
   for term in #[← `(fun x : ℝ => Fn.relEntr x x), ← `(fun x : ℝ => Fn.klDiv x x)] do
     let source ← MorewTest.Affine.elaborate term
     check source { domain, convexity } .convex false config
-  assertRejected (← `(fun x : ℝ => Fn.entr x)) .concave
 
 -- The entropy domain uses the index proof when a vector tail has symbolic length.
 run_elab do
@@ -133,5 +138,23 @@ run_elab do
   for curvature in #[Curvature.convex, .concave] do
     assertRejected (← `(fun x : Fin 2 → ℝ =>
       Fn.quadForm x (Matrix.diagonal ![(1 : ℝ), -1]))) curvature
+
+-- Squared Euclidean norms and self-dot products retain their natural vector spelling.
+run_elab do
+  checkNative (← `(fun (m n : ℕ) (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ)
+    (x : Fin n → ℝ) => Fn.norm2 (A *ᵥ x - b) ^ 2)) .convex 4
+  checkNative (← `(fun (m n : ℕ) (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ)
+    (x : Fin n → ℝ) => let residual := A *ᵥ x - b; residual ⬝ᵥ residual)) .convex 4
+  checkNative (← `(fun (ι : Type) [Fintype ι] (x : ι → ℝ) => x ⬝ᵥ x)) .convex 2
+  checkNative (← `(fun x : Fin 0 → ℝ => Fn.norm2 x ^ 2)) .convex
+  for term in #[
+      ← `(fun x : Fin 2 → ℝ => (Fn.norm2 x ^ 2) ^ 2),
+      ← `(fun x : Fin 2 → ℝ => (x ⬝ᵥ x) ^ 2)] do
+    checkNative term .convex
+  assertRejected (← `(fun x : (Fin 2 → ℝ) × (Fin 2 → ℝ) => x.1 ⬝ᵥ x.2)) .convex
+  assertRejected (← `(fun x : Fin 2 → ℝ => Fn.norm2 (fun i => Real.sin (x i)) ^ 2)) .convex
+  assertRejected (← `(fun x : Fin 2 → ℝ =>
+    letI : HPow ℝ ℕ ℝ := ⟨fun a _ => -a⟩
+    Fn.norm2 x ^ (2 : ℕ))) .convex
 
 end MorewTest.DCP.ExtendedAtoms

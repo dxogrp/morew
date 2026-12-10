@@ -75,7 +75,7 @@ private def natLiteral? (expression : Expr) : Option Nat := do
 private def operandHead? (expression : Expr) : Option Name := do
   let head ← expression.consumeMData.getAppFn.constName?
   guard (#[``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``HDiv.hDiv, ``HPow.hPow, ``Neg.neg,
-    `Real.exp, `Real.log, ``Finset.sum].contains head)
+    `Real.exp, `Real.log, `Morew.Fn.norm2, ``Finset.sum].contains head)
   return head
 
 private partial def operandHeads (expression : Expr) : MetaM (Array OperandHead) := do
