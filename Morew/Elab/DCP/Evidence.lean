@@ -220,7 +220,8 @@ private def scopedProofHead? (type : Expr) : MetaM (Option ScopedProofHead) := d
   | .fvar id => return some (.fvar id)
   | .forallE _ _ body _ =>
     -- An implication to False has the same proposition shape as native negation.
-    if !body.hasLooseBVars && (← withReducible (whnf body)).isConstOf ``False then
+    if body.hasLooseBVars then return none
+    if (← withReducible (whnf body)).isConstOf ``False then
       return some (.const ``Not)
     return none
   | _ => return none
@@ -285,30 +286,52 @@ private def LinearFacts.exactProof? (facts : LinearFacts) (goal : Expr) : MetaM 
     unless ← Morew.Elab.Evidence.complete declaration.toExpr do return none
     return some declaration.toExpr
 
+-- Retry whole-proposition matching at normalized coordinates without retaining
+-- assignments from the unsuccessful raw match.
+private def exactTypeMatcher (goal : Expr) : SearchM (Expr → SearchM Bool) := do
+  let normalizedGoalRef ← IO.mkRef (none : Option Expr)
+  let sameType (type goal : Expr) : MetaM Bool :=
+    commitWhen <| withReducible (isDefEq type goal)
+  return fun type => do
+    if ← sameType type goal then return true
+    let normalizedType ← reduceLinearCoordinates type spend
+    let normalizedGoal ← match ← normalizedGoalRef.get with
+      | some normalized => pure normalized
+      | none =>
+        let normalized ← reduceLinearCoordinates goal spend
+        normalizedGoalRef.set (some normalized)
+        pure normalized
+    unless normalizedType != type || normalizedGoal != goal do return false
+    unless ← spend do return false
+    sameType normalizedType normalizedGoal
+
 -- Compare already ground propositions without using unification to select an index.
 private def LinearFacts.reducibleProof? (facts : LinearFacts) (goal : Expr) :
     SearchM (Option Expr) := do
   if goal.hasMVar then return none
   let goalHead ← scopedProofHead? goal
-  let sameType (type goal : Expr) : MetaM Bool :=
-    withoutModifyingState <| withReducible (isDefEq type goal)
+  let matchesGoal ← exactTypeMatcher goal
   let matchesType (type : Expr) : SearchM Bool := do
     let type ← instantiateMVars type
-    unless !type.hasMVar && (← scopedProofHead? type) == goalHead && (← isProp type) &&
-        (← spend) do return false
-    if ← sameType type goal then return true
-    -- Comparison search may already have reduced finite coordinates in the goal.
-    let normalizedType ← reduceLinearCoordinates type spend
-    let normalizedGoal ← reduceLinearCoordinates goal spend
-    unless (normalizedType != type || normalizedGoal != goal) && (← spend) do return false
-    sameType normalizedType normalizedGoal
+    if type.hasMVar then return false
+    unless (← scopedProofHead? type) == goalHead do return false
+    unless ← isProp type do return false
+    unless ← spend do return false
+    controlAt MetaM fun run => withoutModifyingState <| run (matchesGoal type)
+  let mut tried : ExprSet := {}
   for declaration in ← getLCtx do
-    if !declaration.isImplementationDetail && (← matchesType declaration.type) &&
-        (← Morew.Elab.Evidence.complete declaration.toExpr) then
-      return some declaration.toExpr
+    if declaration.isImplementationDetail || tried.contains declaration.type then continue
+    if ← matchesType declaration.type then
+      if ← Morew.Elab.Evidence.complete declaration.toExpr then
+        return some declaration.toExpr
+    else
+      tried := tried.insert declaration.type
   for (type, proof) in facts.exactProofs.byType do
+    if tried.contains type then continue
     if ← matchesType type then return some proof
+    tried := tried.insert type
   for (type, proof) in facts.byType do
+    if tried.contains type then continue
     if ← matchesType type then return some proof
   return none
 
@@ -322,12 +345,13 @@ private def LinearFacts.scopedPremiseProof (facts : LinearFacts) (goal : Expr) :
 private def scopedExactProof (goal : Expr) (facts : LinearFacts) : SearchM (Option Expr) := do
   let some head ← scopedProofHead? goal | return none
   let some templates := facts.exactProofs.byHead[head]? | return none
+  let matchesGoal ← exactTypeMatcher goal
   for template in templates do
     unless ← spend do return none
     if let some proof ← attempt goal do
         controlAt MetaM fun run => withoutModifyingState <| withNewMCtxDepth <| run do
           let fact ← template.openFact
-          unless ← withReducible (isDefEq (← inferType fact.proof) goal) do return none
+          unless ← matchesGoal (← inferType fact.proof) do return none
           for parameter in fact.pending do
             let argument ← instantiateMVars parameter
             let type ← instantiateMVars (← inferType argument)

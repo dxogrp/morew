@@ -680,6 +680,18 @@ example : (certifiedFixedSquaredParameterMargin.dcpForm a ha).data.toProblem =
 
 end
 
+section
+variable (a : Fin 2 → ℝ) (i : Fin 2) (ha : ∀ j, (![a j, 0] : Fin 2 → ℝ) 0 ≠ 0)
+
+include ha in
+reformulation certifiedLiteralSquaredParameterMargin : (squaredParameterMargin (a i)) := by dcp
+
+example : (certifiedLiteralSquaredParameterMargin.dcpForm a i ha).data.toProblem =
+    squaredParameterMargin (a i) :=
+  (certifiedLiteralSquaredParameterMargin.dcpForm a i ha).represents
+
+end
+
 def scopedSquaredParameterMargin {n : ℕ} (a : Fin n → ℝ) (s : Finset (Fin n)) :=
   problem (w : Fin n → ℝ)
     maximize ∑ i ∈ s, Real.log (a i ^ 2 + w i - 2)
