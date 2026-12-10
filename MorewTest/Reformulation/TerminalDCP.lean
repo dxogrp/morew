@@ -287,6 +287,27 @@ example : ConcaveOn (β := ℝ) ℝ {p | (nativeRelativeEntropyIndexedGuard i).f
 
 end
 
+def nativeRelativeEntropyEmbeddedGuard (n : ℕ) (i : Fin n) :=
+  problem (x z t : ℝ) (y : Fin (n + 1) → ℝ)
+    maximize Real.log (Real.sqrt (y i.succ))
+    subject to
+      nonnegative : 0 ≤ x
+      margin : 1 ≤ z
+      bridge : z ≤ y ⟨Nat.succ i.val, Nat.succ_lt_succ i.isLt⟩
+      upper : t ≥ x * Real.log (x / y i.succ)
+
+section
+variable (n : ℕ) (i : Fin n)
+
+reformulation certifiedNativeRelativeEntropyEmbeddedGuard : (nativeRelativeEntropyEmbeddedGuard n i) := by
+  dcp
+
+example : (certifiedNativeRelativeEntropyEmbeddedGuard.dcpForm n i).data.toProblem =
+    nativeRelativeEntropyEmbeddedGuard n i :=
+  (certifiedNativeRelativeEntropyEmbeddedGuard.dcpForm n i).represents
+
+end
+
 def nativeEntropyLosses :=
   problem (x y t : ℝ)
     minimize x * Real.log (x / Real.sqrt (y + 1))

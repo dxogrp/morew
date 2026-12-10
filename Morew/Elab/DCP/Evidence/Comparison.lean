@@ -109,34 +109,31 @@ def realComparison? (proposition : Expr) : MetaM (Option Expr) := do
   unless ← isDefEq proposition expected do return none
   return some expected
 
-private def finiteIndexDimension? (term : Expr) : Option Expr := do
-  if term.isAppOfArity ``Fin.mk 3 || term.isAppOfArity ``Fin.ofNat 3 then
-    return term.getAppArgs[0]!
-  guard (term.isAppOfArity ``OfNat.ofNat 3)
-  let type := term.getAppArgs[0]!
-  guard (type.isAppOfArity ``Fin 1)
-  return type.appArg!
+-- Check the result type before unfolding an index, without reducing unrelated
+-- applications in a comparison endpoint.
+private def isFiniteIndex (env : Environment) (term : Expr) : Bool := Id.run do
+  if term.isAppOfArity ``OfNat.ofNat 3 then
+    return term.getAppArgs[0]!.isAppOfArity ``Fin 1
+  let some name := term.getAppFn.constName? | return false
+  let some info := env.find? name | return false
+  return info.type.getForallBody.isAppOfArity ``Fin 1 &&
+    term.getAppNumArgs == info.type.getNumHeadForalls
 
--- Use the index's own bound proof, including when its dimension is symbolic.
-private def reduceFiniteIndex (term dimension : Expr) : MetaM TransformStep := do
-  let constructor := term.isAppOfArity ``Fin.mk 3
-  let args := term.getAppArgs
-  let value ← if constructor then pure args[1]!
-    else whnf (← mkAppOptM ``Fin.val #[some dimension, some term])
-  if constructor && value.isAppOfArity ``Fin.val 2 then
-    let valueArgs := value.getAppArgs
-    let sourceDimension := valueArgs[0]!
-    if dimension == sourceDimension then
-      return .visit valueArgs[1]!
-    unless dimension.hasMVar || sourceDimension.hasMVar do
-      if ← withReducible (isDefEq dimension sourceDimension) then
-        return .visit valueArgs[1]!
-  let some index ← getNatValue? value | return .done term
-  let value := mkNatLit index
-  if constructor && args[1]! == value then return .done term
-  let bound ← if constructor then pure args[2]!
-    else mkAppOptM ``Fin.isLt #[some dimension, some term]
-  return .done (mkApp3 (mkConst ``Fin.mk) dimension value bound)
+-- Keep the bound proof from the reduced constructor. A reconstructed index with
+-- the same type as its source is definitionally equal to that source.
+private def reduceFiniteIndex (term : Expr) : MetaM TransformStep := do
+  let index ← withTransparency .default (whnf term)
+  unless index.isAppOfArity ``Fin.mk 3 do return .continue
+  let args := index.getAppArgs
+  let value ← withTransparency .default (Meta.reduce args[1]!)
+  if let .proj ``Fin 0 source := value then
+    let sourceType ← inferType source
+    let indexType := mkApp (mkConst ``Fin) args[0]!
+    if sourceType == indexType then return .visit source
+    unless sourceType.hasMVar || indexType.hasMVar do
+      if ← withReducible (isDefEq sourceType indexType) then
+        return .visit source
+  return .done (mkApp3 (mkConst ``Fin.mk) args[0]! value args[2]!)
 
 /-- Key a comparison term by the dimension and value of its explicit finite
 indices. The key is used for discovery, while the actual terms retain their proofs. -/
@@ -150,14 +147,15 @@ def reduceLinearCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM 
     (expression : Expr) (charge : m Bool) : m Expr := do
   let expression ← reduceCoordinates expression charge
   let hasVector := (expression.find? (·.isConstOf ``Matrix.vecCons)).isSome
-  unless hasVector || (expression.find? (finiteIndexDimension? · |>.isSome)).isSome do
+  let env ← (getEnv : MetaM Environment)
+  unless hasVector || (expression.find? (isFiniteIndex env)).isSome do
     return expression
   let (result, _) ← transformWithCache expression {} (skipInstances := true) (pre := fun term => do
-    let dimension? := finiteIndexDimension? term
-    if hasVector || dimension?.isSome then
+    let finiteIndex := isFiniteIndex env term
+    if hasVector || finiteIndex then
       unless ← charge do return .done term
-    if let some dimension := dimension? then
-      return ← reduceFiniteIndex term dimension
+    if finiteIndex then
+      return ← reduceFiniteIndex term
     if term.isAppOf ``Matrix.vecCons then
       let args := term.getAppArgs
       if args.size ≥ 5 then
