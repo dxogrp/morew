@@ -252,6 +252,26 @@ private def solveParameter (point argument : Expr) (prove? : Prove) : MetaM Unit
         checkWithKernel proof
         argument.mvarId!.assign proof
 
+private def missingPremiseTag : Name := `morew.dcp.missingAtomPremise
+
+/-- Recognize a missing independent premise of a structurally matched atom. -/
+def isMissingPremise (reason : MessageData) : Bool :=
+  reason.hasTag (· == missingPremiseTag)
+
+-- Diagnose a concrete proof obligation only once the other atom data is determined.
+private def missingPremise? (point : Expr) (parameters : Array Expr) : MetaM (Option Expr) := do
+  let mut missing? := none
+  for parameter in parameters do
+    let parameter ← instantiateMVars parameter
+    if parameter.isMVar then
+      let type ← inferType parameter
+      unless ← isProp type do return none
+      if missing?.isNone && !(← Expr.hasUnresolvedStrict type) && !(← Expr.depends point type) then
+        missing? := some type
+    else if ← Expr.hasUnresolvedStrict parameter then
+      return none
+  return missing?
+
 private def readCurvature (expression : Expr) : MetaM Morew.DCP.Curvature := do
   let expression ← whnf expression
   if expression.isConstOf ``Morew.DCP.Curvature.constant then return .constant
@@ -285,6 +305,9 @@ private def attempt (original point body : Expr) (prove? : Prove)
   let atom ← instantiateMVars atom
   let argument ← instantiateMVars argument
   if (← Expr.hasUnresolvedStrict atom) || (← Morew.Elab.Evidence.hasPlaceholders atom) then
+    unless (← Expr.hasUnresolvedStrict argument) || (← Expr.depends point atom) do
+      if let some premise ← missingPremise? point parameters then
+        throwError (.tagged missingPremiseTag m!"missing evidence for atom premise {premise}")
     throwError "the atom contains unresolved parameters or missing independent premises"
   if ← Expr.depends point atom then
     throwError "fixed atom parameters and premises depend on the decision point"
@@ -315,9 +338,15 @@ private def checked (prepare : MetaM Expr) (point body : Expr) (prove? : Prove)
         return .ok (← attempt (← prepare) point body prove? true maxCoordinates reduceSource chargeCoordinates)
       catch second =>
         if second.isInterrupt || second.isMaxRecDepth || second.isMaxHeartbeat then throw second
+        let first := first.toMessageData
+        let second := second.toMessageData
+        let reason :=
+          if isMissingPremise first then first
+          else if isMissingPremise second then second
+          else m!"{first}\n{second}"
         return .error {
           expression := body
-          reason := ← addMessageContext m!"{first.toMessageData}\n{second.toMessageData}" }
+          reason := ← addMessageContext reason }
 
 /-- Match a complete atom certificate, without registry fallback. Coordinate
 templates allocate at most `maxCoordinates` input holes. Source normalization uses

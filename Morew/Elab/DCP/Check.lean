@@ -80,7 +80,7 @@ where
             match candidate with
             | .ok result => return result
             | .error error =>
-              failure? := some (preferDomainEvidenceFailure error (failure?.getD error))
+              failure? := some (preferEvidenceFailure error (failure?.getD error))
         -- Field selection retains the explicitly chosen atom through charged container unfolding.
         let head := body.getAppFn
         if head.isConstOf ``Morew.Problem.objective || head.isConstOf ``Morew.Problem.feasible ||
@@ -121,7 +121,7 @@ where
           match candidate with
           | .ok result => return result
           | .error error =>
-            phaseFailure? := some (preferDomainEvidenceFailure (phaseFailure?.getD error) error)
+            phaseFailure? := some (preferEvidenceFailure (phaseFailure?.getD error) error)
             if !allowConstantInputs && (← ctx.constantMarker) != marker then
               deferred := deferred.push { entry, matched? := matched.toOption }
         if retryNative then
@@ -129,12 +129,14 @@ where
           match ← attempt ctx body (arithmetic phaseCtx point body required depth) with
           | .ok result => return result
           | .error error =>
-            phaseFailure? := some (preferDomainEvidenceFailure (phaseFailure?.getD error) error)
+            phaseFailure? := some (preferEvidenceFailure (phaseFailure?.getD error) error)
           retryNative := (← ctx.constantMarker) != marker
         pending := deferred
         if let some error := phaseFailure? then
-          failure? := some (preferDomainEvidenceFailure error (failure?.getD error))
-      if let some result ← expand none then return result
+          failure? := some (preferEvidenceFailure error (failure?.getD error))
+      let expanded ← tryCatchThe Expr.Error (expand none) fun error =>
+        throwThe Expr.Error (preferEvidenceFailure error (failure?.getD error))
+      if let some result := expanded then return result
       -- Nested helpers in native affine operations become available only after ordinary DCP rules.
       -- Earlier affine shortcuts remain non-expanding so failed nonlinear alternatives consume no helpers.
       if (← weakening? .affine required).isSome then
@@ -146,7 +148,7 @@ where
             #[certificate, ctx.domain.convexity]
           return { derivation := ← finish ctx point original certificate required }
         | .error error =>
-          failure? := some (preferDomainEvidenceFailure error (failure?.getD error))
+          failure? := some (preferEvidenceFailure error (failure?.getD error))
       if let some error := failure? then throwThe Expr.Error error
       reject body "no applicable registered atom or arithmetic rule"
 
@@ -223,7 +225,7 @@ where
         | .ok result => return result
         | .error affineError =>
           throwThe Expr.Error
-            (preferDomainEvidenceFailure (preferDomainEvidenceFailure error directError) affineError)
+            (preferEvidenceFailure (preferEvidenceFailure error directError) affineError)
 
   composeMonotone (ctx : Check.Context) (point body source : Expr) (required : Curvature)
       (depth : Nat) (app : Match.Application) (domainProof : OutputRanges → CheckM Expr) :

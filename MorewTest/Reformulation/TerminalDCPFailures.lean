@@ -18,9 +18,12 @@ open Morew Morew.DCP
 noncomputable section
 
 elab "assert_dcp_atomic% " nested:command : command => do
-  let `(command| reformulation $target:ident : $_source:ident
-      $[certificate $_alias:ident]? := by $_steps:reformulationStep*) := nested
-    | Lean.throwError "expected a reformulation command"
+  let target ← match nested with
+    | `(command| reformulation $target:ident : $_source:ident
+        $[certificate $_alias:ident]? := by $_steps:reformulationStep*) => pure target
+    | `(command| reformulation $target:ident : ($_source:term)
+        $[certificate $_alias:ident]? := by $_steps:reformulationStep*) => pure target
+    | _ => Lean.throwError "expected a reformulation command"
   let before ← Lean.getEnv
   let name := (← Lean.getCurrNamespace) ++ target.getId
   MorewTest.elabNoNewDeclarations nested fun declaration =>
@@ -47,6 +50,25 @@ private def logarithmOfRoot := problem (x : ℝ) maximize Real.log (Real.sqrt x 
 #guard_error_fragments ["objective", "missing domain evidence", "MapsTo", "Ici"] in
 assert_dcp_atomic%
 reformulation missingRootDomain : logarithmOfRoot := by dcp
+
+private def huberLoss (threshold : ℝ) :=
+  problem (x : ℝ) minimize Fn.huber threshold x
+
+private def logSumExpLoss (n : ℕ) :=
+  problem (x : Fin n → ℝ) minimize Fn.logSumExp x
+
+section
+variable (threshold : ℝ) (n : ℕ)
+
+#guard_error_fragments ["objective", "missing evidence for atom premise", "0 ≤ threshold"] in
+assert_dcp_atomic%
+reformulation missingHuberThreshold : (huberLoss threshold) := by dcp
+
+#guard_error_fragments ["objective", "missing evidence for atom premise", "0 < n"] in
+assert_dcp_atomic%
+reformulation missingLogSumExpDimension : (logSumExpLoss n) := by dcp
+
+end
 
 private def lower : CertifiedConstraint (fun x : ℝ => 0 ≤ x) :=
   ⟨Set.univ, convex_univ, .convexSet (by

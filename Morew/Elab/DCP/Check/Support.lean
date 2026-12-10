@@ -214,10 +214,13 @@ private meta def exactRange? (goal : Expr) (ranges : OutputRanges) : MetaM (Opti
 
 private def domainEvidenceTag : Name := `morew.dcp.domainEvidence
 
-/-- Preserve a domain obligation when a later recognition path supplies a generic failure. -/
-meta def preferDomainEvidenceFailure (preferred other : Expr.Error) : Expr.Error :=
-  let hasObligation (error : Expr.Error) := error.reason.hasTag (· == domainEvidenceTag)
-  if hasObligation other && !hasObligation preferred then other else preferred
+/-- Preserve missing evidence for a matched atom across recognition alternatives. -/
+meta def preferEvidenceFailure (preferred other : Expr.Error) : Expr.Error :=
+  let priority (error : Expr.Error) : Nat :=
+    if error.reason.hasTag (· == domainEvidenceTag) then 2
+    else if Match.isMissingPremise error.reason then 1
+    else 0
+  if priority other > priority preferred then other else preferred
 
 private meta def mapsTo (ctx : Context) (source argument target : Expr)
     (ranges : OutputRanges := none) : CheckM Expr := do
