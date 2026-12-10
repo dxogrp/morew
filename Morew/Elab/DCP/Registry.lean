@@ -7,7 +7,7 @@ module
 public import Morew.DCP.Atom
 public import Morew.Elab.Rewrite.Registry
 public meta import Morew.DCP.Curvature
-public meta import Morew.Elab.Expr
+public meta import Morew.Elab.DCP.Reduction
 
 /-! Scoped discovery of typed DCP atoms. Mathematical metadata remains in the
 registered definitions; discovery keys do not certify a matching application. -/
@@ -90,69 +90,36 @@ private partial def operandHeads (expression : Expr) : MetaM (Array OperandHead)
     heads := heads.push { position, name, operands := ← operandHeads argument }
   return heads
 
-private def projectionHead (name : Name) : Bool :=
-  name == ``Prod.fst || name == ``Prod.snd || name == ``Subtype.val
-
--- Registry and DCP source reduction can expose different heads at these applications.
-private def mayReduceHead (name : Name) : MetaM Bool := do
-  if projectionHead name || #[``Prod.casesOn, ``Prod.rec,
-      `Morew.Problem.objective, `Morew.Problem.feasible, `Matrix.vecCons].contains name then
-    return true
-  return (← getMatcherInfo? name).isSome
-
--- Follow projections of variables while leaving constructors and other reducible forms eligible.
-private partial def rigidLocalHead (expression : Expr) : MetaM Bool := do
-  let expression := expression.consumeMData
-  match expression.getAppFn with
-  | .proj _ _ value => rigidLocalHead value
-  | .const name _ =>
-    unless projectionHead name do return false
-    let some value := expression.getAppArgs[2]? | return false
-    rigidLocalHead value
-  | .fvar id =>
-    let some declaration := (← getLCtx).find? id | return false
-    return (declaration.value? (allowNondep := true)).isNone
-  | _ => return false
-
--- Look through structural syntax without unfolding named problem containers.
-private partial def reduceOperand (expression : Expr) : MetaM Expr := do
-  let expression ← Morew.Elab.Rewrite.Registry.structural expression
-  if let some coordinate ← Expr.literalVectorCoordinate? expression then
-    return ← reduceOperand coordinate
-  return expression
-
 -- An unfinished structural probe leaves the candidate available for typed matching.
-private def reduceOperand? (expression : Expr) : MetaM (Option Expr) := do
+private def probeOperands (action : MetaM (Array Entry)) (candidates : Array Entry) :
+    MetaM (Array Entry) := do
   let context ← readThe Core.Context
   let elapsed := (← IO.getNumHeartbeats) - context.initHeartbeats
   let allowance := if context.maxHeartbeats == 0 then 100_000
     else min 100_000 ((context.maxHeartbeats - elapsed) / 32)
-  if allowance == 0 then return none
+  if allowance == 0 then return candidates
   tryCatchRuntimeEx
     (withTheReader Core.Context (fun context => { context with maxHeartbeats := elapsed + allowance })
-      (withoutModifyingState do
-        try some <$> reduceOperand expression catch _ => pure none))
+      (withoutModifyingState (withNewMCtxDepth action)))
     fun exception => do
-      if exception.isMaxRecDepth then return none
+      if exception.isMaxRecDepth then return candidates
       unless exception.isMaxHeartbeat do throw exception
       Core.checkMaxHeartbeats "DCP operand discovery"
-      return none
+      return candidates
 
-private partial def operandHeadMismatch (arguments : Array Expr) (expected : OperandHead) :
-    MetaM Bool := do
+private partial def operandHeadMismatch (reduceSource : Expr → MetaM Expr)
+    (arguments : Array Expr) (expected : OperandHead) : MetaM Bool := do
   let some expression := arguments[expected.position]? | return false
-  let check (expression : Expr) : MetaM (Option Bool) := do
-    if let .const actual _ := expression.getAppFn then
-      if actual == expected.name then
-        return some (← expected.operands.anyM (operandHeadMismatch expression.getAppArgs))
-      unless ← mayReduceHead actual do return some true
-    if ← rigidLocalHead expression then return some true
-    return none
   let expression := expression.consumeMData
-  if let some mismatch ← check expression then return mismatch
-  let some reduced ← reduceOperand? expression | return false
-  if reduced == expression then return false
-  return (← check reduced).getD false
+  let some expression ←
+      if expression.getAppFn.isConstOf expected.name then pure (some expression)
+      else try some <$> reduceSource expression catch _ => pure none
+    | return false
+  let head := expression.getAppFn
+  if head.isConstOf expected.name then
+    return ← expected.operands.anyM (operandHeadMismatch reduceSource expression.getAppArgs)
+  -- The structural view can still resolve an open or unresolved expression later.
+  return !expression.hasMVar && !expression.hasLooseBVars && (head.isConst || head.isFVar || head.isProj)
 
 -- Do not evaluate arbitrary certificate constructors merely to obtain discovery metadata.
 private def mayHaveRanges (declaration : ConstantInfo) : Bool := Id.run do
@@ -241,16 +208,18 @@ def candidates (body : Expr) : MetaM (Array Name) := do
   let body ← Morew.Elab.Rewrite.Registry.structural body
   return (← entriesForHead body).map (·.declaration)
 
-/-- Discover entries for a reduced source application. Exclude mismatched outer arities,
-canonical natural literals, and fixed operand heads. Typed matching checks the remaining
-applications and their operation instances. -/
-def candidateEntries (body : Expr) : MetaM (Array Entry) := do
-  let body ← Morew.Elab.Rewrite.Registry.structural body
+/-- Discover entries for a reduced source application. Use the caller's matching view
+to exclude fixed operand mismatches before charging for typed matching. -/
+def candidateEntries (body : Expr) (reduceSource : Expr → MetaM Expr := Reduction.structural) :
+    MetaM (Array Entry) := do
+  let body ← Reduction.structural body
   let arguments := body.getAppArgs
   let candidates := (← entriesForHead body).filter fun entry =>
     entry.arity?.all (· == arguments.size) &&
     (entry.natLiterals.all fun (position, expected) =>
       (arguments[position]?.bind natLiteral?).all (· == expected))
-  candidates.filterM fun entry => return !(← entry.operandHeads.anyM (operandHeadMismatch arguments))
+  unless candidates.any (fun entry => !entry.operandHeads.isEmpty) do return candidates
+  probeOperands (candidates.filterM fun entry =>
+    return !(← entry.operandHeads.anyM (operandHeadMismatch reduceSource arguments))) candidates
 
 end Morew.Elab.DCP.Registry

@@ -6,6 +6,7 @@ module
 
 public meta import Morew.Elab.Expansion
 public meta import Morew.Elab.Expr
+public meta import Morew.Elab.Rewrite.Registry
 
 /-! Structural reduction and helper expansion in one DCP accounting session. -/
 
@@ -26,6 +27,13 @@ structure Reduction where
   helper? : Option Expr := none
 
 namespace Reduction
+
+/-- Structural source reduction for atom queries outside an analysis session. -/
+partial def structural (expression : Expr) : MetaM Expr := do
+  let expression ← Morew.Elab.Rewrite.Registry.structural expression
+  if let some coordinate ← Expr.literalVectorCoordinate? expression then
+    return ← structural coordinate
+  return expression
 
 /-- Start one reduction session for an expression. -/
 def create (config : Expansion.Config) : MetaM Reduction :=
@@ -66,6 +74,11 @@ partial def reduce (reduction : Reduction) (point expression : Expr)
   if let some coordinate ← Expr.literalVectorCoordinate? expression then
     return ← reduction.reduce point coordinate preserveLets
   return expression
+
+/-- Inspect the matching view without consuming the caller's helper-expansion budget. -/
+def probe (reduction : Reduction) (point expression : Expr) : MetaM Expr := do
+  let session ← IO.mkRef (← reduction.session.get)
+  { reduction with session }.reduce point expression false
 
 /-- Unfold one helper head and retain attribution, including for a projected problem field. -/
 def unfoldStep? (reduction : Reduction) (expression : Expr) (depth : Nat) :

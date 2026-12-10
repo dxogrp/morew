@@ -40,11 +40,27 @@ abbrev Prove := Expr → MetaM (Option Expr)
 
 private abbrev structural := Morew.Elab.Rewrite.Registry.structural
 
+-- Local placeholders keep their identities when structural reduction instantiates parameters.
+private structure Captures where
+  values : FVarIdMap Expr
+  wholeInput? : Option Expr := none
+
+private def Captures.resolve (captures : Captures) (expression : Expr) : Expr :=
+  expression.replace fun subterm =>
+    match subterm with
+    | .fvar id => captures.values.get? id
+    | _ => none
+
 -- Definitional equality is used beneath equal operation heads, never to replace
 -- a source operation by an unrelated implementation before matching its instances.
-private partial def matchValue (reduceSource : Expr → MetaM Expr) (wholeInput? : Option Expr)
+private partial def matchValue (reduceSource : Expr → MetaM Expr) (captures : Captures)
     (expected actual : Expr) (indices : Array Expr := #[]) : MetaM Unit := do
   let expected ← structural expected
+  if let .fvar id := expected then
+    if let some value := captures.values.get? id then
+      unless ← isDefEq value actual do
+        throwError "atom input does not match {actual}"
+      return
   if expected.isMVar then
     unless ← isDefEq expected actual do
       throwError "atom argument does not match {actual}"
@@ -53,41 +69,41 @@ private partial def matchValue (reduceSource : Expr → MetaM Expr) (wholeInput?
     unless ← isDefEq expected actual do
       throwError "atom numeral does not match {actual}"
     return
-  let type ← inferType expected
+  let value := captures.resolve expected
+  let type ← inferType value
   -- A vector input applied to an opened index can capture the complete coordinate function.
   if let .app input index := expected then
-    if some input == wholeInput? && indices.contains index && type.isConstOf ``Real then
+    if some input == captures.wholeInput? && indices.contains index && type.isConstOf ``Real then
       let indexType ← whnf (← inferType index)
       if indexType.isAppOfArity ``Fin 1 then
-        unless ← isDefEq expected actual do
+        unless ← isDefEq value actual do
           throwError "indexed atom argument does not match {actual}"
         return
-  if (← isProp type) || ((← isType expected) && !(← isProp expected)) ||
+  if (← isProp type) || ((← isType value) && !(← isProp value)) ||
       (← isClass? type).isSome then
-    unless ← isDefEq expected actual do
+    unless ← isDefEq value actual do
       throwError "atom type or operation instance does not match {actual}"
     return
-  -- A repeated input may still have the exact syntax captured at its first occurrence.
-  if expected == actual.consumeMData then return
   let actual ← reduceSource actual
   match expected, actual with
   | .lam _ domain body _, .lam _ otherDomain otherBody _ =>
+    let domain := captures.resolve domain
     unless ← isDefEq domain otherDomain do throwError "atom binder types differ"
     withLocalDeclD `index domain fun index =>
-      matchValue reduceSource wholeInput? (body.instantiate1 index) (otherBody.instantiate1 index)
+      matchValue reduceSource captures (body.instantiate1 index) (otherBody.instantiate1 index)
         (indices.push index)
   | .lam _ domain body _, _ =>
-    withLocalDeclD `index domain fun index =>
-      matchValue reduceSource wholeInput? (body.instantiate1 index) (mkApp actual index)
+    withLocalDeclD `index (captures.resolve domain) fun index =>
+      matchValue reduceSource captures (body.instantiate1 index) (mkApp actual index)
         (indices.push index)
   | _, .lam _ domain body _ =>
     withLocalDeclD `index domain fun index =>
-      matchValue reduceSource wholeInput? (mkApp expected index) (body.instantiate1 index)
+      matchValue reduceSource captures (mkApp expected index) (body.instantiate1 index)
         (indices.push index)
   | .proj name index value, .proj otherName otherIndex otherValue =>
     unless name == otherName && index == otherIndex do
       throwError "atom projection does not match {actual}"
-    matchValue reduceSource wholeInput? value otherValue indices
+    matchValue reduceSource captures value otherValue indices
   | .const name _, .const otherName _ =>
     unless name == otherName && (← isDefEq expected actual) do
       throwError "atom operation does not match {actual}"
@@ -101,13 +117,12 @@ private partial def matchValue (reduceSource : Expr → MetaM Expr) (wholeInput?
       let expectedArguments := expected.getAppArgs
       let actualArguments := actual.getAppArgs
       for i in [:expectedArguments.size] do
-        matchValue reduceSource wholeInput? expectedArguments[i]! actualArguments[i]! indices
+        matchValue reduceSource captures expectedArguments[i]! actualArguments[i]! indices
     else unless expected == actual do
       throwError "atom expression does not match {actual}"
 
-private def coordinateTemplate (function inputType : Expr) (maxCoordinates : Nat)
-    (chargeCoordinates : Nat → MetaM Bool) :
-    MetaM (Expr × Expr) := do
+private def matchCoordinates (function inputType body : Expr) (maxCoordinates : Nat)
+    (reduceSource : Expr → MetaM Expr) (chargeCoordinates : Nat → MetaM Bool) : MetaM Expr := do
   let type ← whnf inputType
   let .forallE _ indexType scalar _ := type
     | throwError "the atom has no supported coordinate template"
@@ -122,29 +137,34 @@ private def coordinateTemplate (function inputType : Expr) (maxCoordinates : Nat
     throwError "atom coordinate count exceeds the search budget (limit {maxCoordinates})"
   unless ← chargeCoordinates dimension do
     throwError "atom coordinate count exceeds the remaining search budget"
-  let coordinates ← (List.range dimension).toArray.mapM fun _ =>
-    mkFreshExprMVar (mkConst ``Real)
-  let template ← withLocalDeclD `input inputType fun input => do
-    let template ← Meta.transform (mkApp function input) (pre := fun original => do
-      let expression ← structural original
-      if expression.getAppFn == input then
-        unless expression.getAppNumArgs == 1 do
-          throwError "unsupported coordinate occurrence in atom template"
-        let value ← mkAppM ``Fin.val #[expression.getAppArgs[0]!]
-        let some index ← getNatValue? (← whnf value)
-          | throwError "atom coordinate indices must be literal"
-        let some coordinate := coordinates[index]?
-          | throwError "atom coordinate index is out of bounds"
-        return .done coordinate
-      if expression != original then return .visit expression
-      return .continue)
-    if ← Expr.depends input template then
-      throwError "the atom mixes whole-input and coordinate templates"
-    return template
+  let real := mkConst ``Real
+  let coordinates ← (Array.replicate dimension ()).mapM fun _ => mkFreshExprMVar real
+  withLocalDeclsDND (Array.replicate dimension (`coordinate, real)) fun placeholders => do
+    let template ← withLocalDeclD `input inputType fun input => do
+      let template ← Meta.transform (mkApp function input) (pre := fun original => do
+        let expression ← structural original
+        if expression.getAppFn == input then
+          unless expression.getAppNumArgs == 1 do
+            throwError "unsupported coordinate occurrence in atom template"
+          let value ← mkAppM ``Fin.val #[expression.getAppArgs[0]!]
+          let some index ← getNatValue? (← whnf value)
+            | throwError "atom coordinate indices must be literal"
+          let some placeholder := placeholders[index]?
+            | throwError "atom coordinate index is out of bounds"
+          return .done placeholder
+        if expression != original then return .visit expression
+        return .continue)
+      if ← Expr.depends input template then
+        throwError "the atom mixes whole-input and coordinate templates"
+      return template
+    let mut values : FVarIdMap Expr := {}
+    for placeholder in placeholders, coordinate in coordinates do
+      values := values.insert placeholder.fvarId! coordinate
+    matchValue reduceSource { values } template body
   let mut argument ← mkAppOptM ``Matrix.vecEmpty #[some (mkConst ``Real)]
   for coordinate in coordinates.reverse do
     argument ← mkAppM ``Matrix.vecCons #[coordinate, argument]
-  return (template, argument)
+  return argument
 
 private def solveParameter (point argument : Expr) (prove? : Prove) : MetaM Unit := do
   let argument ← instantiateMVars argument
@@ -180,13 +200,16 @@ private def attempt (original point body : Expr) (prove? : Prove)
   let (parameters, _, type) ← forallMetaTelescopeReducing (← inferType original)
   let atom := mkAppN original parameters
   let (inputType, _, _, function) ← Registry.atom type
-  let (template, argument) ← if coordinates then
-      coordinateTemplate function inputType maxCoordinates chargeCoordinates
+  -- Source occurrences first constrain fixed data and operation instances.
+  let argument ← if coordinates then
+      matchCoordinates function inputType body maxCoordinates reduceSource chargeCoordinates
     else do
       let argument ← mkFreshExprMVar inputType
-      pure (mkApp function argument, argument)
-  -- Source occurrences first constrain fixed data and operation instances.
-  matchValue reduceSource (if coordinates then none else some argument) template body
+      withLocalDeclD `input inputType fun placeholder => do
+        let values := ({} : FVarIdMap Expr).insert placeholder.fvarId! argument
+        matchValue reduceSource { values, wholeInput? := some placeholder }
+          (mkApp function placeholder) body
+      pure argument
   for parameter in parameters do solveParameter point parameter prove?
   let atom ← instantiateMVars atom
   let argument ← instantiateMVars argument
@@ -230,8 +253,7 @@ templates allocate at most `maxCoordinates` input holes. Source normalization us
 `reduceSource`; captured operands retain their original syntax. The optional
 `chargeCoordinates` enforces the caller's remaining budget before allocation. -/
 def certificate (atom point body : Expr) (prove? : Prove) (maxCoordinates : Nat := 4096)
-    (reduceSource : Expr → MetaM Expr := fun expression =>
-      Morew.Elab.Rewrite.Registry.structural expression)
+    (reduceSource : Expr → MetaM Expr := Reduction.structural)
     (chargeCoordinates : Nat → MetaM Bool := fun _ => pure true) :
     MetaM (Except Expr.Error Application) :=
   checked (do
@@ -245,8 +267,7 @@ Coordinate templates allocate at most `maxCoordinates` input holes. Source norma
 uses `reduceSource`; captured operands retain their original syntax. The optional
 `chargeCoordinates` enforces the caller's remaining budget before allocation. -/
 def declaration (name : Name) (point body : Expr) (prove? : Prove) (maxCoordinates : Nat := 4096)
-    (reduceSource : Expr → MetaM Expr := fun expression =>
-      Morew.Elab.Rewrite.Registry.structural expression)
+    (reduceSource : Expr → MetaM Expr := Reduction.structural)
     (chargeCoordinates : Nat → MetaM Bool := fun _ => pure true) :
     MetaM (Except Expr.Error Application) :=
   checked (mkConstWithFreshMVarLevels name) point body prove? maxCoordinates reduceSource chargeCoordinates

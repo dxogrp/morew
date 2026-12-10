@@ -141,6 +141,7 @@ run_elab do
   discard <| checkCandidates (← `(Real.exp (1 : ℝ) + 2)) #[]
   discard <| checkCandidates (← `(Real.log (1 + Real.exp (2 : ℝ))))
     #[``Atoms.log, ``Atoms.softplusNative]
+  discard <| checkCandidates (← `((![Real.exp (1 : ℝ), 0] : Fin 2 → ℝ) 0)) #[``Atoms.exp]
   discard <| checkCandidates (← `((![Real.exp (1 : ℝ), 0] : Fin 2 → ℝ) 0 + 2)) #[]
   discard <| checkCandidates (← `(
     (![0, (1 : ℝ) * Real.log (1 / 2) - 1] : Fin 2 → ℝ) 1 + 2))
@@ -150,13 +151,16 @@ run_elab do
   discard <| checkCandidates (← `(((let a := (1 : ℝ) * Real.log (1 / 2); a) - 1) + 2))
     #[``Atoms.klDivNative]
 
+private def identityModel : Morew.Problem ℝ ℝ := ⟨fun x => x, fun _ => True⟩
+
 -- Unrelated additions leave the search allowance for the ordinary sum rule.
 run_elab do
   for term in #[← `(fun x : ℝ => x), ← `(fun _ : ℝ => (1 : ℝ)),
       ← `(fun x : ℝ => max x 1), ← `(fun x : ℝ => |x|), ← `(fun x : ℝ => x ^ 2 - 1),
       ← `(fun x : ℝ => (![x, 0] : Fin 2 → ℝ) 0),
       ← `(fun x : ℝ => (x, true).1),
-      ← `(fun x : ℝ => (let a := x; a))] do
+      ← `(fun x : ℝ => (let a := x; a)),
+      ← `(fun x : ℝ => identityModel.objective x)] do
     let prefixFn ← elaborateUnchecked term
     let source ← withLocalDeclD `x (mkConst ``Real) fun x => do
       let left := prefixFn.beta #[x]
@@ -175,14 +179,18 @@ run_elab do
   MorewTest.DCP.Check.check source domain .convex true
     (some { maxExpansionDepth := 0, maxSearchSteps := 32 })
 
--- A repeated input can retain a literal coordinate selection in the source.
+-- Repeated inputs accept definitionally equal operands in either order.
 run_elab do
   let domain ← elaborateUnchecked (← `(Set.Ici (0 : ℝ)))
   let convexity ← elaborateUnchecked (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ)))
   for term in #[← `(fun x : ℝ =>
       (![x, 0] : Fin 2 → ℝ) 0 * Real.log ((![x, 0] : Fin 2 → ℝ) 0 / 1)),
+      ← `(fun x : ℝ => (![x, 0] : Fin 2 → ℝ) 0 * Real.log (x / 1)),
+      ← `(fun x : ℝ => x * Real.log ((![x, 0] : Fin 2 → ℝ) 0 / 1)),
       ← `(fun x : ℝ => (![x, 0] : Fin 2 → ℝ) 0 *
-        Real.log ((![x, 0] : Fin 2 → ℝ) 0 / 1) - (![x, 0] : Fin 2 → ℝ) 0 + 1)] do
+        Real.log ((![x, 0] : Fin 2 → ℝ) 0 / 1) - (![x, 0] : Fin 2 → ℝ) 0 + 1),
+      ← `(fun x : ℝ => (![x, 0] : Fin 2 → ℝ) 0 * Real.log (x / 1) - x + 1),
+      ← `(fun x : ℝ => x * Real.log ((![x, 0] : Fin 2 → ℝ) 0 / 1) - (![x, 0] : Fin 2 → ℝ) 0 + 1)] do
     let source ← elaborateUnchecked term
     MorewTest.DCP.Check.check source { domain, convexity } .convex true
       (some { maxExpansionDepth := 0 })
