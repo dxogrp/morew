@@ -613,7 +613,7 @@ run_elab do
   let convexity ← `(convex_Ici (𝕜 := ℝ) (0 : ℝ))
   -- The named registered atom works at zero without exposing the unsupported body.
   onWithoutExpansion (← `(fun x : ℝ => boundaryEntropy x)) domain convexity .concave
-  onWithoutExpansion (← `(fun x : ℝ => Real.negMulLog x)) domain convexity .concave false
+  onWithoutExpansion (← `(fun x : ℝ => Real.negMulLog x)) domain convexity .concave
   -- Explicit selection must reject the narrower domain, even though automatic selection succeeds.
   onWithoutExpansion (← `(fun x : ℝ => boundaryEntropy x)) domain convexity .concave false
     (some (.declaration ``boundaryEntropyPositive))

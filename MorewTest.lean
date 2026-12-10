@@ -70,6 +70,7 @@ public import MorewTest.DCP.Constraints
 public import MorewTest.DCP.Custom
 public import MorewTest.DCP.Evidence
 public import MorewTest.DCP.Expressions
+public import MorewTest.DCP.ExtendedAtoms
 public import MorewTest.DCP.Form
 public import MorewTest.DCP.Registry
 public import MorewTest.DCP.Registry.Source

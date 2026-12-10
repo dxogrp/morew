@@ -29,7 +29,7 @@ private meta def selected (expected : Array Name) : TermElabM Unit := do
   selectedFor (← `(shiftedExp 1 2)) expected
 
 private meta def selectedAdd (expected : Array Name) : TermElabM Unit := do
-  selectedFor (← `((1 : ℝ) + 2)) expected
+  selectedFor (← `((1 : ℝ) + 2)) (#[``Morew.DCP.Atoms.klDivNative] ++ expected)
 
 run_elab do
   selected #[``shifted]
@@ -135,6 +135,14 @@ run_elab do
   let varying ← checkCandidates (← `(flatAtomFunction 1)) #[``parameterCurvature]
   unless varying[0]!.curvature?.isNone do
     throwError "the registry fixed a parameter-dependent curvature"
+
+-- Candidate discovery rejects stable mismatches and leaves projected operands to the matcher.
+run_elab do
+  discard <| checkCandidates (← `(Real.exp (1 : ℝ) + 2)) #[]
+  discard <| checkCandidates (← `(Real.log (1 + Real.exp (2 : ℝ))))
+    #[``Atoms.log, ``Atoms.softplusNative]
+  discard <| checkCandidates (← `((![Real.exp (1 : ℝ), 0] : Fin 2 → ℝ) 0 + 2))
+    #[``Atoms.klDivNative]
 
 private def budgetProbe (x : ℝ) : ℝ := x
 
@@ -259,6 +267,12 @@ private meta def checkMatch (source expectedArgument : TSyntax `term) (name : Na
 
 private def squareExponent : Nat := 2
 
+private def repeatedCoordinateTotal :
+    Atom Set.univ .affine (fun x : Fin 2 → ℝ => ∑ i, ∑ _j : Fin 2, x i) where
+  sound := Curvature.Holds.sum .affine Finset.univ convex_univ (fun i _ =>
+    Curvature.Holds.sum .affine Finset.univ convex_univ (fun _ _ =>
+      Curvature.Holds.affineMap (AffineMap.proj i : (Fin 2 → ℝ) →ᵃ[ℝ] ℝ) convex_univ))
+
 run_elab do
   checkMatch (← `(fun x : ℝ => shiftedExp 2 (x + 1)))
     (← `(fun x : ℝ => x + 1)) ``shifted
@@ -288,6 +302,11 @@ run_elab do
     (← `(fun x : ℝ => x)) ``longArityTwo
   checkMatch (← `(fun x : ℝ => max (x ^ 2) (Real.exp x)))
     (← `(fun x : ℝ => ![x ^ 2, Real.exp x])) ``Morew.DCP.Atoms.maximum
+  checkMatch (← `(fun x : Fin 2 → ℝ => ∑ i, ∑ _j : Fin 2, (x i) ^ 2))
+    (← `(fun (x : Fin 2 → ℝ) (i : Fin 2) => (x i) ^ 2)) ``repeatedCoordinateTotal
+  -- The captured coordinate expression cannot refer to the other bound index.
+  checkMatch (← `(fun x : Fin 2 → ℝ => ∑ _i : Fin 2, ∑ j : Fin 2, (x j) ^ 2))
+    (← `(fun (x : Fin 2 → ℝ) (i : Fin 2) => (x i) ^ 2)) ``repeatedCoordinateTotal false
   checkMatch (← `(fun x : ℝ =>
     letI : HPow ℝ ℕ ℝ := ⟨fun _ _ => 0⟩
     x ^ (2 : ℕ))) (← `(fun x : ℝ => x)) ``Morew.DCP.Atoms.square false

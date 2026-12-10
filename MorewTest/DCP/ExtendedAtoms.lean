@@ -1,0 +1,89 @@
+/-
+Copyright 2026 Hao Zhu
+SPDX-License-Identifier: Apache-2.0
+-/
+
+module
+
+import Morew.DCP
+import MorewTest.DCP.CheckSupport
+
+/-! Curvature, domain, and composition regressions for the extended scalar and quadratic atoms. -/
+
+namespace MorewTest.DCP.ExtendedAtoms
+
+open Lean Lean.Meta Lean.Elab.Term
+open Matrix Morew Morew.DCP MorewTest.DCP.Check
+
+private meta def checkNative (term : TSyntax `term) (curvature : Curvature)
+    (parameters : Nat := 0) : TermElabM Unit := do
+  let expression ← MorewTest.Affine.elaborate term
+  lambdaBoundedTelescope expression parameters fun _ source => do
+    check source (← univDomain source) curvature true (some { maxExpansionDepth := 0 })
+
+run_elab do
+  assertDCP (← `(fun x : ℝ => Fn.huber 0 x)) .convex
+  assertDCP (← `(fun (M : ℝ) (_hM : 0 ≤ M) (x : ℝ) => Fn.huber M (x ^ 2))) .convex 2
+  assertDCP (← `(fun (M : ℝ) (_hM : 0 ≤ M) (x : ℝ) => Fn.huber M (-(x ^ 2)))) .convex 2
+  assertDCP (← `(fun x : ℝ => Real.cosh x)) .convex
+  assertDCP (← `(fun x : ℝ => Real.cosh (-(Real.exp x)))) .convex
+  assertDCP (← `(fun x : ℝ => (Fn.softplus (x ^ 2)) ^ 2)) .convex
+  checkNative (← `(fun x : ℝ => Real.cosh (Real.log (1 + Real.exp (x ^ 2))))) .convex
+  assertRejected (← `(fun x : ℝ => Fn.huber (-1) x)) .convex
+  assertRejected (← `(fun x : ℝ => Fn.huber (x ^ 2) x)) .convex
+  assertRejected (← `(fun (M : ℝ) (x : ℝ) => Fn.huber M x)) .convex 1
+
+run_elab do
+  assertDCP (← `(fun x : Fin 2 → ℝ => Fn.logSumExp x)) .convex
+  assertDCP (← `(fun (n : ℕ) (_hn : 0 < n) (x : Fin n → ℝ) =>
+    Fn.logSumExp (fun i => (x i) ^ 2))) .convex 2
+  checkNative (← `(fun (n : ℕ) (_hn : 0 < n) (x : Fin n → ℝ) =>
+    Real.log (∑ i, Real.exp ((x i) ^ 2)))) .convex 2
+  assertRejected (← `(fun (n : ℕ) (x : Fin n → ℝ) => Fn.logSumExp x)) .convex 1
+  assertRejected (← `(fun (n : ℕ) (x : Fin n → ℝ) =>
+    Real.log (∑ i, Real.exp (x i)))) .convex 1
+  assertRejected (← `(fun x : Fin 0 → ℝ => Fn.logSumExp x)) .convex
+  assertRejected (← `(fun x : Fin 2 → ℝ =>
+    Real.log (∑ i ∈ ({0} : Finset (Fin 2)), Real.exp (x i)))) .convex
+
+run_elab do
+  let domain ← MorewTest.Affine.elaborate (← `(Set.Ici (0 : ℝ)))
+  let convexity ← MorewTest.Affine.elaborate (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ)))
+  let config := some { maxExpansionDepth := 0 }
+  for term in #[← `(fun x : ℝ => Fn.entr x), ← `(fun x : ℝ => Real.negMulLog x)] do
+    let source ← MorewTest.Affine.elaborate term
+    check source { domain, convexity } .concave true config
+  for term in #[
+      ← `(fun x : ℝ => Fn.relEntr x (Real.sqrt (x + 1))),
+      ← `(fun x : ℝ => x * Real.log (x / Real.sqrt (x + 1))),
+      ← `(fun x : ℝ => (Fn.klDiv x (x + 1)) ^ 2),
+      ← `(fun x : ℝ => (x * Real.log (x / (x + 1)) - x + (x + 1)) ^ 2)] do
+    let source ← MorewTest.Affine.elaborate term
+    check source { domain, convexity } .convex true config
+  for term in #[← `(fun x : ℝ => Fn.relEntr x x), ← `(fun x : ℝ => Fn.klDiv x x)] do
+    let source ← MorewTest.Affine.elaborate term
+    check source { domain, convexity } .convex false config
+  assertRejected (← `(fun x : ℝ => Fn.entr x)) .concave
+
+run_elab do
+  assertDCP (← `(fun (n : ℕ) (Q : Matrix (Fin n) (Fin n) ℝ) (_hQ : Q.PosSemidef)
+    (x : Fin n → ℝ) => (Fn.quadForm x Q) ^ 2)) .convex 3
+  checkNative (← `(fun (n : ℕ) (Q : Matrix (Fin n) (Fin n) ℝ) (_hQ : Q.PosSemidef)
+    (x : Fin n → ℝ) => (x + 1) ⬝ᵥ (Q *ᵥ (x + 1)))) .convex 3
+  assertDCP (← `(fun (n : ℕ) (Q : Matrix (Fin n) (Fin n) ℝ) (_hQ : (-Q).PosSemidef)
+    (x : Fin n → ℝ) => Fn.quadForm x Q)) .concave 3
+  assertDCP (← `(fun (n : ℕ) (Q : Matrix (Fin n) (Fin n) ℝ) (_hQ : (-Q).PosSemidef)
+    (x : Fin n → ℝ) => (Fn.quadForm x Q) ^ 2)) .convex 3
+  checkNative (← `(fun (n : ℕ) (Q : Matrix (Fin n) (Fin n) ℝ) (_hQ : Q.PosSemidef)
+    (x : Fin n → ℝ) => x ⬝ᵥ ((-Q) *ᵥ x))) .concave 3
+  assertDCP (← `(fun (n : ℕ) (x : Fin n → ℝ) => Fn.quadForm x 0)) .convex 1
+  assertDCP (← `(fun (Q : Matrix (Fin 0) (Fin 0) ℝ) (x : Fin 0 → ℝ) =>
+    Fn.quadForm x Q)) .concave 1
+  assertRejected (← `(fun (Q : Matrix (Fin 2) (Fin 2) ℝ) (x : Fin 2 → ℝ) =>
+    Fn.quadForm x Q)) .convex 1
+  assertRejected (← `(fun x : Fin 2 → ℝ => Fn.quadForm x (Matrix.diagonal x))) .convex
+  for curvature in #[Curvature.convex, .concave] do
+    assertRejected (← `(fun x : Fin 2 → ℝ =>
+      Fn.quadForm x (Matrix.diagonal ![(1 : ℝ), -1]))) curvature
+
+end MorewTest.DCP.ExtendedAtoms

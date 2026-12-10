@@ -204,5 +204,43 @@ reformulation certifiedParameterized : (parameterized predicate offset) := by
 
 end
 
+def lossMinimum :=
+  problem (x y : ℝ)
+    minimize Fn.huber 1 x + (Fn.klDiv x y) ^ 2
+    subject to
+      nonnegative : 0 ≤ x
+      positive : 0 < y
+      budget : Fn.softplus x ≤ y
+
+reformulation certifiedLoss : lossMinimum := by dcp
+
+example : certifiedLoss.dcpForm.data.toProblem = lossMinimum :=
+  certifiedLoss.dcpForm.represents
+
+example : ConvexOn ℝ {p | lossMinimum.feasible p} lossMinimum.objective :=
+  certifiedLoss.dcpForm.obj_convexOn_feasible rfl
+
+def entropyMaximum :=
+  problem (x : ℝ)
+    maximize Fn.entr x
+    subject to
+      nonnegative : 0 ≤ x
+      minimumEntropy : -1 ≤ Real.negMulLog x
+
+reformulation certifiedEntropy : entropyMaximum := by dcp
+
+example : certifiedEntropy.dcpForm.data.toProblem = entropyMaximum :=
+  certifiedEntropy.dcpForm.represents
+
+example : ConcaveOn (β := ℝ) ℝ {x | entropyMaximum.feasible x} entropyMaximum.objective :=
+  certifiedEntropy.dcpForm.obj_concaveOn_feasible rfl
+
+example : (0 : ℝ) ∈ certifiedEntropy.dcpForm.data.domain := by
+  apply certifiedEntropy.dcpForm.data.feasible_mem_domain
+  change certifiedEntropy.dcpForm.data.toProblem.feasible 0
+  rw [certifiedEntropy.dcpForm.represents]
+  change 0 ≤ (0 : ℝ) ∧ -1 ≤ Real.negMulLog 0
+  simp
+
 end
 end MorewTest.Reformulation.TerminalDCP
