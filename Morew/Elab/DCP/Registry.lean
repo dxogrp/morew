@@ -214,9 +214,11 @@ def candidates (body : Expr) : MetaM (Array Name) := do
   return (← entriesForHead body).map (·.declaration)
 
 /-- Discover entries for a reduced source application. Use the caller's matching view
-to exclude fixed operand mismatches before charging for typed matching. -/
+to exclude fixed operand mismatches before charging for typed matching. Enable
+`cacheReductions` for a deterministic structural reduction of complete operands. -/
 def candidateEntries (body : Expr) (reduceSource : Expr → MetaM Expr :=
-    fun expression => Reduction.structural expression (Core.checkSystem "DCP operand discovery")) :
+    fun expression => Reduction.structural expression (Core.checkSystem "DCP operand discovery"))
+    (cacheReductions : Bool := false) :
     MetaM (Array Entry) := do
   let body ← Reduction.structural body
   let arguments := body.getAppArgs
@@ -225,8 +227,19 @@ def candidateEntries (body : Expr) (reduceSource : Expr → MetaM Expr :=
     (entry.natLiterals.all fun (position, expected) =>
       (arguments[position]?.bind natLiteral?).all (· == expected))
   unless candidates.any (fun entry => !entry.operandHeads.isEmpty) do return candidates
-  probeOperands (candidates.filterM fun entry => do
-    Core.checkSystem "DCP operand discovery"
-    return !(← entry.operandHeads.anyM (operandHeadMismatch reduceSource arguments))) candidates
+  probeOperands (do
+    let reduceSource ← if cacheReductions && candidates.size > 1 then do
+      let cache ← IO.mkRef ({} : ExprMap Expr)
+      pure fun operand => do
+        if let some reduced := (← cache.get)[operand]? then return reduced
+        let reduced ← reduceSource operand
+        unless operand.hasLooseBVars || reduced.hasLooseBVars do
+          unless (← Expr.hasUnresolvedStrict operand) || (← Expr.hasUnresolvedStrict reduced) do
+            cache.modify (·.insert operand reduced)
+        return reduced
+    else pure reduceSource
+    candidates.filterM fun entry => do
+      Core.checkSystem "DCP operand discovery"
+      return !(← entry.operandHeads.anyM (operandHeadMismatch reduceSource arguments))) candidates
 
 end Morew.Elab.DCP.Registry

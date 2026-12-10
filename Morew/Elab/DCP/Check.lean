@@ -94,6 +94,7 @@ where
         let certificate ← mkAppM ``Morew.DCP.Derivation.const #[ctx.domain.convexity, body]
         return { derivation := ← finish ctx point body certificate required, directlyAffine := true }
       let candidates ← Registry.candidateEntries body (ctx.reduction.probe point)
+        (cacheReductions := true)
       let mut pending : Array DeferredAtom := candidates.map fun entry => { entry }
       let mut retryNative := true
       for allowConstantInputs in phases do

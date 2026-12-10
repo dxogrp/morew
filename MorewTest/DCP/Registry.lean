@@ -387,6 +387,26 @@ run_elab do
     unless bounded.any (·.declaration == declaration) do
       throwError "an exhausted operand probe pruned a candidate"
 
+-- Sharing a stable operand reduction preserves candidate selection.
+run_elab do
+  withoutModifyingState do
+    for (declaration, name) in #[(`sumOperand, ``HAdd.hAdd), (`differenceOperand, ``HSub.hSub)] do
+      Registry.extension.add {
+        declaration
+        head := ``Real.exp
+        arity? := some 1
+        operandHeads := #[{ position := 0, name, operands := #[] }] }
+    let identity ← elaborateUnchecked (← `(fun x : ℝ => x))
+    let argument ← elaborateUnchecked (← `((1 : ℝ) + 2))
+    let source := mkApp (Lean.mkConst ``Real.exp) (mkApp identity argument)
+    let calls ← IO.mkRef (0 : Nat)
+    let cached ← Registry.candidateEntries source (fun operand => do
+      calls.modify (· + 1)
+      Morew.Elab.DCP.Reduction.structural operand) (cacheReductions := true)
+    let ordinary ← Registry.candidateEntries source
+    unless cached == ordinary && (← calls.get) == 1 do
+      throwError "shared operand reduction changed registry discovery"
+
 private def repeatedCoordinateTotal :
     Atom Set.univ .affine (fun x : Fin 2 → ℝ => ∑ i, ∑ _j : Fin 2, x i) where
   sound := Curvature.Holds.sum .affine Finset.univ convex_univ (fun i _ =>
