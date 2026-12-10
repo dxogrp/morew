@@ -473,6 +473,8 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 private structure Nonnegative (x : ℝ) where
   proof : 0 ≤ x
 
+private opaque closedSignal : ℕ → ℝ := fun _ => 1
+
 -- A caller can supply a direct premise for an elementary rule.
 run_cmd Lean.Elab.Command.liftTermElabM do
   let statement ← MorewTest.Affine.elaborate (← `(
@@ -582,6 +584,24 @@ run_cmd Lean.Elab.Command.liftTermElabM do
       use range
     unless (← calls.get) == 1 do
       throwError "the quantified range provider was not called exactly once"
+
+-- A closed indexed function application can also anchor an offered range.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (y : ℝ) (_ : 0 ≤ y) (_ : PLift (∀ k, 1 ≤ closedSignal k)) =>
+      0 < closedSignal 0 + y))
+  lambdaTelescope statement fun parameters goal => do
+    let range ← mkProjection parameters[2]! `down
+    checkRangeEvidence goal (fun _ _ use => use range)
+
+-- One anchor can ground different comparisons at the two endpoints of a range.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (x : ℕ → ℕ → ℝ) (i j : ℕ) (_ : 1 ≤ x j i)
+      (_ : PLift (∀ k l, x k l ≤ x l k)) => 0 < x i j))
+  lambdaTelescope statement fun parameters goal => do
+    let range ← mkProjection parameters[4]! `down
+    checkRangeEvidence goal (fun _ _ use => use range)
 
 -- A range can discharge the goal without another comparison, but cannot export
 -- a proof depending on a hypothesis introduced only inside its callback.

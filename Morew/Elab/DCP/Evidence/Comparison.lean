@@ -256,7 +256,8 @@ def arithmeticApplication? (term : Expr) : Option (Name × Array Expr) := do
   let count := if head == ``Neg.neg then 1 else 2
   return (head, args.extract (arity - count) arity)
 
-private def isNumeralCast (term : Expr) : Bool :=
+/-- Recognize scalar casts with a closed argument. -/
+def isNumeralCast (term : Expr) : Bool :=
   if term.getAppNumArgs != 3 then false else
     let head := term.getAppFn
     let value := term.appArg!

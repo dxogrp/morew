@@ -374,15 +374,25 @@ private def tryLinearBeforeSignRules (goal : Expr) : MetaM Bool := do
     function.isConstOf ``HAdd.hAdd || function.isConstOf ``HSub.hSub ||
     (function.isConstOf ``Real.sqrt && sign == .positive)
 
+-- Closed applications can supply an index for an offered range. Arithmetic
+-- endpoints can supply several indices through their operands.
+private partial def hasClosedRangeAnchor (term : Expr) : Bool :=
+  if let some (_, operands) := arithmeticApplication? term then
+    operands.any hasClosedRangeAnchor
+  else
+    term.isProj || (term.isApp && !term.isAppOfArity ``OfNat.ofNat 3 && !isNumeralCast term)
+
 -- Keep projections and function applications intact as arithmetic terms.
 private def comparisonTerms (comparison : Expr) (seen : ExprSet := {})
-    (opaqueNonlinear : Bool := false) : MetaM (Array Expr) := do
+    (opaqueNonlinear : Bool := false) (closedRangeAnchors : Bool := false) :
+    MetaM (Array Expr) := do
   let mut pending := (comparisonEndpoints comparison).toList
   let mut visited := seen
   let mut terms := #[]
   while let value :: rest := pending do
     pending := rest
-    if !(value.hasFVar || value.hasMVar) || visited.contains value then continue
+    let openTerm := value.hasFVar || value.hasMVar
+    if !(openTerm || closedRangeAnchors) || visited.contains value then continue
     visited := visited.insert value
     Core.checkSystem "DCP comparison terms"
     if let some (head, operands) := arithmeticApplication? value then
@@ -396,15 +406,19 @@ private def comparisonTerms (comparison : Expr) (seen : ExprSet := {})
         continue
     let term ← if opaqueNonlinear then Expr.reduceStructure value (preserveLets := true)
       else pure value
-    terms := terms.push term
+    if openTerm || hasClosedRangeAnchor term then
+      terms := terms.push term
   return terms
 
-private def comparisonTargets (comparisons : Array Expr) : MetaM (Array Expr) := do
+private def comparisonTargets (comparisons : Array Expr) (closedRangeAnchors : Bool := false) :
+    MetaM (Array Expr) := do
   let mut seen : ExprSet := {}
   let mut targets := #[]
   for comparison in comparisons do
-    let endpoints := (comparisonEndpoints comparison).filter (·.hasFVar)
+    let endpoints := (comparisonEndpoints comparison).filter fun term =>
+      term.hasFVar || (closedRangeAnchors && hasClosedRangeAnchor term)
     let terms ← comparisonTerms comparison (opaqueNonlinear := true)
+      (closedRangeAnchors := closedRangeAnchors)
     for term in endpoints ++ terms do
       unless seen.contains term do
         seen := seen.insert term
@@ -838,7 +852,7 @@ private partial def linearWithRanges (goal : Expr) (linear : LinearFacts)
   if !(← withinDepth depth) || !(← spend) then return none
   let connected ← focusedComparisons goal linear.proofs
   let sources := #[goal] ++ (← connected.mapM fun proof => do inferType proof)
-  let anchors := (← comparisonTargets sources).map fun target => #[target]
+  let anchors ← comparisonTargets sources (closedRangeAnchors := true)
   let caller ← getLCtx
   let environment ← getEnv
   let collected ← IO.mkRef linear
@@ -850,25 +864,26 @@ private partial def linearWithRanges (goal : Expr) (linear : LinearFacts)
         unless (← isProp type) && (← Morew.Elab.Evidence.complete fact) do return none
         if linear.sourceTypes.contains type || linear.byType.contains type then return none
         let templates ← linearTemplates fact
-        let mut retained ← collected.get
-        let mut prepared := retained
+        let prepared ← IO.mkRef (← collected.get)
+        let accept (proof : Expr) : SearchM (Option Expr) := do
+          unless (collectFVars {} proof).fvarIds.all caller.contains do return none
+          let facts ← (← prepared.get).add proof
+          prepared.set facts
+          if proof.getUsedConstants.all environment.contains then
+            collected.set (← (← collected.get).add proof)
+          return facts.byType[goal]?
+        let known : SearchM (ExprMap Expr) := return (← prepared.get).byType
         for template in templates do
-          for targets in (if template.arity == 0 then #[#[]] else anchors) do
-            if (← get).exhausted then break
-            -- Open the template independently at each original target.
-            let fact ← template.openFact
-            let proof? ← if template.arity == 0 then
-                completeLinearFact fact #[] prepared.byType depth
-              else matchLinearFact targets fact prepared.byType depth (some linear.indexInScope)
-            let some proof := proof? | continue
-            unless (collectFVars {} proof).fvarIds.all caller.contains do continue
-            prepared ← prepared.add proof
-            if proof.getUsedConstants.all environment.contains then
-              retained ← retained.add proof
-            if let some proof := prepared.byType[goal]? then
-              collected.set retained
-              return some proof
-        let (result, checked) ← tryFocusedLinearFacts goal prepared
+          if (← get).exhausted then break
+          let fact ← template.openFact
+          let result ← if template.arity == 0 then do
+              let some proof ← completeLinearFact fact #[] (← known) depth | pure none
+              accept proof
+            else
+              matchLinearFact anchors fact known depth (some linear.indexInScope) (accept := accept)
+          if result.isSome then return result
+        let retained ← collected.get
+        let (result, checked) ← tryFocusedLinearFacts goal (← prepared.get)
         collected.set (if retained.proofs == checked.proofs then checked else retained)
         return result)
   if result.isSome then return result
@@ -947,7 +962,7 @@ private partial def specializeLocalComparisons (goal : Expr) (initialTargets : A
         for template in templates do
           if (← get).exhausted then break
           if let some comparison ← attemptProof none do
-              matchLinearFact #[target] (← template.openFact) linear.byType depth
+              matchLinearFact #[target] (← template.openFact) (pure linear.byType) depth
                 (some linear.indexInScope) (endpointsOnly := !followLinks) then
             linear ← linear.add comparison
             if structural then
@@ -1390,36 +1405,39 @@ private partial def rule (goal : Expr) (name : Name) (values : Array Expr)
       fact := fact.apply argument
     return none
 
--- Match an endpoint, then discharge the source fact's actual premises. The
--- resulting proof can be used along with any other linear facts in this scope.
+-- Match a typed term, then discharge the source fact's actual premises. Accept
+-- each complete proof until the consumer has its answer or the matches are exhausted.
 private partial def matchLinearFact (targets : Array Expr) (fact : ScopedFact)
-    (known : ExprMap Expr) (depth : Nat) (inScope? : Option (Expr → Bool) := none)
-    (endpointsOnly : Bool := false) :
+    (known : SearchM (ExprMap Expr)) (depth : Nat) (inScope? : Option (Expr → Bool) := none)
+    (endpointsOnly : Bool := false)
+    (accept : Expr → SearchM (Option Expr) := fun proof => pure (some proof)) :
     SearchM (Option Expr) := do
   let localContext ← getLCtx
   let inScope? := inScope?.map fun inScope (argument : Expr) =>
     inScope argument || (argument.isFVar &&
       (localContext.find? argument.fvarId!).any (!·.isImplementationDetail))
   let comparison ← inferType fact.proof
-  if known.contains comparison then return none
+  if (← known).contains comparison then return none
   let endpoints := comparisonEndpoints comparison
   let matchTerms (terms : Array Expr) : SearchM (Option Expr) := do
     for target in targets do
       for term in terms do
         unless ← spend do return none
         if endpointsOnly && target.getAppFn.constName? != term.getAppFn.constName? then continue
-        if let some proof ← attemptProof none do
+        let proof? ← attemptProof none <| controlAt MetaM fun run =>
+          withoutModifyingMCtx <| run do
             unless ← withReducible (isDefEq target term) do return none
             if let some inScope := inScope? then
               let grounded ← fact.pending.allM fun parameter => do
                 let parameter ← instantiateMVars parameter
                 pure (parameter.hasMVar || inScope parameter)
               unless grounded do return none
-            completeLinearFact fact #[] known depth inScope? then
-          return some proof
+            completeLinearFact fact #[] (← known) depth inScope?
+        if let some proof := proof? then
+          if let some result ← accept proof then return some result
     return none
   if let some proof ← matchTerms endpoints then return some proof
-  if endpointsOnly then return none
+  if endpointsOnly || (← get).exhausted then return none
   let terms ← comparisonTerms comparison (opaqueNonlinear := true)
   matchTerms (terms.filter (!endpoints.contains ·))
 
