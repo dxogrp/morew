@@ -142,6 +142,26 @@ meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr := #[])
 meta def proveEvidence? (ctx : Context) (goal : Expr) : MetaM (Option Expr) :=
   return (← proveEvidence ctx goal).toOption
 
+-- Leave most of the caller's allowance for ordinary evidence search.
+private meta def exactRange? (goal : Expr) (ranges : OutputRanges) : MetaM (Option Expr) := do
+  let context ← readThe Core.Context
+  let elapsed := (← IO.getNumHeartbeats) - context.initHeartbeats
+  let allowance := if context.maxHeartbeats == 0 then 500_000
+    else min 500_000 ((context.maxHeartbeats - elapsed) / 8)
+  if allowance == 0 then return none
+  let result ← State.withIsolatedMVars <| tryCatchRuntimeEx
+    (withTheReader Core.Context (fun context => { context with maxHeartbeats := elapsed + allowance }) do
+      let some proof ← ranges.first? | return .error ()
+      unless ← isDefEq (← inferType proof) goal do return .error ()
+      let proof ← instantiateMVars proof
+      unless ← Morew.Elab.Evidence.complete proof do return .error ()
+      checkWithKernel proof
+      return .ok proof)
+    fun exception => do
+      if exception.isMaxHeartbeat then Core.checkMaxHeartbeats "DCP exact range evidence"
+      return .error ()
+  return result.toOption
+
 private meta def mapsTo (ctx : Context) (source argument target : Expr)
     (ranges : OutputRanges := none) : CheckM Expr := do
   if target.isAppOf ``Set.univ then
@@ -153,14 +173,7 @@ private meta def mapsTo (ctx : Context) (source argument target : Expr)
   -- Try one certified range directly before analyzing the argument's arithmetic.
   -- Charge only on success so unrelated ranges leave the ordinary search budget available.
   if ranges.isSome && (← ctx.session.remaining) > 0 then
-    let direct : Except Unit Expr ← liftM (m := MetaM) <| State.withIsolatedMVars do
-      let some proof ← ranges.first? | return .error ()
-      unless ← isDefEq (← inferType proof) goal do return .error ()
-      let proof ← instantiateMVars proof
-      unless ← Morew.Elab.Evidence.complete proof do return .error ()
-      checkWithKernel proof
-      return .ok proof
-    if let .ok proof := direct then
+    if let some proof ← exactRange? goal ranges then
       tick ctx argument .evidence
       return proof
   match ← proveEvidence ctx goal (ranges := ranges) with

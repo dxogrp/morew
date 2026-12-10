@@ -535,6 +535,23 @@ run_elab do
   check source (← univDomain source) .convex true
     (some { maxExpansionDepth := 0, maxSearchSteps := 14 })
 
+private def deferredExp (x : ℝ) : ℝ := Real.exp x
+
+private def deferredExpRanges : Nat → List (RangeFact Set.univ deferredExp)
+  | 0 => [{ target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }]
+  | n + 1 => deferredExpRanges n
+
+@[morew_dcp] private def deferredExpAtom : Atom Set.univ .convex deferredExp where
+  sound := convexOn_exp
+  ranges := deferredExpRanges 512
+
+-- An expensive optional range must leave available local domain evidence usable.
+run_elab do
+  let expression ← MorewTest.Affine.elaborate (←
+    `(fun (_h : Set.MapsTo deferredExp Set.univ (Set.Ici (0 : ℝ))) (x : ℝ) => (deferredExp x) ^ 2))
+  lambdaBoundedTelescope expression 1 fun _ source => do
+    check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
+
 -- Successful monotone composition does not retry each nested child as affine.
 run_elab do
   let source ← withLocalDeclD `x (mkConst ``Real) fun x => do
