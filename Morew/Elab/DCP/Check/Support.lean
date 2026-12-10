@@ -123,7 +123,7 @@ private meta def rangeFacts (ctx : Context) (sources : Array Expr)
   | .ok proof => return proof
   | .error error => throwError error.reason
 
--- Direct range matching can compare unrelated functions at default transparency.
+-- Leave time for arithmetic on checked ranges when direct matching tries unrelated terms.
 private meta def directRange? (action : MetaM (Option Expr)) : MetaM (Option Expr) := do
   let context ← readThe Core.Context
   let elapsed := (← IO.getNumHeartbeats) - context.initHeartbeats
@@ -144,9 +144,12 @@ meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr := #[])
   let discover := fun sources prove use => do
     if let some proof ← ranges.prove use then return some proof
     rangeFacts ctx sources prove use
-  let direct := fun goal prove use => do
-    if let some proof ← rangeFacts ctx #[goal] prove use then return some proof
-    if ranges.isSome then directRange? (ranges.prove use) else pure none
+  let direct := fun goal prove use =>
+    if ranges.isSome then
+      directRange? do
+        if let some proof ← rangeFacts ctx #[goal] prove use then return some proof
+        ranges.prove use
+    else rangeFacts ctx #[goal] prove use
   let result ← Evidence.proveWithBudget goal (charge ctx.session .evidence) facts
     ctx.session.evidence.prove? direct (some discover)
     (remaining? := some ctx.session.remaining)
