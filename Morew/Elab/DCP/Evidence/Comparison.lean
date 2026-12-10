@@ -111,13 +111,32 @@ def realComparison? (proposition : Expr) : MetaM (Option Expr) := do
 
 -- Check the result type before unfolding an index, without reducing unrelated
 -- applications in a comparison endpoint.
-private def isFiniteIndex (env : Environment) (term : Expr) : Bool := Id.run do
-  if term.isAppOfArity ``OfNat.ofNat 3 then
-    return term.getAppArgs[0]!.isAppOfArity ``Fin 1
-  let some name := term.getAppFn.constName? | return false
-  let some info := env.find? name | return false
-  return info.type.getForallBody.isAppOfArity ``Fin 1 &&
-    term.getAppNumArgs == info.type.getNumHeadForalls
+private def finiteResultType? (env : Environment) (term : Expr) : Option Expr := do
+  let type ← if term.isAppOfArity ``OfNat.ofNat 3 then
+      some term.getAppArgs[0]!
+    else do
+      let name ← term.getAppFn.constName?
+      let info ← env.find? name
+      guard (term.getAppNumArgs == info.type.getNumHeadForalls)
+      pure info.type.getForallBody
+  if type.isAppOfArity ``Fin 1 then return type
+  let name ← type.getAppFn.constName?
+  guard (getReducibilityStatusCore env name == .reducible)
+  return type
+
+private def isRealScalarMultiplication (term : Expr) : Bool :=
+  term.isAppOfArity ``HSMul.hSMul 6 &&
+    (term.getAppArgs.extract 0 3).all (·.isConstOf ``Real)
+
+-- Present the canonical real action as multiplication to arithmetic evidence.
+private def reduceRealScalarMultiplication (term : Expr) : MetaM TransformStep := do
+  let args := term.getAppArgs
+  let coefficient : Q(ℝ) := args[4]!
+  let operand : Q(ℝ) := args[5]!
+  let product := q($coefficient * $operand)
+  if ← withoutModifyingState (isDefEq term product) then
+    return .visit product
+  return .continue
 
 -- Keep the bound proof from the reduced constructor. A reconstructed index with
 -- the same type as its source is definitionally equal to that source.
@@ -125,7 +144,12 @@ private def reduceFiniteIndex (term : Expr) : MetaM TransformStep := do
   let index ← withTransparency .default (whnf term)
   unless index.isAppOfArity ``Fin.mk 3 do return .continue
   let args := index.getAppArgs
-  let value ← withTransparency .default (Meta.reduce args[1]!)
+  let value ← withTransparency .default (whnf args[1]!)
+  let reduced ← withTransparency .default (Meta.reduce value)
+  -- The original bound must still apply after reducing a symbolic computation.
+  let value ← if value == reduced then pure value else
+    withTransparency .default do
+      if ← withoutModifyingState (isDefEq value reduced) then pure reduced else pure value
   if let .proj ``Fin 0 source := value then
     let sourceType ← inferType source
     let indexType := mkApp (mkConst ``Fin) args[0]!
@@ -141,21 +165,26 @@ def comparisonTermKey (term : Expr) : Expr :=
   term.replace fun index =>
     if index.isAppOfArity ``Fin.mk 3 then some index.appFn! else none
 
-/-- Reduce fixed coordinates and normalize explicit finite indices in comparison
-endpoints, including within arithmetic operands and repeated matrix indexing. -/
+/-- Normalize fixed coordinates, finite indices, and real scalar multiplication
+in comparison endpoints, including within arithmetic operands. -/
 def reduceLinearCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
     (expression : Expr) (charge : m Bool) : m Expr := do
   let expression ← reduceCoordinates expression charge
   let hasVector := (expression.find? (·.isConstOf ``Matrix.vecCons)).isSome
   let env ← (getEnv : MetaM Environment)
-  unless hasVector || (expression.find? (isFiniteIndex env)).isSome do
+  unless hasVector || (expression.find? fun term =>
+      (finiteResultType? env term).isSome || isRealScalarMultiplication term).isSome do
     return expression
   let (result, _) ← transformWithCache expression {} (skipInstances := true) (pre := fun term => do
-    let finiteIndex := isFiniteIndex env term
-    if hasVector || finiteIndex then
+    let finiteType? := finiteResultType? env term
+    let scalarMultiplication := isRealScalarMultiplication term
+    if hasVector || finiteType?.isSome || scalarMultiplication then
       unless ← charge do return .done term
-    if finiteIndex then
-      return ← reduceFiniteIndex term
+    if let some type := finiteType? then
+      if type.isAppOfArity ``Fin 1 then return ← reduceFiniteIndex term
+      let actualType ← withReducible (whnf (← inferType term))
+      if actualType.isAppOfArity ``Fin 1 then return ← reduceFiniteIndex term
+    if scalarMultiplication then return ← reduceRealScalarMultiplication term
     if term.isAppOf ``Matrix.vecCons then
       let args := term.getAppArgs
       if args.size ≥ 5 then

@@ -105,6 +105,8 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (_ : ∀ i, 1 + ![1, 2] i ≤ x i) => 0 < x 0))
   checkEvidence (← `(fun (x : Fin 2 → Fin 2 → ℝ)
     (_ : ∀ i j, x i j = ![![1, 2], ![3, 4]] i j) => 0 < x 0 0))
+  checkEvidence (← `(fun (n : ℕ) (i : Fin n) (y : Fin n → ℝ) (z : ℝ)
+    (_ : 1 ≤ z) (_ : z ≤ y ⟨i.rev.val, i.rev.isLt⟩) => 0 < y i.rev))
 
 -- Match the coordinate in a requested comparison before exploring other indices.
 run_cmd Lean.Elab.Command.liftTermElabM do

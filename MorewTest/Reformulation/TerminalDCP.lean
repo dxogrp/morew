@@ -287,14 +287,18 @@ example : ConcaveOn (β := ℝ) ℝ {p | (nativeRelativeEntropyIndexedGuard i).f
 
 end
 
+abbrev SuccessorIndex (n : ℕ) := Fin (n + 1)
+
+def successorIndex {n : ℕ} (i : Fin n) : SuccessorIndex n := i.succ
+
 def nativeRelativeEntropyEmbeddedGuard (n : ℕ) (i : Fin n) :=
   problem (x z t : ℝ) (y : Fin (n + 1) → ℝ)
-    maximize Real.log (Real.sqrt (y i.succ))
+    maximize Real.log (Real.sqrt (y (successorIndex i)))
     subject to
       nonnegative : 0 ≤ x
       margin : 1 ≤ z
       bridge : z ≤ y ⟨Nat.succ i.val, Nat.succ_lt_succ i.isLt⟩
-      upper : t ≥ x * Real.log (x / y i.succ)
+      upper : t ≥ x * Real.log (x / y (successorIndex i))
 
 section
 variable (n : ℕ) (i : Fin n)
@@ -329,7 +333,7 @@ def entropyLossBounds (n : ℕ) :=
     minimize t
     subject to
       nonnegative : 0 ≤ x
-      positive : 0 ≤ y - 1
+      positive : 0 ≤ (2 : ℝ) • y - 1
       klBound : t ≥ ∑ i, (Fn.klDiv (x i) (y i)) ^ 2
       relativeBound : t ≥ ∑ i, Fn.relEntr (x i) (Real.sqrt (y i))
 
