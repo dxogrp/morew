@@ -66,18 +66,22 @@ private inductive ComparisonSearch where
   | disabled | direct | full
   deriving BEq
 
--- Close a comparison leaf over its scope before retaining it for specialization.
-private structure LinearTemplate where
+-- Close a proof over its scope before retaining it for specialization.
+private structure ScopedTemplate where
   proof : Expr
   arity : Nat
+
+private structure ExactProofs where
+  byType : ExprMap Expr := {}
+  byHead : ExprMap (Array ScopedTemplate) := {}
 
 -- These complete proofs and templates belong to this goal's local scope.
 private structure LinearFacts where
   proofs : Array Expr := #[]
   byType : ExprMap Expr := {}
-  exact : ExprMap Expr := {}
+  exactProofs : ExactProofs := {}
   sourceTypes : ExprSet := {}
-  families : Array (Array LinearTemplate) := #[]
+  families : Array (Array ScopedTemplate) := #[]
   indexSources : Array Expr := #[]
   localValues : Array Expr := #[]
   focusedArithmetic : Array Expr := #[]
@@ -205,13 +209,16 @@ private inductive FactMode where
   deriving BEq
 
 private partial def linearTemplates (proof : Expr) (parameters : Array Expr := #[])
-    (exact? : Option (IO.Ref (ExprMap Expr)) := none) :
-    SearchM (Array LinearTemplate) := do
+    (exactProofs? : Option (IO.Ref ExactProofs) := none) :
+    SearchM (Array ScopedTemplate) := do
   unless ← spend do return #[]
   let type ← inferType proof
+  -- Keep exact proof types when no quantified premise remains to be discharged.
   if parameters.isEmpty then
-    if let some exact := exact? then
-      exact.modify fun proofs => if proofs.contains type then proofs else proofs.insert type proof
+    if let some exactProofs := exactProofs? then
+      exactProofs.modify fun exact =>
+        if exact.byType.contains type then exact
+        else { exact with byType := exact.byType.insert type proof }
   if let some comparison ← realComparison? type then
     -- Open templates can be matched before the comparison is specialized.
     let comparison ← if parameters.isEmpty then pure comparison
@@ -219,19 +226,27 @@ private partial def linearTemplates (proof : Expr) (parameters : Array Expr := #
     let proof ← if type == comparison then pure proof
       else mkAppOptM ``id #[some comparison, some proof]
     return #[{ proof := ← mkLambdaFVars parameters proof, arity := parameters.size }]
+  if let some exactProofs := exactProofs? then
+    let head := type.consumeMData.getAppFn
+    if !parameters.isEmpty && (head.isConst || head.isFVar) then
+      let template : ScopedTemplate := {
+        proof := ← mkLambdaFVars parameters proof, arity := parameters.size }
+      exactProofs.modify fun exact =>
+        let templates := exact.byHead[head]?.getD #[]
+        { exact with byHead := exact.byHead.insert head (templates.push template) }
   if let some exposed ← exposeMembership? proof type then
-    return ← linearTemplates exposed parameters exact?
+    return ← linearTemplates exposed parameters exactProofs?
   let type ← whnf type
   if let .forallE name domain _ info := type then
     return ← withLocalDecl name info domain fun argument =>
-      linearTemplates (mkApp proof argument) (parameters.push argument)
+      linearTemplates (mkApp proof argument) (parameters.push argument) exactProofs?
   if type.isAppOfArity ``And 2 then
-    let left ← linearTemplates (← mkAppM ``And.left #[proof]) parameters exact?
-    let right ← linearTemplates (← mkAppM ``And.right #[proof]) parameters exact?
+    let left ← linearTemplates (← mkAppM ``And.left #[proof]) parameters exactProofs?
+    let right ← linearTemplates (← mkAppM ``And.right #[proof]) parameters exactProofs?
     return left ++ right
   return #[]
 
-private def LinearTemplate.openFact (template : LinearTemplate) : MetaM ScopedFact := do
+private def ScopedTemplate.openFact (template : ScopedTemplate) : MetaM ScopedFact := do
   let (pending, _, _) ← lambdaMetaTelescope template.proof (some template.arity)
   return { proof := template.proof.beta pending, pending }
 
@@ -243,6 +258,40 @@ private def LinearFacts.add (facts : LinearFacts) (proof : Expr) : MetaM LinearF
 private def LinearFacts.indexInScope (facts : LinearFacts) (argument : Expr) : Bool :=
   facts.localValues.contains argument ||
     facts.indexSources.any (fun source => (source.find? (· == argument)).isSome)
+
+private def LinearFacts.exactProof? (facts : LinearFacts) (goal : Expr) : MetaM (Option Expr) := do
+  if let some proof := facts.byType[goal]? then return some proof
+  if let some proof := facts.exactProofs.byType[goal]? then return some proof
+  -- Structural rules can open an index and its membership after the pool was built.
+  (← getLCtx).findDeclM? fun declaration => do
+    if declaration.isImplementationDetail || declaration.type != goal then return none
+    unless ← Morew.Elab.Evidence.complete declaration.toExpr do return none
+    return some declaration.toExpr
+
+-- Match the whole premise and discharge only exact hypotheses from the live scope.
+private def scopedExactProof (goal : Expr) (facts : LinearFacts) : SearchM (Option Expr) := do
+  let head := goal.consumeMData.getAppFn
+  let some templates := facts.exactProofs.byHead[head]? | return none
+  for template in templates do
+    unless ← spend do return none
+    if let some proof ← attempt goal do
+        controlAt MetaM fun run => withoutModifyingState <| withNewMCtxDepth <| run do
+          let fact ← template.openFact
+          unless ← withReducible (isDefEq (← inferType fact.proof) goal) do return none
+          for parameter in fact.pending do
+            let argument ← instantiateMVars parameter
+            let type ← instantiateMVars (← inferType argument)
+            if ← isProp type then
+              if argument.isMVar then
+                let some proof ← facts.exactProof? type | return none
+                argument.mvarId!.assign proof
+            else
+              unless !argument.hasMVar &&
+                  ((goal.find? (· == argument)).isSome || facts.indexInScope argument) do
+                return none
+          return some (← instantiateMVars fact.proof) then
+      return some proof
+  return none
 
 private def comparisonEndpoints (comparison : Expr) : Array Expr :=
   let args := comparison.getAppArgs
@@ -613,20 +662,15 @@ private partial def tryIntrinsic (goal : Expr) (depth : Nat) (linear : LinearFac
 
 private partial def proveIntrinsicPremise (goal : Expr) (depth : Nat)
     (intrinsic : IntrinsicEvidence) : SearchM (Option Expr) := do
-  if let some proof := intrinsic.linear.byType[goal]? then return some proof
-  if let some proof := intrinsic.linear.exact[goal]? then return some proof
-  -- Structural rules can open an index and its membership after the comparison pool was built.
-  if let some proof ← (← getLCtx).findDeclM? fun declaration => do
-      if declaration.isImplementationDetail || declaration.type != goal then return none
-      unless ← Morew.Elab.Evidence.complete declaration.toExpr do return none
-      return some declaration.toExpr then
-    return some proof
+  if let some proof ← intrinsic.linear.exactProof? goal then return some proof
   if let some proof ← attempt goal do
       (← read).extra goal then
     return some proof
   let structuralPass := intrinsic.pass == .structural
   if structuralPass && !goal.hasFVar then return ← proveNumeric goal
   let comparison? ← (← realComparison? goal).mapM (normalizeComparisonOperands · spend)
+  if comparison?.isNone then
+    if let some proof ← scopedExactProof goal intrinsic.linear then return some proof
   let structuralGoal := comparison?.getD goal
   let canDecompose ← if structuralPass then do
     match ← signView? structuralGoal with
@@ -746,7 +790,7 @@ private partial def completeLinearFact (fact : ScopedFact) (arguments : Array Ex
     return none
   return none
 
-private partial def specializeLinearFamily (templates : Array LinearTemplate)
+private partial def specializeLinearFamily (templates : Array ScopedTemplate)
     (arguments : Array Expr) (facts : LinearFacts) (depth : Nat) : SearchM (Option Expr) := do
   for template in templates do
     if let some proof ← attemptProof none do
@@ -1066,14 +1110,14 @@ private partial def localLinearFacts (goal originalGoal : Expr) (facts : Array E
       else
         localValues := localValues.push declaration.toExpr
   let mut linear : LinearFacts := { indexSources, localValues }
-  let exact ← IO.mkRef ({} : ExprMap Expr)
+  let exactProofs ← IO.mkRef ({} : ExactProofs)
   for fact in facts do
     let type ← inferType fact
     if linear.sourceTypes.contains type then continue
     let indexSource := linear.indexSources.contains type
     linear := { linear with sourceTypes := linear.sourceTypes.insert type }
     let mut family := #[]
-    for template in ← linearTemplates fact (exact? := some exact) do
+    for template in ← linearTemplates fact (exactProofs? := some exactProofs) do
       if template.arity == 0 then
         if let some proof ← completeLinearFact { proof := template.proof } #[] linear.byType depth then
           linear ← linear.add proof
@@ -1083,7 +1127,7 @@ private partial def localLinearFacts (goal originalGoal : Expr) (facts : Array E
         family := family.push template
     unless family.isEmpty do
       linear := { linear with families := linear.families.push family }
-  return { linear with exact := ← exact.get }
+  return { linear with exactProofs := ← exactProofs.get }
 
 -- Specialization uses the local sources before any ranges are added.
 private partial def groundLinearFacts (goal : Expr) (initial : LinearFacts) (depth : Nat) :
@@ -1107,8 +1151,8 @@ private partial def prepareLinear (goal originalGoal : Expr) (facts : Array Expr
   if result.isSome then return (result, complete)
   -- The initial structural attempt used direct premises. If the local pool
   -- exposes scoped bounds, allow its structural rule to specialize them.
-  if !(← tryLinearBeforeSignRules goal) && !complete.families.isEmpty &&
-      (← signView? goal).isSome then
+  if !complete.families.isEmpty && (← signView? goal).isSome &&
+      !(← tryLinearBeforeSignRules goal) then
     if let some proof ← tryIntrinsic goal depth complete then return (some proof, complete)
   let (result, signed) ← collectGoalSigns goal complete depth
   if result.isSome then return (result, signed)

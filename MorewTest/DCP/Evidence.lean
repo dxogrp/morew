@@ -500,6 +500,12 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 -- A structural sign used by arithmetic can take an exact nonzero premise.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x w : ℝ) (_ : x ≠ 0 ∧ 2 ≤ w) => 2 < x ^ 2 + w))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (i : Fin 2) (w : ℝ)
+    (_ : ∀ j, x j ≠ 0 ∧ True) (_ : 2 ≤ w) => 2 < x i ^ 2 + w))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i : Fin 2) (w : ℝ)
+    (_ : ∀ j ∈ s, x j ≠ 0) (_ : i ∈ s) (_ : 2 ≤ w) => 2 < x i ^ 2 + w))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i : Fin 2) (w : ℝ)
+    (_ : ∀ j ∈ s, x j ≠ 0) (_ : 2 ≤ w) => 2 < x i ^ 2 + w)) false
   let statement ← MorewTest.Affine.elaborate (← `(
     fun (x w : ℝ) (_ : PLift (x ≠ 0)) (_ : 2 ≤ w) => 2 < x ^ 2 + w))
   lambdaTelescope statement fun parameters goal => do
