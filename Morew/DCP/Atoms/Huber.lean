@@ -9,7 +9,6 @@ public import Morew.DCP.Atoms.Basic
 public import Morew.Fn.Huber
 
 import Morew.Rewrite.Curvature
-import Mathlib.Tactic.Linarith
 
 /-! DCP certificates for Huber loss with a fixed nonnegative threshold. -/
 
@@ -30,7 +29,10 @@ private theorem huber_monotone_abs (M : ℝ) (hM : 0 ≤ M) {x y : ℝ} (hxy : |
     · rw [Fn.huber_of_abs_le M x hx, ← sq_abs x]
       calc
         |x| ^ 2 ≤ M ^ 2 := pow_le_pow_left₀ (abs_nonneg x) hx 2
-        _ ≤ 2 * M * |y| - M ^ 2 := by nlinarith [mul_nonneg hM (sub_nonneg.mpr hy'.le)]
+        _ ≤ 2 * M * |y| - M ^ 2 := by
+          apply (le_sub_iff_add_le).2
+          rw [← two_mul, pow_two, ← mul_assoc]
+          exact mul_le_mul_of_nonneg_left hy'.le (mul_nonneg zero_le_two hM)
     · rw [Fn.huber_of_abs_gt M x (lt_of_not_ge hx)]
       exact sub_le_sub_right (mul_le_mul_of_nonneg_left hxy (mul_nonneg zero_le_two hM)) _
 
