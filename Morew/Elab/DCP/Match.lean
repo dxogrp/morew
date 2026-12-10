@@ -64,11 +64,13 @@ private def captureIndex? (input expected type : Expr) (indices : Array Expr) :
     MetaM (Option Expr) := do
   let .app function index := expected | return none
   unless function == input && !indices.isEmpty do return none
-  let index ← Reduction.structural index
-  unless indices.contains index do return none
-  unless ← isDefEq type (mkConst ``Real) do return none
-  unless (← whnf (← inferType index)).isAppOfArity ``Fin 1 do return none
-  return some index
+  withNewMCtxDepth do
+    let index ← Reduction.structural index
+    unless ← isDefEq type (mkConst ``Real) do return none
+    unless (← whnf (← inferType index)).isAppOfArity ``Fin 1 do return none
+    if indices.contains index then return some index
+    -- Recover the binder itself from definitionally equal indices such as `⟨i.val, i.isLt⟩`.
+    withReducible <| indices.findM? (isDefEq index)
 
 -- Definitional equality is used beneath equal operation heads, never to replace
 -- a source operation by an unrelated implementation before matching its instances.

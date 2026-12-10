@@ -395,25 +395,32 @@ private def repeatedCoordinateTotal :
 
 private abbrev CoordinateScalar := ℝ
 
-private def uniformCoordinateTotal (x : Fin 2 → ℝ) : ℝ := ∑ i, ∑ _j : Fin 2, x i
+private def uniformCoordinateTotal (x : Fin 2 → Fin 2 → ℝ) : ℝ := ∑ i, ∑ j, x i j
 
 private def aliasedCoordinateTotal : Atom Set.univ .affine
-    (fun x : Fin 2 → CoordinateScalar => uniformCoordinateTotal (fun i => x i)) :=
+    (fun x : Fin 2 → CoordinateScalar => uniformCoordinateTotal (fun i _ => x i)) :=
   repeatedCoordinateTotal
 
 private def projectedCoordinateTotal : Atom Set.univ .affine
-    (fun x : Fin 2 → CoordinateScalar => uniformCoordinateTotal (fun i => x (i, true).1)) :=
+    (fun x : Fin 2 → CoordinateScalar => uniformCoordinateTotal (fun i _ => x (i, true).1)) :=
+  repeatedCoordinateTotal
+
+private def reconstructedCoordinateTotal : Atom Set.univ .affine
+    (fun x : Fin 2 → CoordinateScalar => uniformCoordinateTotal (fun i _ => x ⟨i.val, i.isLt⟩)) :=
   repeatedCoordinateTotal
 
 section
-attribute [local morew_dcp] projectedCoordinateTotal
+attribute [local morew_dcp] reconstructedCoordinateTotal
 
--- A scalar alias and a projected index admit whole-input capture at a bound coordinate.
+-- Whole-input capture uses the opened index after projection or reconstruction.
 run_elab do
-  let term ← `(fun x : Fin 2 → ℝ => uniformCoordinateTotal (fun i => x i + 1))
+  let term ← `(fun x : Fin 2 → ℝ => uniformCoordinateTotal (fun i _ => x i + 1))
   let argument ← `(fun (x : Fin 2 → ℝ) (i : Fin 2) => x i + 1)
   checkMatch term argument ``aliasedCoordinateTotal
   checkMatch term argument ``projectedCoordinateTotal
+  checkMatch term argument ``reconstructedCoordinateTotal
+  checkMatch (← `(fun x : Fin 2 → ℝ => uniformCoordinateTotal (fun _ j => x j + 1)))
+    argument ``reconstructedCoordinateTotal false
   let source ← elaborateUnchecked term
   MorewTest.DCP.Check.check source (← MorewTest.DCP.Check.univDomain source) .affine true
     (some { maxExpansionDepth := 0 })
