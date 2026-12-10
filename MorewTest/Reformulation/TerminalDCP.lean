@@ -284,5 +284,24 @@ example : (0 : ℝ) ∈ certifiedEntropy.dcpForm.data.domain := by
   change 0 ≤ (0 : ℝ) ∧ -1 ≤ Real.negMulLog 0
   simp
 
+def vectorEntropy (n : ℕ) :=
+  problem (x : Fin n → ℝ)
+    maximize ∑ i, Fn.entr (x i)
+    subject to
+      lower : 1 ≤ x
+
+section
+variable (n : ℕ)
+
+reformulation certifiedVectorEntropy : (vectorEntropy n) := by dcp
+
+example : (certifiedVectorEntropy.dcpForm n).data.toProblem = vectorEntropy n :=
+  (certifiedVectorEntropy.dcpForm n).represents
+
+example : ConcaveOn (β := ℝ) ℝ {x | (vectorEntropy n).feasible x} (vectorEntropy n).objective :=
+  (certifiedVectorEntropy.dcpForm n).obj_concaveOn_feasible rfl
+
+end
+
 end
 end MorewTest.Reformulation.TerminalDCP

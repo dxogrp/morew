@@ -196,18 +196,22 @@ private def interval? (session : AnalysisSession) (point body : Expr) : MetaM (O
   let right ← compare (name == ``Set.Ico || name == ``Set.Ioo) value values[3]!
   return some (mkApp2 (mkConst ``And) left right)
 
--- Keep real zero explicit when a pointwise guard is later used as sign evidence.
--- Nested pointwise guards can already have coordinate arguments on the zero head.
+-- Expose real numerals so pointwise bounds can provide arithmetic evidence.
+-- In nested guards the numeral may already be applied to an outer coordinate.
 private def pointwiseCoordinate (value index target : Expr) : MetaM Expr := do
   let coordinate := mkApp value index
   let value := value.consumeMData
-  let numeral := value.getAppArgs[1]?
-  let literalZero := value.isAppOf ``Zero.zero ||
-    (value.isAppOf ``OfNat.ofNat &&
-      (numeral == some (mkRawNatLit 0) || numeral == some (mkNatLit 0)))
-  let zero := q(0 : ℝ)
-  if literalZero && (← isDefEq target q(ℝ)) && (← isDefEq coordinate zero) then
-    return zero
+  let numeral? ← if value.isAppOf ``Zero.zero then pure (some 0)
+    else if value.isAppOf ``OfNat.ofNat then
+      match value.getAppArgs[1]? with
+      | some numeral => getNatValue? numeral
+      | none => pure none
+    else pure none
+  if let some numeral := numeral? then
+    if ← isDefEq target q(ℝ) then
+      let ⟨canonical, _⟩ ← Mathlib.Meta.NormNum.mkOfNat (u := .zero)
+        q(ℝ) q(inferInstance) (mkRawNatLit numeral)
+      if ← isDefEq coordinate canonical then return canonical
   return coordinate
 
 private def expandPointwise (body : Expr) (relation : Relation)
