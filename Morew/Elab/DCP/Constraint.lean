@@ -197,12 +197,13 @@ private def interval? (session : AnalysisSession) (point body : Expr) : MetaM (O
   return some (mkApp2 (mkConst ``And) left right)
 
 -- Keep real zero explicit when a pointwise guard is later used as sign evidence.
+-- Nested pointwise guards can already have coordinate arguments on the zero head.
 private def pointwiseCoordinate (value index target : Expr) : MetaM Expr := do
   let coordinate := mkApp value index
   let value := value.consumeMData
   let numeral := value.getAppArgs[1]?
-  let literalZero := value.isAppOfArity ``Zero.zero 2 ||
-    (value.isAppOfArity ``OfNat.ofNat 3 &&
+  let literalZero := value.isAppOf ``Zero.zero ||
+    (value.isAppOf ``OfNat.ofNat &&
       (numeral == some (mkRawNatLit 0) || numeral == some (mkNatLit 0)))
   let zero := q(0 : ℝ)
   if literalZero && (← isDefEq target q(ℝ)) && (← isDefEq coordinate zero) then

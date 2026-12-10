@@ -241,6 +241,27 @@ example : ConvexOn ℝ {x | (klSimplex q).feasible x} (klSimplex q).objective :=
 
 end
 
+def klMatrix {m n : ℕ} (q : Fin m → Fin n → ℝ) :=
+  problem (x : Fin m → Fin n → ℝ)
+    minimize ∑ i, ∑ j, Fn.klDiv (x i j) (q i j)
+    subject to
+      nonnegative : 0 ≤ x
+      mass : ∑ i, ∑ j, x i j = 1
+
+section
+variable {m n : ℕ} (q : Fin m → Fin n → ℝ) (hq : ∀ i j, 0 < q i j)
+
+include hq in
+reformulation certifiedKlMatrix : (klMatrix q) := by dcp
+
+example : (certifiedKlMatrix.dcpForm q hq).data.toProblem = klMatrix q :=
+  (certifiedKlMatrix.dcpForm q hq).represents
+
+example : ConvexOn ℝ {x | (klMatrix q).feasible x} (klMatrix q).objective :=
+  (certifiedKlMatrix.dcpForm q hq).obj_convexOn_feasible rfl
+
+end
+
 def entropyMaximum :=
   problem (x : ℝ)
     maximize Fn.entr x
