@@ -320,19 +320,31 @@ meta def affine (ctx : Context) (source : Expr) (mode : AffineMode) :
 /-- Expose checked atom ranges lazily to enclosing compositions. -/
 meta def outputRanges (ctx : Context) (source : Expr) (app : Match.Application)
     (range : Expr) : MetaM OutputRanges := do
-  let empty ← IO.mkRef false
+  -- The atom and source are complete in this producer's scope. These views add
+  -- no environment declarations, and `OutputRanges.bind` restores the scope.
+  let isStable (expression : Expr) := !expression.hasMVar && !expression.hasLooseBVars
+  let listCache ← IO.mkRef (none : Option Expr)
   let entries : MetaM (Option Expr) := do
-    if ← empty.get then return none
+    if let some list ← listCache.get then return some list
     let some list ← exposeRangeList? (mkProjection app.atom `ranges) | return none
-    if list.isAppOf ``List.nil then
-      empty.set true
-      return none
+    -- Check the exposed cell without inspecting the deferred tail for placeholders.
+    let head? := if list.isAppOf ``List.cons then list.getAppArgs[1]?
+      else if list.isAppOf ``List.nil then some list else none
+    if isStable list && head?.any (!·.hasSorry) then
+      listCache.set (some list)
     return some list
+  let firstCell : MetaM (Option Expr) := do
+    let some list ← entries | return none
+    return if list.isAppOf ``List.cons then some list else none
+  let functionCache ← IO.mkRef (none : Option Expr)
   let composed : MetaM Expr := do
+    if let some function ← functionCache.get then return function
     let .forallE _ pointType _ _ ← whnf (← inferType source)
       | throwError "expected a function when composing a DCP range"
-    withLocalDeclD `point pointType fun point =>
+    let function ← withLocalDeclD `point pointType fun point =>
       mkLambdaFVars #[point] (app.function.beta #[source.beta #[point]])
+    if isStable function && !function.hasSorry then functionCache.set (some function)
+    return function
   let proveRange (function fact : Expr) : MetaM Expr := do
     let sound ← mkProjection fact `sound
     let target ← mkProjection fact `target
@@ -354,21 +366,19 @@ meta def outputRanges (ctx : Context) (source : Expr) (app : Match.Application)
     return none
   return some {
     mayHaveFact := do
-      discard entries
-      return !(← empty.get)
+      return !(← entries).any (·.isAppOf ``List.nil)
     first? := do
-      let some list ← entries | return none
-      unless list.isAppOf ``List.cons do return none
+      let some list ← firstCell | return none
       return some (← proveRange (← composed) list.getAppArgs[1]!)
     use := fun use => do
-      let some initial ← entries | return none
+      let some initial ← firstCell | return none
       visit (← composed) initial (pure true) use
     useRelevant := fun proceed specialize use => do
-      if (← empty.get) || !(← proceed) then return none
+      if (← listCache.get).any (·.isAppOf ``List.nil) || !(← proceed) then return none
       let function ← composed
       let specializations ← specialize function
       unless !specializations.isEmpty && (← proceed) do return none
-      let some initial ← entries | return none
+      let some initial ← firstCell | return none
       visit function initial proceed (use specializations) }
 
 /-- Read the monotonicity relation and its proof from a matched atom. -/
