@@ -250,6 +250,43 @@ example : ConcaveOn (β := ℝ) ℝ {p | nativeRelativeEntropyTransitiveGuard.fe
     nativeRelativeEntropyTransitiveGuard.objective :=
   certifiedNativeRelativeEntropyTransitiveGuard.dcpForm.obj_concaveOn_feasible rfl
 
+def nativeRelativeEntropyCoordinateGuard :=
+  problem (x z t : ℝ) (y : Fin 2 → ℝ)
+    maximize Real.log (Real.sqrt (y 1))
+    subject to
+      nonnegative : 0 ≤ x
+      margin : 1 ≤ z
+      bridge : z ≤ Matrix.vecCons 0 y (2 : Fin 3)
+      upper : t ≥ x * Real.log (x / y ⟨1, by decide⟩)
+
+reformulation certifiedNativeRelativeEntropyCoordinateGuard : nativeRelativeEntropyCoordinateGuard := by
+  dcp
+
+example : ConcaveOn (β := ℝ) ℝ {p | nativeRelativeEntropyCoordinateGuard.feasible p}
+    nativeRelativeEntropyCoordinateGuard.objective :=
+  certifiedNativeRelativeEntropyCoordinateGuard.dcpForm.obj_concaveOn_feasible rfl
+
+def nativeRelativeEntropyIndexedGuard (i : Fin 2) :=
+  problem (x z t : ℝ) (y : Fin 2 → ℝ)
+    maximize Real.log (Real.sqrt (y i))
+    subject to
+      nonnegative : 0 ≤ x
+      margin : 1 ≤ z
+      bridge : z ≤ y ⟨i.val, i.isLt⟩
+      upper : t ≥ x * Real.log (x / y i)
+
+section
+variable (i : Fin 2)
+
+reformulation certifiedNativeRelativeEntropyIndexedGuard : (nativeRelativeEntropyIndexedGuard i) := by
+  dcp
+
+example : ConcaveOn (β := ℝ) ℝ {p | (nativeRelativeEntropyIndexedGuard i).feasible p}
+    (nativeRelativeEntropyIndexedGuard i).objective :=
+  (certifiedNativeRelativeEntropyIndexedGuard.dcpForm i).obj_concaveOn_feasible rfl
+
+end
+
 def nativeEntropyLosses :=
   problem (x y t : ℝ)
     minimize x * Real.log (x / Real.sqrt (y + 1))

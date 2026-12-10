@@ -109,14 +109,55 @@ def realComparison? (proposition : Expr) : MetaM (Option Expr) := do
   unless ← isDefEq proposition expected do return none
   return some expected
 
-/-- Reduce fixed coordinates within a comparison endpoint, including coordinates
-inside arithmetic operands and repeated indexing into a matrix literal. -/
+private def finiteIndexDimension? (term : Expr) : Option Expr := do
+  if term.isAppOfArity ``Fin.mk 3 || term.isAppOfArity ``Fin.ofNat 3 then
+    return term.getAppArgs[0]!
+  guard (term.isAppOfArity ``OfNat.ofNat 3)
+  let type := term.getAppArgs[0]!
+  guard (type.isAppOfArity ``Fin 1)
+  return type.appArg!
+
+-- Use the index's own bound proof, including when its dimension is symbolic.
+private def reduceFiniteIndex (term dimension : Expr) : MetaM TransformStep := do
+  let constructor := term.isAppOfArity ``Fin.mk 3
+  let args := term.getAppArgs
+  let value ← if constructor then pure args[1]!
+    else whnf (← mkAppOptM ``Fin.val #[some dimension, some term])
+  if constructor && value.isAppOfArity ``Fin.val 2 then
+    let valueArgs := value.getAppArgs
+    let sourceDimension := valueArgs[0]!
+    if dimension == sourceDimension then
+      return .visit valueArgs[1]!
+    unless dimension.hasMVar || sourceDimension.hasMVar do
+      if ← withReducible (isDefEq dimension sourceDimension) then
+        return .visit valueArgs[1]!
+  let some index ← getNatValue? value | return .done term
+  let value := mkNatLit index
+  if constructor && args[1]! == value then return .done term
+  let bound ← if constructor then pure args[2]!
+    else mkAppOptM ``Fin.isLt #[some dimension, some term]
+  return .done (mkApp3 (mkConst ``Fin.mk) dimension value bound)
+
+/-- Key a comparison term by the dimension and value of its explicit finite
+indices. The key is used for discovery, while the actual terms retain their proofs. -/
+def comparisonTermKey (term : Expr) : Expr :=
+  term.replace fun index =>
+    if index.isAppOfArity ``Fin.mk 3 then some index.appFn! else none
+
+/-- Reduce fixed coordinates and normalize explicit finite indices in comparison
+endpoints, including within arithmetic operands and repeated matrix indexing. -/
 def reduceLinearCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
     (expression : Expr) (charge : m Bool) : m Expr := do
   let expression ← reduceCoordinates expression charge
-  if (expression.find? (·.isConstOf ``Matrix.vecCons)).isNone then return expression
+  let hasVector := (expression.find? (·.isConstOf ``Matrix.vecCons)).isSome
+  unless hasVector || (expression.find? (finiteIndexDimension? · |>.isSome)).isSome do
+    return expression
   let (result, _) ← transformWithCache expression {} (skipInstances := true) (pre := fun term => do
-    unless ← charge do return .done term
+    let dimension? := finiteIndexDimension? term
+    if hasVector || dimension?.isSome then
+      unless ← charge do return .done term
+    if let some dimension := dimension? then
+      return ← reduceFiniteIndex term dimension
     if term.isAppOf ``Matrix.vecCons then
       let args := term.getAppArgs
       if args.size ≥ 5 then
@@ -127,7 +168,7 @@ def reduceLinearCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM 
     return .continue)
   return result
 
-/-- Reduce literal coordinates in both operands of a comparison recognized by
+/-- Normalize coordinates and indices in both operands of a comparison recognized by
 `realComparison?`, using the caller's budget during traversal. -/
 def reduceComparisonCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
     (comparison : Expr) (charge : m Bool) : m Expr := do

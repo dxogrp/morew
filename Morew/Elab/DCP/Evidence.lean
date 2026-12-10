@@ -337,7 +337,7 @@ private def comparisonTerms (comparison : Expr) (seen : ExprSet := {})
     if value.isAppOfArity ``Neg.neg 3 then
       pending := args[2]! :: pending
     else
-      terms := terms.push value
+      terms := terms.push (if opaqueNonlinear then comparisonTermKey value else value)
   return terms
 
 -- Comparisons can establish a bound through intermediate terms. Follow shared
@@ -892,6 +892,7 @@ private partial def proveLinear (goal : Expr) (facts : Array Expr)
         pending := (← mkAppM ``And.left #[fact]) :: (← mkAppM ``And.right #[fact]) :: pending
         continue
       let some comparison ← realComparison? type | continue
+      let comparison ← reduceComparisonCoordinates comparison spend
       if known.contains comparison then continue
       known := known.insert comparison
       let fact ← if type == comparison then pure fact
