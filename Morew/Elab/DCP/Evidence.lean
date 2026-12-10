@@ -899,6 +899,11 @@ private partial def specializeLocalComparisons (goal : Expr) (initialTargets : A
     let templates := initial.families.foldl (· ++ ·) #[]
     let comparisons ← initial.proofs.mapM fun proof => do inferType proof
     let graph ← ComparisonGraph.ofComparisons comparisons
+    -- Follow links at known indices. A new bound can connect another term at
+    -- an existing index, but repeatedly generating indices can starve ranges.
+    let sources := initialTargets ++ comparisons
+    let inScope := fun argument => argument.isFVar ||
+      sources.any (fun source => (source.find? (· == argument)).isSome)
     let mut linear := initial
     let mut targets := initialTargets
     let mut scheduled : ExprSet := targets.foldl (·.insert ·) {}
@@ -920,9 +925,10 @@ private partial def specializeLocalComparisons (goal : Expr) (initialTargets : A
         for template in templates do
           if (← get).exhausted then break
           if let some comparison ← attemptProof none do
-              matchLinearFact #[target] (← template.openFact) linear.byType depth then
+              matchLinearFact #[target] (← template.openFact) linear.byType depth (some inScope) then
             linear ← linear.add comparison
-            neighbors := neighbors ++ (← comparisonTerms (← inferType comparison) (opaqueNonlinear := true))
+            neighbors := neighbors ++
+              (← comparisonTerms (← inferType comparison) (opaqueNonlinear := true))
       for endpoint in neighbors do
         if !scheduled.contains endpoint then
           scheduled := scheduled.insert endpoint
@@ -1369,7 +1375,8 @@ private partial def rule (goal : Expr) (name : Name) (values : Array Expr)
 -- Match an endpoint, then discharge the source fact's actual premises. The
 -- resulting proof can be used along with any other linear facts in this scope.
 private partial def matchLinearFact (targets : Array Expr) (fact : ScopedFact)
-    (known : ExprMap Expr) (depth : Nat) : SearchM (Option Expr) := do
+    (known : ExprMap Expr) (depth : Nat) (inScope? : Option (Expr → Bool) := none) :
+    SearchM (Option Expr) := do
   let comparison ← inferType fact.proof
   if known.contains comparison then return none
   let endpoints := comparisonEndpoints comparison
@@ -1379,6 +1386,11 @@ private partial def matchLinearFact (targets : Array Expr) (fact : ScopedFact)
         unless ← spend do return none
         if let some proof ← attemptProof none do
             unless ← withReducible (isDefEq target term) do return none
+            if let some inScope := inScope? then
+              let grounded ← fact.pending.allM fun parameter => do
+                let parameter ← instantiateMVars parameter
+                pure (parameter.hasMVar || inScope parameter)
+              unless grounded do return none
             completeLinearFact fact #[] known depth then
           return some proof
     return none

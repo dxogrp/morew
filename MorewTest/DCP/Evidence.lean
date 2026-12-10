@@ -520,6 +520,16 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     let range ← mkProjection parameters[6]! `down
     checkRangeEvidence goal (fun _ _ use => use range)
 
+-- Reindexing can expose indefinitely many terms. A range still gets a turn.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (x y : Fin 2 → ℝ) (f : ℝ → ℝ) (j : Fin 2 → Fin 2)
+      (_ : ∀ i, f (x i) ≤ y i) (_ : ∀ i, y (j i) ≤ y i)
+      (_ : PLift (0 < f (x 0))) => 0 < y 0))
+  lambdaTelescope statement fun parameters goal => do
+    let range ← mkProjection parameters[6]! `down
+    checkRangeEvidence goal (fun _ _ use => use range)
+
 -- A range continuation already scans deferred indices. Discovering another index
 -- without changing the comparison pool must not rediscover the same ranges.
 run_cmd Lean.Elab.Command.liftTermElabM do
