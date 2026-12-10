@@ -51,6 +51,30 @@ private def logarithmOfRoot := problem (x : ℝ) maximize Real.log (Real.sqrt x 
 assert_dcp_atomic%
 reformulation missingRootDomain : logarithmOfRoot := by dcp
 
+private def logarithmAboveCosh :=
+  problem (x y : ℝ)
+    maximize Real.log y
+    subject to
+      bound : Real.cosh x ≤ y
+
+-- A range for the left side of a constraint is local to that expression check.
+#guard_error_fragments ["objective", "missing domain evidence", "MapsTo", "Ioi"] in
+assert_dcp_atomic%
+reformulation missingCoshRange : logarithmAboveCosh := by dcp
+
+private def logarithmAboveCoshCert : CertifiedMax (fun p : ℝ × ℝ => Real.log p.2) := by
+  have convexDomain : Convex ℝ {p : ℝ × ℝ | Real.cosh p.1 ≤ p.2} := by
+    simpa only [Set.mem_univ, true_and] using Atoms.cosh.sound.convex_epigraph
+  exact ⟨{p | Real.cosh p.1 ≤ p.2}, convexDomain,
+    .compAffine Atoms.log (AffineMap.snd (k := ℝ) (P1 := ℝ) (P2 := ℝ))
+      convexDomain (fun p hp => (Real.cosh_pos p.1).trans_le hp)⟩
+
+reformulation certifiedLogarithmAboveCosh : logarithmAboveCosh := by
+  dcp using logarithmAboveCoshCert
+
+example : certifiedLogarithmAboveCosh.dcpForm.data.toProblem = logarithmAboveCosh :=
+  certifiedLogarithmAboveCosh.dcpForm.represents
+
 private def huberLoss (threshold : ℝ) :=
   problem (x : ℝ) minimize Fn.huber threshold x
 
