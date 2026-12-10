@@ -290,8 +290,9 @@ private def mapProblemViewTerms (view : Morew.Syntax.ProblemView)
     constraints := ← view.constraints.mapM fun constraint => do
       pure { constraint with proposition := ← transform constraint.proposition } }
 
-/-- Infer one shared local-definition environment before copying the checked
-let spine into the objective and feasibility functions. -/
+/-- Elaborate the objective before reversing its value order for maximization.
+Local definitions share one environment before their checked let spine is copied
+into the objective and feasibility functions. -/
 private def elaborateModelBody (view : Morew.Syntax.ProblemView)
     (productType objective feasible : TSyntax `term) (expectedType? : Option Expr) :
     TermElabM (Expr × Array Morew.Syntax.DefinitionView) := do
@@ -306,9 +307,11 @@ private def elaborateModelBody (view : Morew.Syntax.ProblemView)
   let types ← decisionTypes domain view.binders.size
   let declarations := view.binders.mapIdx fun index binder => (binder.name, types[index]!)
   let expectedValue? := expectedProblem?.map (·.getArg! 1)
-  let expectedValue? := expectedValue?.map fun value =>
-    if view.sense == .maximize && value.isAppOfArity ``OrderDual 1 then value.getArg! 0
-    else value
+  let expectedValue? ← expectedValue?.mapM fun value => do
+    if view.sense == .maximize then
+      if let some dual ← whnfUntil value ``OrderDual then
+        return dual.getArg! 0
+    return value
   let pairType? ← expectedValue?.mapM fun value => mkAppM ``Prod #[value, mkSort Level.zero]
   withLocalDeclsDND declarations fun binders => do
     let pair ← `(($objective, ($feasible : Prop)))
@@ -366,25 +369,18 @@ private def elaborateProblem (_stx : Lean.Syntax) (bindersStx : Array Lean.Synta
   let constraintTerms : List (TSyntax `term) :=
     constraints.toList.map fun (constraint : Morew.Syntax.ConstraintView) => ⟨constraint.proposition⟩
   let productType ← liftMacroM <| mkProductType binderTypes
-  let productPattern ← liftMacroM <| mkProductPattern binderNames
   let feasible ← liftMacroM <| mkConstraintConjunction constraintTerms
   let view : Morew.Syntax.ProblemView := { sense, binders, definitions, objective, constraints }
-  let objectiveBody ← liftMacroM <| view.wrapDefinitions objective
-  let feasibleBody ← liftMacroM <| view.wrapDefinitions feasible
-  let resultSyntax ← match sense with
-    | .minimize =>
-        `(Morew.Problem.mk (X := $productType)
-          (fun ($productPattern : $productType) => $objectiveBody)
-          (fun ($productPattern : $productType) => $feasibleBody))
-    | .maximize =>
-        `(Morew.Problem.mk (X := $productType) (V := OrderDual _)
-          (fun ($productPattern : $productType) => $objectiveBody)
-          (fun ($productPattern : $productType) => $feasibleBody))
   let infoStart := (← getInfoTrees).size
   let (result, definitions) ← withEnableInfoTree true do
-    let result ← if definitions.isEmpty then
+    let result ← if definitions.isEmpty && sense == .minimize then
+        let productPattern ← liftMacroM <| mkProductPattern binderNames
+        let resultSyntax ← `(Morew.Problem.mk (X := $productType)
+          (fun ($productPattern : $productType) => $objective)
+          (fun ($productPattern : $productType) => $feasible))
         pure (← elabTerm resultSyntax expectedType?, definitions)
       else
+        -- An expected OrderDual type would select dual min/max/abs instances.
         elaborateModelBody view productType objective feasible expectedType?
     synthesizeSyntheticMVars
     pure result

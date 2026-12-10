@@ -29,6 +29,7 @@ open Check
 private meta structure DeferredAtom where
   entry : Registry.Entry
   matched? : Option MatchedAtom := none
+  requiresConstantInputs : Bool := false
 
 private meta partial def reify (ctx : Check.Context) (point original : Expr) (required : Curvature)
     (depth : Nat := 0) (selection? : Option AtomSelection := none) : CheckM Result := do
@@ -79,7 +80,8 @@ where
               compose (ctx.withConstantInputs allowConstantInputs) point body required depth matched.application
             match candidate with
             | .ok result => return result
-            | .error error => failure? := some error
+            | .error error =>
+              failure? := some (preferEvidenceFailure error (failure?.getD error))
         -- Field selection retains the explicitly chosen atom through charged container unfolding.
         let head := body.getAppFn
         if head.isConstOf ``Morew.Problem.objective || head.isConstOf ``Morew.Problem.feasible ||
@@ -91,7 +93,8 @@ where
       if !(← Expr.depends point body) then
         let certificate ← mkAppM ``Morew.DCP.Derivation.const #[ctx.domain.convexity, body]
         return { derivation := ← finish ctx point body certificate required, directlyAffine := true }
-      let candidates ← Registry.candidateEntries body
+      let candidates ← Registry.candidateEntries body (ctx.reduction.probe point)
+        (cacheReductions := true)
       let mut pending : Array DeferredAtom := candidates.map fun entry => { entry }
       let mut retryNative := true
       for allowConstantInputs in phases do
@@ -99,12 +102,12 @@ where
         let phaseCtx := ctx.withConstantInputs allowConstantInputs
         let mut phaseFailure? : Option Expr.Error := none
         let mut deferred : Array DeferredAtom := #[]
-        for { entry, matched? } in pending do
+        for { entry, matched?, requiresConstantInputs } in pending do
           unless allowConstantInputs do
             if let some curvature := entry.curvature? then
               if (← weakening? curvature required).isNone then
                 ctx.deferConstantInputs
-                deferred := deferred.push { entry }
+                deferred := deferred.push { entry, requiresConstantInputs := true }
                 continue
           let matched ← if let some matched := matched? then pure (.ok matched)
             else do
@@ -112,7 +115,8 @@ where
               matchAtom ctx point body (.declaration entry.declaration)
           let marker ← ctx.constantMarker
           let candidate ← match matched with
-            | .error error => pure (.error error)
+            | .error error => pure (.error
+                (if requiresConstantInputs then markConstantInputPremise error else error))
             | .ok matched => attempt ctx body do
               setEnv matched.environment
               compose (phaseCtx.withSkipCompoundAffine false)
@@ -120,7 +124,7 @@ where
           match candidate with
           | .ok result => return result
           | .error error =>
-            if phaseFailure?.isNone then phaseFailure? := some error
+            phaseFailure? := some (preferEvidenceFailure (phaseFailure?.getD error) error)
             if !allowConstantInputs && (← ctx.constantMarker) != marker then
               deferred := deferred.push { entry, matched? := matched.toOption }
         if retryNative then
@@ -128,11 +132,14 @@ where
           match ← attempt ctx body (arithmetic phaseCtx point body required depth) with
           | .ok result => return result
           | .error error =>
-            if phaseFailure?.isNone then phaseFailure? := some error
+            phaseFailure? := some (preferEvidenceFailure (phaseFailure?.getD error) error)
           retryNative := (← ctx.constantMarker) != marker
         pending := deferred
-        if phaseFailure?.isSome then failure? := phaseFailure?
-      if let some result ← expand none then return result
+        if let some error := phaseFailure? then
+          failure? := some (preferEvidenceFailure error (failure?.getD error))
+      let expanded ← tryCatchThe Expr.Error (expand none) fun error =>
+        throwThe Expr.Error (preferEvidenceFailure error (failure?.getD error))
+      if let some result := expanded then return result
       -- Nested helpers in native affine operations become available only after ordinary DCP rules.
       -- Earlier affine shortcuts remain non-expanding so failed nonlinear alternatives consume no helpers.
       if (← weakening? .affine required).isSome then
@@ -144,7 +151,7 @@ where
             #[certificate, ctx.domain.convexity]
           return { derivation := ← finish ctx point original certificate required }
         | .error error =>
-          failure? := some error
+          failure? := some (preferEvidenceFailure error (failure?.getD error))
       if let some error := failure? then throwThe Expr.Error error
       reject body "no applicable registered atom or arithmetic rule"
 
@@ -209,15 +216,19 @@ where
       return {
         derivation := ← finish ctx point body certificate required
         ranges := ← outputRanges ctx source app range : Result }
-    if let .ok result := direct then return result
-    -- A supported monotone direction already admits affine children. Try it
-    -- first so a chain of nonlinear atoms is not probed for affineness at every node.
-    match ← attempt ctx body (composeMonotone ctx point body source required depth app domainProof) with
+    match direct with
     | .ok result => return result
-    | .error error =>
-      if let .ok result ← attempt ctx body (composeArguments (constantInputs := false)) then
-        return result
-      throwThe Expr.Error error
+    | .error directError =>
+      -- A supported monotone direction already admits affine children. Trying
+      -- it first avoids repeated affine probes in a chain of nonlinear atoms.
+      match ← attempt ctx body (composeMonotone ctx point body source required depth app domainProof) with
+      | .ok result => return result
+      | .error error =>
+        match ← attempt ctx body (composeArguments (constantInputs := false)) with
+        | .ok result => return result
+        | .error affineError =>
+          throwThe Expr.Error
+            (preferEvidenceFailure (preferEvidenceFailure error directError) affineError)
 
   composeMonotone (ctx : Check.Context) (point body source : Expr) (required : Curvature)
       (depth : Nat) (app : Match.Application) (domainProof : OutputRanges → CheckM Expr) :

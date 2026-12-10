@@ -4,9 +4,11 @@ SPDX-License-Identifier: Apache-2.0
 -/
 module
 
+import Lean.Meta.LitValues
 public import Morew.Core
 public import Morew.Matrix.SymmMatrix
 public import Mathlib.Analysis.InnerProductSpace.PiL2
+public import Mathlib.Data.Fin.VecNotation
 public import Lean.Meta.Basic
 public import Lean.Meta.Transform
 public import Lean.Meta.Match.MatcherInfo
@@ -106,79 +108,123 @@ def hoistProjectionLets : Expr → Expr
     | value => .proj name index value
   | expression => expression
 
+/-- Select one coordinate of an explicit vector when its index is a literal. -/
+def literalVectorCoordinate? (expression : Expr) : MetaM (Option Expr) := do
+  unless expression.getAppFn.isConstOf ``Matrix.vecCons do return none
+  let args := expression.getAppArgs
+  unless args.size ≥ 5 do return none
+  let some index ← getNatValue? (← whnf (← mkAppM ``Fin.val #[args[4]!]))
+    | return none
+  let coordinate ← if index == 0 then pure args[2]! else do
+    let tailSize := args[1]!
+    let predecessor := mkNatLit (index - 1)
+    let bound ← mkAppM ``Fin.isLt #[args[4]!]
+    let tailBound ← mkAppOptM ``Nat.lt_of_succ_lt_succ #[some predecessor, some tailSize, some bound]
+    let tailIndex ← mkAppOptM ``Fin.mk #[some tailSize, some predecessor, some tailBound]
+    pure (mkApp args[3]! tailIndex)
+  return some (mkAppN coordinate (args.extract 5 args.size))
+
+/-- Contract a lambda application or a single-alternative product elimination.
+Run the caller's accounting before constructing the beta result. -/
+def reduceStructuralBeta? {m : Type → Type} [Monad m] [MonadLiftT MetaM m]
+    (function : Expr) (arguments : Array Expr) (charge : Expr → Array Expr → m Unit) :
+    m (Option Expr) := do
+  if function.isLambda then
+    charge function arguments
+    return some (function.beta arguments)
+  if (function.isConstOf ``Prod.casesOn || function.isConstOf ``Prod.rec) &&
+      arguments.size >= 5 then
+    let value := arguments[if function.isConstOf ``Prod.casesOn then 3 else 4]!
+    let branch := arguments[if function.isConstOf ``Prod.casesOn then 4 else 3]!
+    let fields := #[Expr.proj ``Prod 0 value, Expr.proj ``Prod 1 value]
+    charge branch fields
+    return some (mkAppN (branch.beta fields) (arguments.extract 5 arguments.size))
+  let some name := function.constName? | return none
+  let some matcher ← liftM (m := MetaM) (getMatcherInfo? name) | return none
+  unless matcher.numAlts == 1 && arguments.size >= matcher.arity do return none
+  let mut productsOnly := decide (matcher.numDiscrs > 0)
+  for index in [matcher.getFirstDiscrPos:matcher.getFirstAltPos] do
+    let type ← liftM (m := MetaM) do whnf (← inferType arguments[index]!)
+    productsOnly := productsOnly && type.isAppOfArity ``Prod 2
+  unless productsOnly do return none
+  let declaration ← liftM (m := MetaM) (getConstInfo name)
+  let some value := declaration.value? | return none
+  charge value arguments
+  let value := value.instantiateLevelParams declaration.levelParams function.constLevels!
+  return some (value.beta arguments)
+
+/-- Expose a product projection or an enabled subtype value projection. -/
+def structuralProjection? (function : Expr) (arguments : Array Expr) (reduceSubtypes : Bool) :
+    Option Expr := do
+  guard (arguments.size >= 3)
+  let (name, index) ← match function.constName? with
+    | some ``Prod.fst => some (``Prod, 0)
+    | some ``Prod.snd => some (``Prod, 1)
+    | some ``Subtype.val => if reduceSubtypes then some (``Subtype, 0) else none
+    | _ => none
+  return mkAppN (.proj name index arguments[2]!) (arguments.extract 3 arguments.size)
+
 /-- Reduce local lets, applications, projections, and tuple matches.
 Named unfolding is limited to fields of problem definitions and single-alternative
 product matchers. `preserveLets` stops at outer lets. `opaqueProblemDependencies?`
-preserves named problems depending on that variable; directly constructed problems still reduce. -/
+preserves named problems depending on that variable. `unfoldProblems` allows named
+problem definitions to unfold. `reduceSubtypes` selects values of subtype constructors.
+`check` lets callers bound structural traversal. `reduceVectors` selects literal
+coordinates of explicit vectors. -/
 partial def reduceStructure (expression : Expr) (preserveLets : Bool := false)
-    (opaqueProblemDependencies? : Option Expr := none) : MetaM Expr := do
+    (opaqueProblemDependencies? : Option Expr := none) (unfoldProblems : Bool := true)
+    (reduceSubtypes : Bool := false) (check : MetaM Unit := pure ())
+    (reduceVectors : Bool := false) : MetaM Expr := do
+  check
+  let reduce := fun expression =>
+    reduceStructure expression preserveLets opaqueProblemDependencies? unfoldProblems
+      reduceSubtypes check reduceVectors
   let expression := (← instantiateMVars expression).consumeMData
   match expression with
   | .letE _ _ value body _ =>
     if preserveLets then pure expression
-    else reduceStructure (body.instantiate1 value) false opaqueProblemDependencies?
+    else reduce (body.instantiate1 value)
   | .fvar id =>
     if let some value := (← id.getDecl).value? (allowNondep := true) then
-      reduceStructure value preserveLets opaqueProblemDependencies?
+      reduce value
     else pure expression
   | .proj name index value =>
-    let value ← reduceStructure value preserveLets opaqueProblemDependencies?
+    let value ← reduce value
     if let .letE binding type value body nondep := value then
       -- Move projections through preserved lets while retaining evidence scope.
       pure (.letE binding type value (.proj name index body) nondep)
     else if value.isAppOf ``Prod.mk then
-      reduceStructure value.getAppArgs[index + 2]! preserveLets opaqueProblemDependencies?
+      reduce value.getAppArgs[index + 2]!
+    else if reduceSubtypes && name == ``Subtype && value.isAppOf ``Subtype.mk then
+      reduce value.getAppArgs[index + 2]!
     else pure (.proj name index value)
   | .app .. =>
     let arguments := expression.getAppArgs
-    let function ← reduceStructure expression.getAppFn preserveLets opaqueProblemDependencies?
+    let function ← reduce expression.getAppFn
     if let .letE name type value body nondep := function then
-      return ← reduceStructure (.letE name type value
+      return ← reduce (.letE name type value
         (mkAppN body (arguments.map (·.liftLooseBVars 0 1))) nondep)
-        preserveLets opaqueProblemDependencies?
-    if function.isLambda then
-      return ← reduceStructure (function.beta arguments) preserveLets opaqueProblemDependencies?
-    if (function.isConstOf ``Prod.casesOn || function.isConstOf ``Prod.rec) &&
-        arguments.size >= 5 then
-      let value := arguments[if function.isConstOf ``Prod.casesOn then 3 else 4]!
-      let branch := arguments[if function.isConstOf ``Prod.casesOn then 4 else 3]!
-      let fields := #[Expr.proj ``Prod 0 value, Expr.proj ``Prod 1 value]
-      return ← reduceStructure (mkAppN (branch.beta fields)
-        (arguments.extract 5 arguments.size)) preserveLets opaqueProblemDependencies?
-    if let some name := function.constName? then
-      if let some matcher ← getMatcherInfo? name then
-        if matcher.numAlts == 1 && arguments.size >= matcher.arity then
-          let mut productsOnly := decide (matcher.numDiscrs > 0)
-          for i in [matcher.getFirstDiscrPos:matcher.getFirstAltPos] do
-            let type ← whnf (← inferType arguments[i]!)
-            productsOnly := productsOnly && type.isAppOfArity ``Prod 2
-          if productsOnly then
-            let declaration ← getConstInfo name
-            if let some value := declaration.value? then
-              let value := value.instantiateLevelParams
-                declaration.levelParams function.constLevels!
-              return ← reduceStructure (value.beta arguments)
-                preserveLets opaqueProblemDependencies?
-    if (function.isConstOf ``Prod.fst || function.isConstOf ``Prod.snd) &&
-        arguments.size >= 3 then
-      let projection := .proj ``Prod
-        (if function.isConstOf ``Prod.fst then 0 else 1) arguments[2]!
-      return ← reduceStructure (mkAppN projection (arguments.extract 3 arguments.size))
-        preserveLets opaqueProblemDependencies?
+    if let some reduced ← reduceStructuralBeta? function arguments (fun _ _ => pure ()) then
+      return ← reduce reduced
+    if let some projection := structuralProjection? function arguments reduceSubtypes then
+      return ← reduce projection
     if (function.isConstOf ``Morew.Problem.objective ||
         function.isConstOf ``Morew.Problem.feasible) && arguments.size >= 3 then
       -- Select model fields while preserving objective and constraint function heads.
-      let problem ← match opaqueProblemDependencies? with
+      let problem ← if !unfoldProblems then reduce arguments[2]! else
+        match opaqueProblemDependencies? with
         | some point =>
-          if ← depends point arguments[2]! then
-            reduceStructure arguments[2]! preserveLets opaqueProblemDependencies?
+          if ← depends point arguments[2]! then reduce arguments[2]!
           else whnf arguments[2]!
         | none => whnf arguments[2]!
       if problem.isAppOf ``Morew.Problem.mk then
         let index := if function.isConstOf ``Morew.Problem.objective then 2 else 3
-        return ← reduceStructure (mkAppN problem.getAppArgs[index]!
-          (arguments.extract 3 arguments.size)) preserveLets opaqueProblemDependencies?
-    return mkAppN function arguments
+        return ← reduce (mkAppN problem.getAppArgs[index]! (arguments.extract 3 arguments.size))
+    let application := mkAppN function arguments
+    if reduceVectors then
+      if let some coordinate ← literalVectorCoordinate? application then
+        return ← reduce coordinate
+    return application
   | _ => pure expression
 
 /-- Recognize exactly a real Euclidean space indexed by `Fin n`, including aliases. -/

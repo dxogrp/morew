@@ -8,6 +8,7 @@ import Mathlib.Analysis.InnerProductSpace.PiL2
 import Mathlib.Data.Fin.VecNotation
 import Mathlib.LinearAlgebra.Matrix.ToLin
 import Mathlib.Data.Matrix.Block
+import Morew.Elab.Expr
 public import Morew.Core
 public import Lean.Meta.InferType
 public import Lean.Meta.Match.MatcherInfo
@@ -277,9 +278,12 @@ def unfoldProjected? (config : Config) (expression : Expr) (depth : Nat) :
 charge structural substitutions before construction. Native source uses `reduce`.
 Callers visit operands of standard operations separately. -/
 partial def reduceChecked (source : Expr) (reduce : Expr → Bool → MetaM Expr)
-    (bounds : Config) (helper? : Option Expr := none) : ExpandM Expr := do
+    (bounds : Config) (helper? : Option Expr := none) (reduceSubtypes : Bool := false)
+    (check : MetaM Unit := pure ()) (reduceVectors : Bool := false) : ExpandM Expr := do
   if helper?.isNone then return ← reduce source true
-  let again := fun expression => reduceChecked expression reduce bounds helper?
+  check
+  let again := fun expression =>
+    reduceChecked expression reduce bounds helper? reduceSubtypes check reduceVectors
   let expression := (← instantiateMVars source).consumeMData
   match expression with
   | .fvar id =>
@@ -294,7 +298,8 @@ partial def reduceChecked (source : Expr) (reduce : Expr → Bool → MetaM Expr
     if let .letE binding type value body nondep := value then
       -- Retain the let's scope; its eventual substitution is charged by the caller.
       return .letE binding type value (.proj name index body) nondep
-    if name == ``Prod && value.isAppOf ``Prod.mk then
+    if (name == ``Prod && value.isAppOf ``Prod.mk) ||
+        (reduceSubtypes && name == ``Subtype && value.isAppOf ``Subtype.mk) then
       return ← again value.getAppArgs[index + 2]!
     return .proj name index value
   | .app .. =>
@@ -303,35 +308,11 @@ partial def reduceChecked (source : Expr) (reduce : Expr → Bool → MetaM Expr
     if let .letE name type value body nondep := function then
       return .letE name type value
         (mkAppN body (arguments.map (·.liftLooseBVars 0 1))) nondep
-    if function.isLambda then
-      chargeBeta function arguments bounds helper?
-      return ← again (function.beta arguments)
-    if (function.isConstOf ``Prod.casesOn || function.isConstOf ``Prod.rec) &&
-        arguments.size ≥ 5 then
-      let value := arguments[if function.isConstOf ``Prod.casesOn then 3 else 4]!
-      let branch := arguments[if function.isConstOf ``Prod.casesOn then 4 else 3]!
-      let fields := #[Expr.proj ``Prod 0 value, Expr.proj ``Prod 1 value]
-      chargeBeta branch fields bounds helper?
-      return ← again (mkAppN (branch.beta fields) (arguments.extract 5 arguments.size))
-    if let some name := function.constName? then
-      if let some matcher ← getMatcherInfo? name then
-        if matcher.numAlts == 1 && arguments.size ≥ matcher.arity then
-          let mut productsOnly := decide (matcher.numDiscrs > 0)
-          for i in [matcher.getFirstDiscrPos:matcher.getFirstAltPos] do
-            let type ← whnf (← inferType arguments[i]!)
-            productsOnly := productsOnly && type.isAppOfArity ``Prod 2
-          if productsOnly then
-            let declaration ← getConstInfo name
-            if let some value := declaration.value? then
-              chargeBeta value arguments bounds helper?
-              let value := value.instantiateLevelParams
-                declaration.levelParams function.constLevels!
-              return ← again (value.beta arguments)
-    if (function.isConstOf ``Prod.fst || function.isConstOf ``Prod.snd) &&
-        arguments.size ≥ 3 then
-      let projection := Expr.proj ``Prod
-        (if function.isConstOf ``Prod.fst then 0 else 1) arguments[2]!
-      return ← again (mkAppN projection (arguments.extract 3 arguments.size))
+    if let some reduced ← Expr.reduceStructuralBeta? function arguments
+        (fun value arguments => chargeBeta value arguments bounds helper?) then
+      return ← again reduced
+    if let some projection := Expr.structuralProjection? function arguments reduceSubtypes then
+      return ← again projection
     if (function.isConstOf ``Morew.Problem.objective ||
         function.isConstOf ``Morew.Problem.feasible) && arguments.size ≥ 3 then
       -- Select fields of constructors; unfold named structures within the helper expansion limits.
@@ -344,7 +325,11 @@ partial def reduceChecked (source : Expr) (reduce : Expr → Bool → MetaM Expr
         let index := if function.isConstOf ``Morew.Problem.objective then 2 else 3
         return ← again (mkAppN problem.getAppArgs[index]! (arguments.extract 3 arguments.size))
       return mkAppN function (arguments.set! 2 problem)
-    return mkAppN function arguments
+    let application := mkAppN function arguments
+    if reduceVectors then
+      if let some coordinate ← Expr.literalVectorCoordinate? application then
+        return ← again coordinate
+    return application
   | _ => return expression
 
 end Morew.Elab.Expansion

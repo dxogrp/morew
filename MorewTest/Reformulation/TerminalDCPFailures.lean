@@ -18,9 +18,12 @@ open Morew Morew.DCP
 noncomputable section
 
 elab "assert_dcp_atomic% " nested:command : command => do
-  let `(command| reformulation $target:ident : $_source:ident
-      $[certificate $_alias:ident]? := by $_steps:reformulationStep*) := nested
-    | Lean.throwError "expected a reformulation command"
+  let target ← match nested with
+    | `(command| reformulation $target:ident : $_source:ident
+        $[certificate $_alias:ident]? := by $_steps:reformulationStep*) => pure target
+    | `(command| reformulation $target:ident : ($_source:term)
+        $[certificate $_alias:ident]? := by $_steps:reformulationStep*) => pure target
+    | _ => Lean.throwError "expected a reformulation command"
   let before ← Lean.getEnv
   let name := (← Lean.getCurrNamespace) ++ target.getId
   MorewTest.elabNoNewDeclarations nested fun declaration =>
@@ -41,6 +44,69 @@ private def minimum :=
       bound : 0 ≤ x
 
 private def maximum := problem (x : ℝ) maximize x
+
+private def logarithmOfRoot := problem (x : ℝ) maximize Real.log (Real.sqrt x + 1)
+
+#guard_error_fragments ["objective", "missing domain evidence", "MapsTo", "Ici"] in
+assert_dcp_atomic%
+reformulation missingRootDomain : logarithmOfRoot := by dcp
+
+private def logarithmAboveCosh :=
+  problem (x y : ℝ)
+    maximize Real.log y
+    subject to
+      bound : Real.cosh x ≤ y
+
+-- A range for the left side of a constraint is local to that expression check.
+#guard_error_fragments ["objective", "missing domain evidence", "MapsTo", "Ioi"] in
+assert_dcp_atomic%
+reformulation missingCoshRange : logarithmAboveCosh := by dcp
+
+private def logarithmAboveCoshCert : CertifiedMax (fun p : ℝ × ℝ => Real.log p.2) := by
+  have convexDomain : Convex ℝ {p : ℝ × ℝ | Real.cosh p.1 ≤ p.2} := by
+    simpa only [Set.mem_univ, true_and] using Atoms.cosh.sound.convex_epigraph
+  exact ⟨{p | Real.cosh p.1 ≤ p.2}, convexDomain,
+    .compAffine Atoms.log (AffineMap.snd (k := ℝ) (P1 := ℝ) (P2 := ℝ))
+      convexDomain (fun p hp => (Real.cosh_pos p.1).trans_le hp)⟩
+
+reformulation certifiedLogarithmAboveCosh : logarithmAboveCosh := by
+  dcp using logarithmAboveCoshCert
+
+example : certifiedLogarithmAboveCosh.dcpForm.data.toProblem = logarithmAboveCosh :=
+  certifiedLogarithmAboveCosh.dcpForm.represents
+
+private def huberLoss (threshold : ℝ) :=
+  problem (x : ℝ) minimize Fn.huber threshold x
+
+private def logSumExpLoss (n : ℕ) :=
+  problem (x : Fin n → ℝ) minimize Fn.logSumExp x
+
+private def quadraticMinimum (Q : Matrix (Fin 2) (Fin 2) ℝ) :=
+  problem (x : Fin 2 → ℝ) minimize Fn.quadForm x Q
+
+private def quadraticMaximum (Q : Matrix (Fin 2) (Fin 2) ℝ) :=
+  problem (x : Fin 2 → ℝ) maximize Fn.quadForm x Q
+
+section
+variable (threshold : ℝ) (n : ℕ) (Q : Matrix (Fin 2) (Fin 2) ℝ)
+
+#guard_error_fragments ["objective", "missing evidence for atom premise", "0 ≤ threshold"] in
+assert_dcp_atomic%
+reformulation missingHuberThreshold : (huberLoss threshold) := by dcp
+
+#guard_error_fragments ["objective", "missing evidence for atom premise", "0 < n"] in
+assert_dcp_atomic%
+reformulation missingLogSumExpDimension : (logSumExpLoss n) := by dcp
+
+#guard_error_fragments ["objective", "missing evidence for atom premise Q.PosSemidef"] in
+assert_dcp_atomic%
+reformulation missingPositiveSemidefinite : (quadraticMinimum Q) := by dcp
+
+#guard_error_fragments ["objective", "missing evidence for atom premise (-Q).PosSemidef"] in
+assert_dcp_atomic%
+reformulation missingNegativeSemidefinite : (quadraticMaximum Q) := by dcp
+
+end
 
 private def lower : CertifiedConstraint (fun x : ℝ => 0 ≤ x) :=
   ⟨Set.univ, convex_univ, .convexSet (by

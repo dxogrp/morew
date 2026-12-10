@@ -196,15 +196,30 @@ private def interval? (session : AnalysisSession) (point body : Expr) : MetaM (O
   let right ← compare (name == ``Set.Ico || name == ``Set.Ioo) value values[3]!
   return some (mkApp2 (mkConst ``And) left right)
 
-private def expandPointwise (body : Expr) (relation : Relation)
+-- Expose scalar arithmetic under the coordinate applications introduced by pointwise guards.
+private def pointwiseCoordinates (session : AnalysisSession) (lhs rhs index target : Expr) :
+    MetaM (Expr × Expr) := do
+  let left := mkApp lhs index
+  let right := mkApp rhs index
+  unless ← isDefEq target q(ℝ) do return (left, right)
+  let theorems ← session.pointwiseTheorems
+  let context ← Simp.mkContext (config := { zeta := false }) (simpTheorems := #[theorems])
+  let expose (coordinate : Expr) : MetaM Expr := do
+    let (scalar, _) ← dsimp coordinate context
+    if ← isDefEq coordinate scalar then return scalar
+    return coordinate
+  return (← expose left, ← expose right)
+
+private def expandPointwise (session : AnalysisSession) (body : Expr) (relation : Relation)
     (lhs rhs index target : Expr) : MetaM (Expr × Expr) :=
   withLocalDeclD `i index fun i => do
+    let (left, right) ← pointwiseCoordinates session lhs rhs i target
     let term ← match relation with
-      | .eq => mkEq (mkApp lhs i) (mkApp rhs i)
+      | .eq => mkEq left right
       | .le | .ge => do
         let some order ← canonicalLE? target | throwError "unsupported pointwise order"
-        let (lhs, rhs) := if let .ge := relation then (rhs, lhs) else (lhs, rhs)
-        mkAppOptM ``LE.le #[some target, some order, some (mkApp lhs i), some (mkApp rhs i)]
+        let (left, right) := if let .ge := relation then (right, left) else (left, right)
+        mkAppOptM ``LE.le #[some target, some order, some left, some right]
       | _ => throwError "strict pointwise comparisons are unsupported"
     let expanded ← mkForallFVars #[i] term
     let equivalence ← if let .eq := relation then
@@ -265,7 +280,7 @@ private partial def certify (session : AnalysisSession) (prepared : PreparedDoma
     unless !target.hasLooseBVars do reject body "dependent pointwise comparisons are unsupported"
     let some finite ← finiteInstance? index
       | reject body "pointwise comparisons require a finite index type"
-    let (expanded, equivalence) ← expandPointwise body relation lhs rhs index target
+    let (expanded, equivalence) ← expandPointwise session body relation lhs rhs index target
     let result ← withInstances [finite] (certify session prepared point expanded)
     transport point original result (← mkAppM ``Iff.symm #[equivalence])
   else if let .forallE name index rest info := body then
@@ -346,7 +361,7 @@ private partial def split (session : AnalysisSession) (point original : Expr) :
       let supported ← if let .eq := relation then Option.isSome <$> canonicalLE? type
         else canonicalRelation body relation type
       if supported && !target.hasLooseBVars then
-        let (expanded, equivalence) ← expandPointwise body relation lhs rhs index target
+        let (expanded, equivalence) ← expandPointwise session body relation lhs rhs index target
         let (rows, proof) ← split session point expanded
         return (rows, ← mkAppM ``Iff.trans #[equivalence, proof])
   if body.isConstOf ``True then return ([], mkApp (mkConst ``Iff.rfl) body)

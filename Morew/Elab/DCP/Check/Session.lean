@@ -54,6 +54,7 @@ private meta structure Session where
   denials : Nat := 0
   deferredConstants : Nat := 0
   active : Array (Expr × Curvature) := #[]
+  pointwiseTheorems? : Option SimpTheorems := none
 
 initialize registerTraceClass `morew.dcp.search
 
@@ -81,6 +82,17 @@ meta def AnalysisSession.create (config? : Option Config := none)
 meta def AnalysisSession.finiteInstances (session : AnalysisSession) (domain : Expr) :
     MetaM (Array Expr) :=
   session.finiteInventory.finiteInstances domain
+
+/-- Read the fixed simp theorems for scalar coordinates of pointwise constraints. -/
+meta def AnalysisSession.pointwiseTheorems (session : AnalysisSession) : MetaM SimpTheorems := do
+  if let some theorems := (← session.state.get).pointwiseTheorems? then return theorems
+  let mut theorems : SimpTheorems := {}
+  for name in #[``Pi.zero_apply, ``Pi.one_apply, ``Pi.ofNat_apply, ``Pi.natCast_apply, ``Pi.intCast_apply,
+      ``Pi.neg_apply, ``Pi.inv_apply, ``Pi.add_apply, ``Pi.sub_apply, ``Pi.mul_apply, ``Pi.div_apply,
+      ``Pi.pow_apply, ``Pi.smul_apply, ``Pi.smul_apply'] do
+    theorems ← theorems.addConst name
+  session.state.modify fun state => { state with pointwiseTheorems? := some theorems }
+  return theorems
 
 /-- Form a canonical domain intersection while sharing its finite-index inventory. -/
 meta def AnalysisSession.intersectDomain (session : AnalysisSession) (left right : Expr) :
@@ -142,6 +154,11 @@ meta structure RangeProducer where
   mayHaveFact : MetaM Bool
   /-- Visit facts until the caller proves its obligation. -/
   use : (Expr → MetaM (Option Expr)) → MetaM (Option Expr)
+  /-- Read the first fact without charging a search step. The caller charges on use. -/
+  first? : MetaM (Option Expr) := pure none
+  /-- Offer stable certificates only for accepted functions. Use the same stability
+  contract as `Evidence.CheckedRanges`. -/
+  useRelevant : Evidence.CheckedRanges := fun _ _ _ => pure none
 
 /-- Optional lazy range evidence retained by a checked expression. -/
 meta abbrev OutputRanges := Option RangeProducer
@@ -152,21 +169,24 @@ meta def OutputRanges.join : OutputRanges → OutputRanges → OutputRanges
   | left, none => left
   | some left, some right => some {
     mayHaveFact := do if ← left.mayHaveFact then pure true else right.mayHaveFact
+    first? := do if let some proof ← left.first? then pure (some proof) else right.first?
     use := fun use => do
       if let some proof ← left.use use then return some proof
-      right.use use }
+      right.use use
+    useRelevant := fun proceed specialize use => do
+      if let some proof ← left.useRelevant proceed specialize use then return some proof
+      unless ← proceed do return none
+      right.useRelevant proceed specialize use }
 
 /-- Test whether any lazy range facts remain available. -/
 meta def OutputRanges.mayHaveFact : OutputRanges → MetaM Bool
   | none => pure false
   | some provide => provide.mayHaveFact
 
-/-- Consume range facts until an obligation is proved. -/
-meta def OutputRanges.prove (ranges : OutputRanges) (use : Expr → MetaM (Option Expr)) :
-    MetaM (Option Expr) :=
-  match ranges with
+/-- Read at most one range fact for an exact match. -/
+meta def OutputRanges.first? : OutputRanges → MetaM (Option Expr)
   | none => pure none
-  | some provide => provide.use use
+  | some provide => provide.first?
 
 /-- Generate a bound range in its original scope, then consume its closed proof
 in the caller context, which may contain additional hypotheses. -/
@@ -177,12 +197,25 @@ meta def OutputRanges.bind (ranges : OutputRanges) (close : Expr → MetaM Expr)
   let instances ← getLocalInstances
   return some {
     mayHaveFact := withLCtx context instances provide.mayHaveFact
+    first? := withLCtx context instances do
+      let some proof ← provide.first? | return none
+      return some (← close proof)
     use := fun use => do
       let caller ← getLCtx
       let callerInstances ← getLocalInstances
       withLCtx context instances <| provide.use fun proof => do
         let proof ← close proof
-        withLCtx caller callerInstances (use proof) }
+        withLCtx caller callerInstances (use proof)
+    useRelevant := fun proceed specialize use => do
+      let caller ← getLCtx
+      let callerInstances ← getLocalInstances
+      withLCtx context instances <| provide.useRelevant proceed
+        (fun function => do
+          let function ← close function
+          withLCtx caller callerInstances (specialize function))
+        (fun specializations proof => do
+          let proof ← close proof
+          withLCtx caller callerInstances (use specializations proof)) }
 
 /-- Internal checked expression together with lazy ranges and scheduling information. -/
 meta structure Result where

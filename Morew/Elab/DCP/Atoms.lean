@@ -7,7 +7,7 @@ module
 public import Morew.DCP.Atoms
 public meta import Morew.Elab.DCP.Registry
 
-/-! Register scalar DCP atoms, the two-argument extrema, and fixed linear operators. -/
+/-! Register the built-in DCP atoms. -/
 
 attribute [morew_dcp]
   Morew.DCP.Atoms.dotProductConstLeft
@@ -26,3 +26,27 @@ attribute [morew_dcp]
   Morew.DCP.Atoms.exp
   Morew.DCP.Atoms.log
   Morew.DCP.Atoms.sqrt
+  Morew.DCP.Atoms.huber
+  Morew.DCP.Atoms.huberNonneg
+  Morew.DCP.Atoms.huberNonpos
+  Morew.DCP.Atoms.quadForm
+  Morew.DCP.Atoms.quadFormNative
+  Morew.DCP.Atoms.quadFormConcave
+  Morew.DCP.Atoms.quadFormNativeConcave
+  Morew.DCP.Atoms.dotProductSelf
+  Morew.DCP.Atoms.norm2Sq
+  Morew.DCP.Atoms.entr
+  Morew.DCP.Atoms.negMulLog
+  Morew.DCP.Atoms.entrNative
+  Morew.DCP.Atoms.entrNegProductNative
+  Morew.DCP.Atoms.relEntr
+  Morew.DCP.Atoms.relEntrNative
+  Morew.DCP.Atoms.klDiv
+  Morew.DCP.Atoms.klDivNative
+  Morew.DCP.Atoms.softplus
+  Morew.DCP.Atoms.softplusNative
+  Morew.DCP.Atoms.logSumExp
+  Morew.DCP.Atoms.logSumExpNative
+  Morew.DCP.Atoms.cosh
+  Morew.DCP.Atoms.coshNonneg
+  Morew.DCP.Atoms.coshNonpos

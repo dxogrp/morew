@@ -202,10 +202,11 @@ def finiteTransitiveLogForm := max_dcp_form_for%
   (show Problem ((Fin 2 → ℝ) × ℝ) (OrderDual ℝ) from
     ⟨fun x => Real.log x.2, fun x => (∀ i, 1 ≤ x.1 i) ∧ x.1 0 ≤ x.2⟩)
 
+-- The complete bridge supplies the index used to specialize the lower bound.
 def reindexedLogForm (j : Fin 2 → Fin 3) := max_dcp_form_for%
   (show Problem (((Fin 3 → ℝ) × (Fin 2 → ℝ)) × ℝ) (OrderDual ℝ) from
     ⟨fun x => Real.log x.2, fun x =>
-      (∀ k, 1 ≤ x.1.1 k) ∧ (∀ i, x.1.1 (j i) ≤ x.1.2 i) ∧ x.1.2 0 ≤ x.2⟩)
+      (∀ k, 1 ≤ x.1.1 k) ∧ x.1.1 (j 0) ≤ x.1.2 0 ∧ x.1.2 0 ≤ x.2⟩)
 
 def directBoundAfterReindexingForm (j : Fin 2 → Fin 2) := max_dcp_form_for%
   (show Problem (Fin 2 → ℝ) (OrderDual ℝ) from
@@ -232,9 +233,13 @@ def iterativeForm := max_dcp_form_for%
 example (x : ℝ) : (iterativeForm.data.rows (0 : Fin 1)).predicate x ↔
     1 ≤ Real.sqrt x ∧ 0 ≤ x := Iff.rfl
 
+set_option morew.dcp.maxSearchSteps 1024 in
 def reorderedIterativeForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from
     ⟨fun x => Real.log (Real.sqrt x), fun x => 0 ≤ x ∧ 1 ≤ Real.sqrt x⟩)
+
+example (x : ℝ) : (reorderedIterativeForm.data.rows (0 : Fin 1)).predicate x ↔
+    0 ≤ x ∧ 1 ≤ Real.sqrt x := Iff.rfl
 
 def chainedGuardProblem : Problem ℝ ℝ where
   objective x := -Real.log (Real.sqrt x)

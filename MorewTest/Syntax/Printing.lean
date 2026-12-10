@@ -60,6 +60,51 @@ info: problem (n : Nat)
 #guard_msgs in
 #printp boundedMaximum
 
+/-! Maximization changes the objective order after resolving its operations. -/
+
+noncomputable def maximizingMinimum :=
+  problem (x : ℝ) maximize min x 3
+
+noncomputable def maximizingMaximum :=
+  problem (x : ℝ) maximize max x 3
+
+noncomputable def maximizingAbsoluteValue :=
+  problem (x : ℝ) maximize |x|
+
+example (x : ℝ) : (maximizingMinimum.objective x : ℝ) = min x 3 := rfl
+example (x : ℝ) : (maximizingMaximum.objective x : ℝ) = max x 3 := rfl
+example (x : ℝ) : (maximizingAbsoluteValue.objective x : ℝ) = |x| := rfl
+
+abbrev MaximizedReal := OrderDual ℝ
+
+noncomputable def aliasedMaximum : Problem ℝ MaximizedReal :=
+  problem (x : ℝ) maximize min x 3
+
+example (x : ℝ) : (aliasedMaximum.objective x : ℝ) = min x 3 := rfl
+
+/--
+info: problem (x : ℝ)
+  maximize min x 3
+-/
+#guard_msgs in
+#printp maximizingMinimum
+
+section
+variable {α : Type} [LinearOrder α] [OfNat α 0]
+
+def genericMinimumMaximum : Problem (α × α) (OrderDual α) :=
+  problem (x y : _) maximize min x y
+
+example (x y : α) :
+    (genericMinimumMaximum.objective (x, y) : α) = min x y := rfl
+
+def expectedValueMaximum : Problem Unit (OrderDual α) :=
+  problem (_point : Unit) maximize 0
+
+example : (expectedValueMaximum.objective () : α) = 0 := rfl
+
+end
+
 /-! Family parameters remain source references after their section closes. -/
 
 section

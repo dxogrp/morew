@@ -283,18 +283,7 @@ private def rangeRise (x : ℝ) : ℝ := Real.exp x
   sound := convexOn_exp
   ranges := [{ target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }]
 
-private def aRangeRise : Atom Set.univ .convex rangeRise where
-  sound := convexOn_exp
-
--- Range metadata works before and after an earlier-sorting curvature atom is registered.
-run_elab do
-  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (rangeRise x) ^ 2))
-  let domain ← univDomain source
-  check source domain .convex
-  check source domain .convex true (some { maxExpansionDepth := 0 })
-
-attribute [morew_dcp] aRangeRise
-
+-- Checked child ranges are available through arithmetic and finite sums.
 run_elab do
   for term in #[
       ← `(fun x : ℝ => (rangeRise x) ^ 2),
@@ -305,13 +294,17 @@ run_elab do
     check source domain .convex
     check source domain .convex true (some { maxExpansionDepth := 0 })
 
-private def guardedRise (_a x : ℝ) : ℝ := Real.exp x
-
-@[morew_dcp] private def aGuardedRise (a : ℝ) :
-    Atom Set.univ .convex (guardedRise a) where
+@[morew_dcp] private def aRangeRise : Atom Set.univ .convex rangeRise where
   sound := convexOn_exp
 
-@[morew_dcp] private def zGuardedRise (a : ℝ) (_ha : 0 < a) :
+-- The earlier curvature atom is selected, and its certificate has no output bounds.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (rangeRise x) ^ 2))
+  check source (← univDomain source) .convex false (some { maxExpansionDepth := 0 })
+
+private def guardedRise (_a x : ℝ) : ℝ := Real.exp x
+
+@[morew_dcp] private def guardedRiseAtom (a : ℝ) (_ha : 0 < a) :
     Atom (Set.Iic 0) .convex (guardedRise a) where
   sound := convexOn_exp.subset (fun _ _ => Set.mem_univ _) (convex_Iic (0 : ℝ))
   ranges := [{

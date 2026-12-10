@@ -8,6 +8,7 @@ module
 import MorewTest.DCP.CheckSupport
 import Mathlib.Analysis.Normed.Module.Convex
 import Mathlib.Analysis.SpecialFunctions.Log.NegMulLog
+import Mathlib.Analysis.SpecialFunctions.Trigonometric.DerivHyp
 import Mathlib.Analysis.InnerProductSpace.PiL2
 import Mathlib.Analysis.Matrix.Normed
 import Mathlib.Tactic.Linarith
@@ -428,10 +429,16 @@ private def uniformSum {n : Nat} (x : Fin n → ℝ) : ℝ := ∑ i, x i
 
 -- A symbolic family uses uniform directions and child ranges to meet a product domain.
 run_elab do
-  let family ← MorewTest.Affine.elaborate (←
-    `(fun (n : Nat) (x : Fin n → ℝ) => (uniformSum (fun i => rise (x i))) ^ 2))
-  lambdaBoundedTelescope family 1 fun _ source => do
-    check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
+  for term in #[
+      ← `(fun (n : Nat) (x : Fin n → ℝ) => (uniformSum (fun i => rise (x i))) ^ 2),
+      ← `(fun (n : Nat) (x : Fin n → ℝ) => uniformSum (fun i =>
+        Real.cosh (x i) + Real.cosh (x i + 1) + Real.cosh (x i + 2) +
+          Real.cosh (x i + 3) - 4)),
+      ← `(fun (n : Nat) (x : ℝ) => uniformSum (n := n) (fun _i =>
+        Real.cosh x + Real.cosh (x + 1) + Real.cosh (x + 2) + Real.cosh (x + 3) - 4))] do
+    let family ← MorewTest.Affine.elaborate term
+    lambdaBoundedTelescope family 1 fun _ source => do
+      check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
 
 -- Constant-coordinate composition retains child ranges for a symbolic product domain.
 section
@@ -529,6 +536,90 @@ run_elab do
   check source (← univDomain source) .convex true
     (some { maxExpansionDepth := 0, maxSearchSteps := 32 })
 
+-- A strict range that does not match the domain leaves the budget for sign reasoning.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (Real.exp x) ^ 2))
+  check source (← univDomain source) .convex true
+    (some { maxExpansionDepth := 0, maxSearchSteps := 14 })
+
+private def deferredExp (x : ℝ) : ℝ := Real.exp x
+
+private def shiftedCosh (x : ℝ) : ℝ := Real.cosh x
+
+@[morew_dcp] private def shiftedCoshAtom : Atom Set.univ .convex shiftedCosh where
+  sound := Morew.DCP.Atoms.cosh.sound
+  ranges :=
+    { target := Set.Ici 1, sound := fun x _ => Real.one_le_cosh x } ::
+    List.replicate 256 { target := Set.Ici 0, sound := fun x _ => (Real.cosh_pos x).le }
+
+-- A usable checked bound closes arithmetic without visiting the remaining ranges.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (shiftedCosh x - 1) ^ 2))
+  check source (← univDomain source) .convex true
+    (some { maxExpansionDepth := 0, maxSearchSteps := 96 })
+  let family ← MorewTest.Affine.elaborate (←
+    `(fun (y : ℝ) (_hy : 0 ≤ y) (x : ℝ) => (shiftedCosh x + y - 1) ^ 2))
+  lambdaBoundedTelescope family 2 fun _ source => do
+    check source (← univDomain source) .convex true
+      (some { maxExpansionDepth := 0, maxSearchSteps := 96 })
+
+private def deferredExpRanges : Nat → List (RangeFact Set.univ deferredExp)
+  | 0 => [{ target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }]
+  | n + 1 => deferredExpRanges n
+
+@[morew_dcp] private def deferredExpAtom : Atom Set.univ .convex deferredExp where
+  sound := convexOn_exp
+  ranges := deferredExpRanges 512
+
+-- An expensive optional range must leave available local domain evidence usable.
+run_elab do
+  let expression ← MorewTest.Affine.elaborate (←
+    `(fun (_h : Set.MapsTo deferredExp Set.univ (Set.Ici (0 : ℝ))) (x : ℝ) => (deferredExp x) ^ 2))
+  lambdaBoundedTelescope expression 1 fun _ source => do
+    check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
+
+private def nativeExpRangeDelay : Nat → List (RangeFact Set.univ Real.exp)
+  | 0 => []
+  | n + 1 => nativeExpRangeDelay n
+
+private def expWithDelayedRanges : Atom Set.univ .convex Real.exp where
+  sound := convexOn_exp
+  ranges := nativeExpRangeDelay 100000
+
+private def expWithDelayedTail : Atom Set.univ .convex Real.exp where
+  sound := convexOn_exp
+  ranges := { target := Set.univ, sound := fun _ _ => Set.mem_univ _ } :: nativeExpRangeDelay 100000
+
+private def expWithTrivialRanges : Atom Set.univ .convex Real.exp where
+  sound := convexOn_exp
+  ranges := List.replicate 128 { target := Set.univ, sound := fun _ _ => Set.mem_univ _ }
+
+-- Intrinsic sign rules remain available when optional ranges add no usable facts.
+section
+attribute [-morew_dcp] Morew.DCP.Atoms.exp
+
+section
+attribute [local morew_dcp] expWithDelayedRanges
+run_elab withoutExpansion (← `(fun x : ℝ => (1 + Real.exp x) ^ 2)) .convex
+end
+
+section
+attribute [local morew_dcp] expWithDelayedTail
+run_elab withoutExpansion (← `(fun x : ℝ => (1 + Real.exp x) ^ 2)) .convex
+end
+
+section
+attribute [local morew_dcp] expWithTrivialRanges
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (1 + Real.exp x) ^ 2))
+  let domain ← univDomain source
+  for config in #[{ maxExpansionDepth := 0 }, { maxExpansionDepth := 0, maxSearchSteps := 96 }] do
+    check source domain .convex (config? := some config)
+      (selection? := some (.declaration ``Morew.DCP.Atoms.squareNonneg))
+end
+
+end
+
 -- Successful monotone composition does not retry each nested child as affine.
 run_elab do
   let source ← withLocalDeclD `x (mkConst ``Real) fun x => do
@@ -613,7 +704,7 @@ run_elab do
   let convexity ← `(convex_Ici (𝕜 := ℝ) (0 : ℝ))
   -- The named registered atom works at zero without exposing the unsupported body.
   onWithoutExpansion (← `(fun x : ℝ => boundaryEntropy x)) domain convexity .concave
-  onWithoutExpansion (← `(fun x : ℝ => Real.negMulLog x)) domain convexity .concave false
+  onWithoutExpansion (← `(fun x : ℝ => Real.negMulLog x)) domain convexity .concave
   -- Explicit selection must reject the narrower domain, even though automatic selection succeeds.
   onWithoutExpansion (← `(fun x : ℝ => boundaryEntropy x)) domain convexity .concave false
     (some (.declaration ``boundaryEntropyPositive))

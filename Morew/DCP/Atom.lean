@@ -59,4 +59,14 @@ def Atom.weaken {domain : Set X} {source target : Curvature} {f : X → ℝ}
   monotonicity := atom.monotonicity
   ranges := atom.ranges
 
+/-- Restrict an atom to a smaller convex domain, retaining its comparison and output ranges. -/
+def Atom.restrict {domain smaller : Set X} {curvature : Curvature} {f : X → ℝ}
+    (atom : Atom domain curvature f) (inclusion : smaller ⊆ domain)
+    (hSmaller : Convex ℝ smaller) : Atom smaller curvature f where
+  sound := atom.sound.restrict inclusion hSmaller
+  monotonicity := {
+    relation := atom.monotonicity.relation
+    sound := fun _ hx _ hy h => atom.monotonicity.sound (inclusion hx) (inclusion hy) h }
+  ranges := atom.ranges.map fun range => ⟨range.target, range.sound.mono_left inclusion⟩
+
 end Morew.DCP

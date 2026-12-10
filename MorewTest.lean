@@ -69,7 +69,13 @@ public import MorewTest.DCP.Composition
 public import MorewTest.DCP.Constraints
 public import MorewTest.DCP.Custom
 public import MorewTest.DCP.Evidence
+public import MorewTest.DCP.Evidence.Comparisons
+public import MorewTest.DCP.Evidence.Ranges
+public import MorewTest.DCP.Evidence.Structural
+public import MorewTest.DCP.Evidence.Support
+public import MorewTest.DCP.Evidence.Transactions
 public import MorewTest.DCP.Expressions
+public import MorewTest.DCP.ExtendedAtoms
 public import MorewTest.DCP.Form
 public import MorewTest.DCP.Registry
 public import MorewTest.DCP.Registry.Source
@@ -321,6 +327,9 @@ public import MorewTest.Reformulation.TerminalConicCustom
 public import MorewTest.Reformulation.TerminalConicFailures
 public import MorewTest.Reformulation.TerminalConicSection
 public import MorewTest.Reformulation.TerminalDCP
+public import MorewTest.Reformulation.TerminalDCP.Basic
+public import MorewTest.Reformulation.TerminalDCP.Composition
+public import MorewTest.Reformulation.TerminalDCP.Domains
 public import MorewTest.Reformulation.TerminalDCPFailures
 public import MorewTest.Reformulation.TerminalDCPImported
 public import MorewTest.Reformulation.TerminalEvidence

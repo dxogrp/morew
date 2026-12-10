@@ -27,6 +27,11 @@ structure Reduction where
 
 namespace Reduction
 
+/-- Structural reduction for atom templates and queries outside an analysis session. -/
+def structural (expression : Expr) (check : MetaM Unit := pure ()) : MetaM Expr :=
+  Expr.reduceStructure expression (unfoldProblems := false) (reduceSubtypes := true)
+    (check := check) (reduceVectors := true)
+
 /-- Start one reduction session for an expression. -/
 def create (config : Expansion.Config) : MetaM Reduction :=
   return { config, session := ← IO.mkRef {} }
@@ -56,21 +61,22 @@ def substituteLet (reduction : Reduction) (type value body : Expr) : MetaM Expr 
 /-- Reduce source structure without unfolding named helpers. Coordinate selection and
 substitution use the same accounting as helper expansion. -/
 partial def reduce (reduction : Reduction) (point expression : Expr)
-    (preserveLets : Bool := true) : MetaM Expr := do
+    (preserveLets : Bool := true) (check : MetaM Unit := pure ()) : MetaM Expr := do
   let expression ← reduction.checked <| Expansion.reduceChecked expression
-    (fun expression preserve => Expr.reduceStructure expression preserve (some point))
-    reduction.config reduction.helper?
+    (fun expression preserve => Expr.reduceStructure expression preserve (some point)
+      (reduceSubtypes := true) (check := check) (reduceVectors := true))
+    reduction.config reduction.helper? (reduceSubtypes := true) (check := check)
+    (reduceVectors := true)
   if !preserveLets then
     if let .letE _ type value body _ := expression then
-      return ← reduction.reduce point (← reduction.substituteLet type value body) false
-  let arguments := expression.getAppArgs
-  if expression.isAppOfArity ``Matrix.vecCons 5 then
-    let some index ← getNatValue? (← whnf (← mkAppM ``Fin.val #[arguments[4]!]))
-      | return expression
-    if index == 0 then return ← reduction.reduce point arguments[2]! preserveLets
-    let tailIndex ← mkAppM ``Fin.ofNat #[arguments[1]!, mkNatLit (index - 1)]
-    return ← reduction.reduce point (mkApp arguments[3]! tailIndex) preserveLets
+      return ← reduction.reduce point (← reduction.substituteLet type value body) false check
   return expression
+
+/-- Inspect the matching view without consuming the caller's helper-expansion budget. -/
+def probe (reduction : Reduction) (point expression : Expr) : MetaM Expr := do
+  let session ← IO.mkRef (← reduction.session.get)
+  { reduction with session }.reduce point expression false
+    (Core.checkSystem "DCP operand discovery")
 
 /-- Unfold one helper head and retain attribution, including for a projected problem field. -/
 def unfoldStep? (reduction : Reduction) (expression : Expr) (depth : Nat) :
