@@ -455,6 +455,19 @@ example : ConcaveOn (β := ℝ) ℝ {p | (shiftedRootUtility n i).feasible p}
 
 end
 
+def shiftedRootWithAffineBounds :=
+  problem (x w z : ℝ)
+    maximize Real.log (Real.sqrt x + w - 1)
+    subject to
+      margin : 1 ≤ z
+      bridge : z ≤ x
+      lower : 1 ≤ w
+
+reformulation certifiedShiftedRootWithAffineBounds : shiftedRootWithAffineBounds := by dcp
+
+example : certifiedShiftedRootWithAffineBounds.dcpForm.data.toProblem = shiftedRootWithAffineBounds :=
+  certifiedShiftedRootWithAffineBounds.dcpForm.represents
+
 def sumOfRootsUtility (offset : ℝ) :=
   problem (x y : ℝ)
     maximize Real.log (Real.sqrt (y - 1) + Real.sqrt (x + offset))

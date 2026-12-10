@@ -622,13 +622,17 @@ private partial def proveIntrinsicPremise (goal : Expr) (depth : Nat)
       return some declaration.toExpr then
     return some proof
   let structuralPass := intrinsic.pass == .structural
+  unless structuralPass do
+    if let some proof ← attempt goal do
+        (← read).extra goal then
+      return some proof
   if structuralPass && !goal.hasFVar then return ← proveNumeric goal
   let comparison? ← (← realComparison? goal).mapM (normalizeComparisonOperands · spend)
   let structuralGoal := comparison?.getD goal
   let structuralFirst ← if structuralPass then do
     match ← signView? structuralGoal with
     | some (_, value) => pure (!hasLocalHead (← Expr.reduceStructure value (preserveLets := true)))
-    | none => pure structuralGoal.isForall
+    | none => pure comparison?.isNone
   else pure false
   let structural :=
     if !structuralPass || structuralFirst then attempt goal (proveStructural structuralGoal depth)
@@ -744,8 +748,8 @@ private partial def specializeLinearFamily (templates : Array LinearTemplate)
       return some proof
   return none
 
--- Consume the offered ranges in one traversal. Combine comparisons that also
--- hold in the caller's scope and use callback-local proofs inside the callback.
+-- Consume the offered ranges in one traversal. Proofs may use auxiliary declarations
+-- introduced by the callback, provided their free variables belong to the caller.
 private partial def linearWithRanges (goal : Expr) (linear : LinearFacts)
     (depth : Nat) : SearchM (Option Expr) := do
   let some ranges := (← read).ranges | return none
@@ -772,9 +776,9 @@ private partial def linearWithRanges (goal : Expr) (linear : LinearFacts)
               completeLinearFact fact #[] prepared.byType depth
             else matchLinearFact targets fact prepared.byType depth (some linear.indexInScope)
           if let some proof := proof? then
+            unless (collectFVars {} proof).fvarIds.all caller.contains do continue
             prepared ← prepared.add proof
-            if (collectFVars {} proof).fvarIds.all caller.contains &&
-                proof.getUsedConstants.all environment.contains then
+            if proof.getUsedConstants.all environment.contains then
               retained ← retained.add proof
         let (result, checked) ← tryFocusedLinearFacts goal prepared
         collected.set (if retained.proofs == checked.proofs then checked else retained)
@@ -788,10 +792,18 @@ private partial def tryFocusedLinearFacts (goal : Expr) (linear : LinearFacts) :
     SearchM (Option Expr × LinearFacts) := do
   if let some proof := linear.byType[goal]? then return (some proof, linear)
   if linear.proofs.isEmpty then return (none, linear)
-  if (← read).intrinsic?.any (·.pass == .structural) then
-    return (← tryClosedThreshold goal linear, linear)
+  let structural := (← read).intrinsic?.any (·.pass == .structural)
+  if structural then
+    if let some proof ← tryClosedThreshold goal linear then return (some proof, linear)
   let relevant ← focusedComparisons goal linear.proofs
   if relevant.isEmpty || relevant == linear.focusedArithmetic then return (none, linear)
+  -- The threshold check handles isolated bounds on an unchanged term. Use
+  -- arithmetic for chains, equalities, and bounds that contain arithmetic.
+  if structural && relevant.size == 1 then
+    let comparison ← inferType relevant[0]!
+    unless comparison.isAppOf ``Eq ||
+        (comparisonEndpoints comparison).any (fun term => (arithmeticApplication? term).isSome) do
+      return (none, linear)
   let compare : SearchM (Option Expr × LinearFacts) := do
     unless ← spend do return (none, linear)
     let proof ← attemptLinearArithmetic goal relevant

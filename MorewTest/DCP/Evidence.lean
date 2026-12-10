@@ -81,6 +81,10 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     0 < 1 - (max x y + w)))
   checkEvidence (← `(fun (a b x y : ℝ) (_ : a < 0) (_ : 0 < b) (_ : x ≤ y) =>
     0 < y - (x + a * b)))
+  checkEvidence (← `(fun (x w : ℝ) (_ : 1 ≤ x + (1 / 2 : ℝ)) (_ : 1 ≤ w) =>
+    0 < Real.sqrt x + w - 1))
+  checkEvidence (← `(fun (x y : ℝ) (_ : 0 < x) (_ : 2 ≤ y) => 2 < x ^ 2 + y))
+  checkEvidence (← `(fun (x y : ℝ) (_ : 0 < x) (_ : 2 ≤ y) => 2 < |x| + y))
 
 -- A sum sign can use an index and membership opened for its summand.
 run_cmd Lean.Elab.Command.liftTermElabM do
@@ -463,6 +467,21 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 private structure Nonnegative (x : ℝ) where
   proof : 0 ≤ x
 
+-- A caller can supply a direct premise for an elementary rule.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (x : ℝ) (_ : PLift (0 < x)) => 0 < Real.sqrt x))
+  lambdaTelescope statement fun parameters goal => do
+    let positive ← mkProjection parameters[1]! `down
+    let premise ← inferType positive
+    let extra (target : Expr) : MetaM (Option Expr) := do
+      return if ← isDefEq target premise then some positive else none
+    let before ← getMCtx
+    let some proof ← Evidence.prove? goal (extra := extra)
+      | throwError "square root sign did not use the supplied premise"
+    MorewTest.assertExprMVarStateUnchanged before "DCP structural premise callback"
+    MorewTest.checkCompleteWithKernel proof "incomplete structural premise evidence"
+
 private meta def checkRangeEvidence (goal : Expr) (ranges : Evidence.RangeProvider)
     (rules : Evidence.RuleProvider := fun _ _ _ => pure none) (maxSteps : Nat := 4096) :
     MetaM Unit := do
@@ -499,6 +518,9 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     if (← Evidence.proveWithRanges? goal (ranges := leaking)).isSome then
       throwError "range evidence escaped its local assumption"
     MorewTest.assertExprMVarStateUnchanged before "range callback scope"
+    checkRangeEvidence goal fun sources prove use => do
+      if let some proof ← leaking sources prove use then return some proof
+      use range
 
 -- A range can provide a checked sign for an endpoint of a grounded comparison.
 run_cmd Lean.Elab.Command.liftTermElabM do
