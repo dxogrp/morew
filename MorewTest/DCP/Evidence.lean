@@ -89,6 +89,16 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => fun (_ : 1 ≤ x) => x > 0))
   checkEvidence (← `(fun x : ℝ => fun (_ : @GE.ge ℝ ⟨fun a b => b ≤ a⟩ x 1) => 0 < x)) false
 
+private noncomputable abbrev affineMargin (x : ℝ) : ℝ := x + 1
+
+-- Reducible aliases preserve the connections between linear comparisons.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (x y : ℝ) (_ : 1 ≤ x + 1) (_ : x + 1 ≤ y) => 0 < y))
+  checkEvidence (← `(fun (x y : ℝ) (_ : 1 ≤ affineMargin x) (_ : x + 1 ≤ y) => 0 < y))
+  checkEvidence (← `(fun (x y : ℝ) (_ : affineMargin x ≤ y) (_ : 1 ≤ x + 1) => 0 < y))
+  checkEvidence (← `(fun (x y : ℝ) (_ : 1 ≤ x) (_ : x ≤ y + 1) => 0 < affineMargin y))
+  checkEvidence (← `(fun (x y : ℝ) (_ : 1 ≤ y) (_ : y ≤ 2 * affineMargin x - 2) => 0 < x))
+
 -- Linear evidence uses bounds connected to the requested comparison.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x y : ℝ) (_ : x ≤ 0) (_ : 1 ≤ x) => 0 < y)) false

@@ -232,9 +232,13 @@ def iterativeForm := max_dcp_form_for%
 example (x : ℝ) : (iterativeForm.data.rows (0 : Fin 1)).predicate x ↔
     1 ≤ Real.sqrt x ∧ 0 ≤ x := Iff.rfl
 
+set_option morew.dcp.maxSearchSteps 1024 in
 def reorderedIterativeForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from
     ⟨fun x => Real.log (Real.sqrt x), fun x => 0 ≤ x ∧ 1 ≤ Real.sqrt x⟩)
+
+example (x : ℝ) : (reorderedIterativeForm.data.rows (0 : Fin 1)).predicate x ↔
+    0 ≤ x ∧ 1 ≤ Real.sqrt x := Iff.rfl
 
 def chainedGuardProblem : Problem ℝ ℝ where
   objective x := -Real.log (Real.sqrt x)

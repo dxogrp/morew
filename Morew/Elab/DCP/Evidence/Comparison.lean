@@ -242,17 +242,6 @@ def reduceLinearCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM 
     return .continue)
   return result
 
-/-- Normalize coordinates and indices in both operands of a comparison recognized by
-`realComparison?`, using the caller's budget during traversal. -/
-def reduceComparisonCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
-    (comparison : Expr) (charge : m Bool) : m Expr := do
-  let args := comparison.getAppArgs
-  let leftIndex := args.size - 2
-  let rightIndex := args.size - 1
-  let left ← reduceLinearCoordinates args[leftIndex]! charge
-  let right ← reduceLinearCoordinates args[rightIndex]! charge
-  return mkAppN comparison.getAppFn ((args.set! leftIndex left).set! rightIndex right)
-
 /-- Inspect the head and operands of a comparison or elementary arithmetic
 application without entering its types or instances. -/
 def arithmeticApplication? (term : Expr) : Option (Name × Array Expr) := do
@@ -275,6 +264,56 @@ private def isNumeralCast (term : Expr) : Bool :=
       head.isConstOf ``NatCast.natCast || head.isConstOf ``IntCast.intCast ||
       head.isConstOf ``RatCast.ratCast) &&
       !(value.hasFVar || value.hasMVar || value.hasLooseBVars)
+
+private def scalarOperands? (term : Expr) : Option (Array Expr) := do
+  let (head, operands) ← arithmeticApplication? term
+  guard (head != ``Eq && head != ``LE.le && head != ``LT.lt)
+  return operands
+
+-- Only expose aliases that lead to an arithmetic expression or a scalar leaf.
+-- Native operations and class projections retain their original applications.
+private def exposeOperandAlias [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
+    (env : Environment) (original : Expr) (charge : m Bool) : m Expr := do
+  let mut term := original
+  repeat
+    if (scalarOperands? term).isSome || term.isFVar || term.isProj ||
+        term.isAppOfArity ``OfNat.ofNat 3 || isNumeralCast term then
+      return term
+    let some name := term.getAppFn.constName? | return original
+    unless getReducibilityStatusCore env name == .reducible do return original
+    if (← (getProjectionFnInfo? name : MetaM _)).isSome then return original
+    unless ← charge do return original
+    (Core.checkSystem "DCP comparison alias unfolding" : MetaM Unit)
+    let some expanded ← (do delta? term : MetaM (Option Expr)) | return original
+    if expanded == term then return original
+    term ← reduceLinearCoordinates expanded charge
+
+/-- Normalize a scalar comparison operand definitionally, using the caller's
+budget for coordinate reduction and alias unfolding. Rebuild only arithmetic
+operands so the original types and operation instances are retained. -/
+partial def normalizeComparisonOperand [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
+    (operand : Expr) (charge : m Bool) : m Expr := do
+  let env ← (getEnv : MetaM Environment)
+  let rec visit (operand : Expr) : m Expr := controlAt MetaM fun run => Meta.withIncRecDepth do
+    Core.checkSystem "DCP comparison operand normalization"
+    run do
+      let operand ← exposeOperandAlias env operand charge
+      let some operands := scalarOperands? operand | return operand
+      let normalized ← operands.mapM visit
+      if normalized == operands then return operand
+      let args := operand.getAppArgs
+      return mkAppN operand.getAppFn (args.extract 0 (args.size - operands.size) ++ normalized)
+  visit (← reduceLinearCoordinates operand charge)
+
+/-- Normalize both operands of a comparison recognized by `realComparison?`. -/
+def normalizeComparisonOperands [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
+    (comparison : Expr) (charge : m Bool) : m Expr := do
+  let args := comparison.getAppArgs
+  let leftIndex := args.size - 2
+  let rightIndex := args.size - 1
+  let left ← normalizeComparisonOperand args[leftIndex]! charge
+  let right ← normalizeComparisonOperand args[rightIndex]! charge
+  return mkAppN comparison.getAppFn ((args.set! leftIndex left).set! rightIndex right)
 
 private partial def needsArithmeticNormalization (term : Expr) : Bool :=
   term.isAppOfArity ``HSMul.hSMul 6 || isNumeralCast term ||

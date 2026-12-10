@@ -217,6 +217,30 @@ reformulation certifiedLoss : lossMinimum := by dcp
 example : certifiedLoss.dcpForm.data.toProblem = lossMinimum :=
   certifiedLoss.dcpForm.represents
 
+abbrev margin (x : ℝ) : ℝ := x + 1
+
+def directLogMargin :=
+  problem (x : ℝ)
+    maximize Real.log (x + 1)
+    subject to
+      lower : 1 ≤ x + 1
+
+def aliasedLogMargin :=
+  problem (x : ℝ)
+    maximize Real.log (x + 1)
+    subject to
+      lower : 1 ≤ margin x
+
+reformulation certifiedDirectLogMargin : directLogMargin := by dcp
+
+reformulation certifiedAliasedLogMargin : aliasedLogMargin := by dcp
+
+example : certifiedDirectLogMargin.dcpForm.data.toProblem = directLogMargin :=
+  certifiedDirectLogMargin.dcpForm.represents
+
+example : certifiedAliasedLogMargin.dcpForm.data.toProblem = aliasedLogMargin :=
+  certifiedAliasedLogMargin.dcpForm.represents
+
 def nativeRelativeEntropyGuard :=
   problem (x y t : ℝ)
     maximize Real.log (Real.sqrt y)

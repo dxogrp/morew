@@ -220,6 +220,9 @@ private partial def linearTemplates (proof : Expr) (parameters : Array Expr := #
   unless ← spend do return #[]
   let type ← inferType proof
   if let some comparison ← realComparison? type then
+    -- Open templates can be matched before the comparison is specialized.
+    let comparison ← if parameters.isEmpty then pure comparison
+      else normalizeComparisonOperands comparison spend
     let proof ← if type == comparison then pure proof
       else mkAppOptM ``id #[some comparison, some proof]
     return #[{ proof := ← mkLambdaFVars parameters proof, arity := parameters.size }]
@@ -456,7 +459,7 @@ private def checkedSpecializations (goal function point pointType : Expr) (facts
   if output.isConstOf ``Real then
     unless ← withReducible (isDefEq input pointType) do return #[]
     let application ← Expr.reduceStructure (mkApp function point)
-    let value ← reduceLinearCoordinates application spend
+    let value ← normalizeComparisonOperand application spend
     return if (goal.find? (· == value)).isSome then #[#[]] else #[]
   controlAt MetaM fun run => withoutModifyingState <| run do
     let (arguments, _, output) ← forallMetaTelescopeReducing type
@@ -464,7 +467,7 @@ private def checkedSpecializations (goal function point pointType : Expr) (facts
     unless ← withReducible (isDefEq (← inferType arguments.back!) pointType) do return #[]
     let parameters := arguments.extract 0 (arguments.size - 1)
     let application ← Expr.reduceStructure (mkAppN function (parameters.push point))
-    let value ← reduceLinearCoordinates application spend
+    let value ← normalizeComparisonOperand application spend
     let mut pending := [goal]
     let mut seen : ExprSet := {}
     let mut result := #[]
@@ -628,21 +631,22 @@ private partial def proveIntrinsicPremise (goal : Expr) (depth : Nat)
   if let some proof := intrinsic.linear.byType[goal]? then return some proof
   let structuralPass := intrinsic.pass == .structural
   if structuralPass && !goal.hasFVar then return ← proveNumeric goal
+  let comparison? ← (← realComparison? goal).mapM (normalizeComparisonOperands · spend)
+  let structuralGoal := comparison?.getD goal
   let structuralFirst ← if structuralPass then do
-    match ← signView? goal with
+    match ← signView? structuralGoal with
     | some (_, value) => pure (!hasLocalHead (← Expr.reduceStructure value (preserveLets := true)))
     | none => pure false
   else pure false
   let structural :=
-    if !structuralPass || structuralFirst then attempt goal (proveStructural goal depth)
+    if !structuralPass || structuralFirst then attempt goal (proveStructural structuralGoal depth)
     else pure none
   let linear := { intrinsic.linear with focusedArithmetic := #[] }
   -- Composite signs can request simpler premises in the structural pass.
   -- Atomic coordinates can specialize a scoped comparison directly.
   let specialize := !structuralFirst && !linear.families.isEmpty
   if linear.proofs.isEmpty && !specialize then return ← structural
-  let some comparison ← realComparison? goal | return ← structural
-  let comparison ← reduceComparisonCoordinates comparison spend
+  let some comparison := comparison? | return ← structural
   let (proof, linear) ← tryFocusedLinearFacts comparison linear
   if proof.isSome then return proof
   unless specialize do return ← structural
@@ -673,20 +677,24 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
     if let some proof ← attempt goal do
         (← read).extra goal then
       return some proof
+    let search := (← read).comparisonSearch
+    let comparison? ← if search == .disabled then pure none else
+      (← realComparison? goal).mapM (normalizeComparisonOperands · spend)
     let mut linear? := none
-    if (← read).comparisonSearch == .full && (← tryLinearBeforeSignRules goal) then
-      let comparison ← reduceComparisonCoordinates goal spend
-      let (result, linear) ← prepareLinear comparison facts depth
-      if let some proof := result then return some proof
-      linear? := some linear
+    if let some comparison := comparison? then
+      if search == .full && (← tryLinearBeforeSignRules comparison) then
+        let (result, linear) ← prepareLinear comparison facts depth
+        if let some proof := result then return some proof
+        linear? := some linear
     -- Try structural rules before unrestricted fact matching unfolds unrelated
     -- real-valued expressions. Such comparisons can exhaust the whole allowance.
-    if let some proof ← attempt goal <| proveStructural goal depth then return some proof
+    if let some proof ← attempt goal <| proveStructural (comparison?.getD goal) depth then
+      return some proof
     if let some proof ← fromRules goal depth then return some proof
     for fact in facts do
       if let some proof ← fromFact goal fact depth .default then return some proof
-    if (← read).comparisonSearch == .disabled then return none
-    return ← proveLinear goal facts depth linear?
+    let some comparison := comparison? | return none
+    proveLinear comparison facts depth linear?
 
 -- Complete a scoped comparison using the existing premise solver. Its remaining
 -- non-proof arguments may only come from relevant expressions or the current scope.
@@ -695,14 +703,14 @@ private partial def completeLinearFact (fact : ScopedFact) (arguments : Array Ex
   if !(← withinDepth depth) || !(← spend) then return none
   let comparison ← instantiateMVars (← inferType fact.proof)
   let normalized? ← if comparison.hasMVar then pure none
-    else some <$> reduceComparisonCoordinates comparison spend
+    else some <$> normalizeComparisonOperands comparison spend
   if let some normalized := normalized? then
     if known.contains normalized then return none
   if let some proof ← attemptProof none do
       let some proof ← solveArguments comparison fact depth | return none
       let comparison ← match normalized? with
         | some normalized => pure normalized
-        | none => reduceComparisonCoordinates (← instantiateMVars comparison) spend
+        | none => normalizeComparisonOperands (← instantiateMVars comparison) spend
       if known.contains comparison then return none
       if (← inferType proof) == comparison then return some proof
       return some (← mkAppOptM ``id #[some comparison, some proof]) then
@@ -989,7 +997,7 @@ private partial def collectCheckedLinear (goal : Expr) (initial : LinearFacts) :
           for template in templates do
             if template.arity == 0 then
               let type ← inferType template.proof
-              let comparison ← reduceComparisonCoordinates type spend
+              let comparison ← normalizeComparisonOperands type spend
               let proof ← if type == comparison then pure template.proof
                 else mkAppOptM ``id #[some comparison, some template.proof]
               linear ← linear.add proof
@@ -1140,8 +1148,6 @@ private partial def prepareLinear (goal : Expr) (facts : Array Expr) (depth : Na
 
 private partial def proveLinear (goal : Expr) (facts : Array Expr)
     (depth : Nat) (initial? : Option LinearFacts) : SearchM (Option Expr) := do
-  let some goal ← realComparison? goal | return none
-  let goal ← reduceComparisonCoordinates goal spend
   if (← read).comparisonSearch == .direct then
     -- Premise checks can use complete scalar facts without specializing new families.
     let mut comparisons := #[]
@@ -1155,7 +1161,7 @@ private partial def proveLinear (goal : Expr) (facts : Array Expr)
         pending := (← mkAppM ``And.left #[fact]) :: (← mkAppM ``And.right #[fact]) :: pending
         continue
       let some comparison ← realComparison? type | continue
-      let comparison ← reduceComparisonCoordinates comparison spend
+      let comparison ← normalizeComparisonOperands comparison spend
       if known.contains comparison then continue
       known := known.insert comparison
       let fact ← if type == comparison then pure fact
