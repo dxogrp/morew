@@ -117,6 +117,7 @@ private abbrev Weight := ℝ
 
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x : ℝ) (_ : 1 ≤ (2 : Weight) • x) => 0 < x))
+  checkEvidence (← `(fun (a b : ℝ) (_ : 1 ≤ a • b) => 0 < a * b))
   checkEvidence (← `(fun (x : ℝ) (_ : 1 ≤ (2 : ℕ) • x) => 0 < x))
   checkEvidence (← `(fun (x : ℝ) (_ : 1 ≤ ((3 / 2 : ℚ) : ℝ) * x) => 0 < x))
   checkEvidence (← `(fun (x : ℝ) (_ : 1 ≤ @HSMul.hSMul ℕ ℝ ℝ ⟨fun _ a => -a⟩ 2 x) => 0 < x))

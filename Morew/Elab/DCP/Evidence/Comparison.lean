@@ -270,6 +270,20 @@ private def scalarOperands? (term : Expr) : Option (Array Expr) := do
   guard (head != ``Eq && head != ``LE.le && head != ``LT.lt)
   return operands
 
+-- Real scalar multiplication is definitionally ordinary multiplication.
+-- Compare the typed expressions before using the same view in relevance search.
+private def realScalarProduct (term : Expr) : MetaM Expr := do
+  unless term.isAppOfArity ``HSMul.hSMul 6 do return term
+  let args := term.getAppArgs
+  withReducibleAndInstances <| withoutModifyingState do
+    unless ← isDefEq args[0]! q(ℝ) do return term
+    unless ← isDefEq args[1]! q(ℝ) do return term
+    let a : Q(ℝ) := args[4]!
+    let b : Q(ℝ) := args[5]!
+    let product : Q(ℝ) := q($a * $b)
+    if ← isDefEq term product then return product
+    return term
+
 -- Only expose aliases that lead to an arithmetic expression or a scalar leaf.
 -- Native operations and class projections retain their original applications.
 private def exposeOperandAlias [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
@@ -300,9 +314,10 @@ partial def normalizeComparisonOperand [Monad m] [MonadLiftT MetaM m] [MonadCont
       let operand ← exposeOperandAlias env operand charge
       let some operands := scalarOperands? operand | return operand
       let normalized ← operands.mapM visit
-      if normalized == operands then return operand
-      let args := operand.getAppArgs
-      return mkAppN operand.getAppFn (args.extract 0 (args.size - operands.size) ++ normalized)
+      let operand := if normalized == operands then operand else
+        let args := operand.getAppArgs
+        mkAppN operand.getAppFn (args.extract 0 (args.size - operands.size) ++ normalized)
+      realScalarProduct operand
   visit (← reduceLinearCoordinates operand charge)
 
 /-- Normalize both operands of a comparison recognized by `realComparison?`. -/
