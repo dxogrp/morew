@@ -333,7 +333,7 @@ def entropyLossBounds (n : ℕ) :=
     minimize t
     subject to
       nonnegative : 0 ≤ x
-      positive : 0 ≤ (2 : ℝ) • y - 1
+      positive : 0 ≤ (2 : ℕ) • y - 1
       klBound : t ≥ ∑ i, (Fn.klDiv (x i) (y i)) ^ 2
       relativeBound : t ≥ ∑ i, Fn.relEntr (x i) (Real.sqrt (y i))
 

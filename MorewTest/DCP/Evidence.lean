@@ -89,6 +89,15 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => fun (_ : 1 ≤ x) => x > 0))
   checkEvidence (← `(fun x : ℝ => fun (_ : @GE.ge ℝ ⟨fun a b => b ≤ a⟩ x 1) => 0 < x)) false
 
+private abbrev Weight := ℝ
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (x : ℝ) (_ : 1 ≤ (2 : Weight) • x) => 0 < x))
+  checkEvidence (← `(fun (x : ℝ) (_ : 1 ≤ (2 : ℕ) • x) => 0 < x))
+  checkEvidence (← `(fun (x : ℝ) (_ : 1 ≤ ((3 / 2 : ℚ) : ℝ) * x) => 0 < x))
+  checkEvidence (← `(fun (x : ℝ) (_ : 1 ≤ @HSMul.hSMul ℕ ℝ ℝ ⟨fun _ a => -a⟩ 2 x) => 0 < x))
+    false
+
 -- Specialize finite facts at coordinates mentioned by another comparison or in scope.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (t : ℝ)

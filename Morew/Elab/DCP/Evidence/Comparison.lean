@@ -5,6 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Mathlib.Data.Fin.VecNotation
+meta import Mathlib.Tactic.NormNum
 public meta import Morew.Elab.Expr
 public meta import Morew.Elab.RealOrder
 
@@ -124,20 +125,6 @@ private def finiteResultType? (env : Environment) (term : Expr) : Option Expr :=
   guard (getReducibilityStatusCore env name == .reducible)
   return type
 
-private def isRealScalarMultiplication (term : Expr) : Bool :=
-  term.isAppOfArity ``HSMul.hSMul 6 &&
-    (term.getAppArgs.extract 0 3).all (·.isConstOf ``Real)
-
--- Present the canonical real action as multiplication to arithmetic evidence.
-private def reduceRealScalarMultiplication (term : Expr) : MetaM TransformStep := do
-  let args := term.getAppArgs
-  let coefficient : Q(ℝ) := args[4]!
-  let operand : Q(ℝ) := args[5]!
-  let product := q($coefficient * $operand)
-  if ← withoutModifyingState (isDefEq term product) then
-    return .visit product
-  return .continue
-
 -- Keep the bound proof from the reduced constructor. A reconstructed index with
 -- the same type as its source is definitionally equal to that source.
 private def reduceFiniteIndex (term : Expr) : MetaM TransformStep := do
@@ -165,26 +152,23 @@ def comparisonTermKey (term : Expr) : Expr :=
   term.replace fun index =>
     if index.isAppOfArity ``Fin.mk 3 then some index.appFn! else none
 
-/-- Normalize fixed coordinates, finite indices, and real scalar multiplication
-in comparison endpoints, including within arithmetic operands. -/
+/-- Normalize fixed coordinates and finite indices in comparison endpoints,
+including within arithmetic operands. -/
 def reduceLinearCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
     (expression : Expr) (charge : m Bool) : m Expr := do
   let expression ← reduceCoordinates expression charge
   let hasVector := (expression.find? (·.isConstOf ``Matrix.vecCons)).isSome
   let env ← (getEnv : MetaM Environment)
-  unless hasVector || (expression.find? fun term =>
-      (finiteResultType? env term).isSome || isRealScalarMultiplication term).isSome do
+  unless hasVector || (expression.find? fun term => (finiteResultType? env term).isSome).isSome do
     return expression
   let (result, _) ← transformWithCache expression {} (skipInstances := true) (pre := fun term => do
     let finiteType? := finiteResultType? env term
-    let scalarMultiplication := isRealScalarMultiplication term
-    if hasVector || finiteType?.isSome || scalarMultiplication then
+    if hasVector || finiteType?.isSome then
       unless ← charge do return .done term
     if let some type := finiteType? then
       if type.isAppOfArity ``Fin 1 then return ← reduceFiniteIndex term
       let actualType ← withReducible (whnf (← inferType term))
       if actualType.isAppOfArity ``Fin 1 then return ← reduceFiniteIndex term
-    if scalarMultiplication then return ← reduceRealScalarMultiplication term
     if term.isAppOf ``Matrix.vecCons then
       let args := term.getAppArgs
       if args.size ≥ 5 then
@@ -205,5 +189,64 @@ def reduceComparisonCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT Me
   let left ← reduceLinearCoordinates args[leftIndex]! charge
   let right ← reduceLinearCoordinates args[rightIndex]! charge
   return mkAppN comparison.getAppFn ((args.set! leftIndex left).set! rightIndex right)
+
+/-- Inspect the head and operands of a comparison or elementary arithmetic
+application without entering its types or instances. -/
+def arithmeticApplication? (term : Expr) : Option (Name × Array Expr) := do
+  let head ← term.getAppFn.constName?
+  let arity ← match head with
+    | ``Eq | ``Neg.neg => some 3
+    | ``LE.le | ``LT.lt => some 4
+    | ``HAdd.hAdd | ``HSub.hSub | ``HMul.hMul | ``HSMul.hSMul | ``HDiv.hDiv => some 6
+    | _ => none
+  let args := term.getAppArgs
+  guard (args.size == arity)
+  let count := if head == ``Neg.neg then 1 else 2
+  return (head, args.extract (arity - count) arity)
+
+private def isNumeralCast (term : Expr) : Bool :=
+  if term.getAppNumArgs != 3 then false else
+    let head := term.getAppFn
+    let value := term.appArg!
+    (head.isConstOf ``Nat.cast || head.isConstOf ``Int.cast || head.isConstOf ``Rat.cast ||
+      head.isConstOf ``NatCast.natCast || head.isConstOf ``IntCast.intCast ||
+      head.isConstOf ``RatCast.ratCast) &&
+      !(value.hasFVar || value.hasMVar || value.hasLooseBVars)
+
+private partial def needsArithmeticNormalization (term : Expr) : Bool :=
+  term.isAppOfArity ``HSMul.hSMul 6 || isNumeralCast term ||
+    (arithmeticApplication? term).any (fun (_, operands) => operands.any needsArithmeticNormalization)
+
+private def arithmeticMethods : Simp.Methods where
+  pre := fun term => do
+    if isNumeralCast term then
+      if let .done result ← Mathlib.Meta.NormNum.tryNormNum (e := term) then return .done result
+      return .done { expr := term }
+    if (arithmeticApplication? term).isSome then return .continue
+    return .done { expr := term }
+  post := fun term => do
+    if term.isAppOfArity ``HSMul.hSMul 6 then return ← Simp.postDefault #[] term
+    return .done { expr := term }
+
+/-- Normalize standard scalar actions and closed numeral casts for arithmetic,
+transporting the comparison proofs with the resulting equalities. -/
+def normalizeArithmeticComparisons (goal : Expr) (facts : Array Expr) :
+    MetaM (Simp.Result × Array Expr) := do
+  let types ← facts.mapM inferType
+  unless needsArithmeticNormalization goal || types.any needsArithmeticNormalization do
+    return ({ expr := goal }, facts)
+  let theorems ← ({} : SimpTheorems).addConst ``smul_eq_mul
+  let theorems ← theorems.addConst ``nsmul_eq_mul
+  let context ← Simp.mkContext (config := { zeta := false }) (simpTheorems := #[theorems])
+  let normalize (term : Expr) : MetaM Simp.Result := do
+    unless needsArithmeticNormalization term do return { expr := term }
+    return (← Simp.main term context (methods := arithmeticMethods)).1
+  let goal ← normalize goal
+  let facts ← (facts.zip types).mapM fun (fact, type) => do
+    let result ← normalize type
+    if result.proof?.isSome then return ← result.mkEqMP fact
+    if result.expr == type then return fact
+    mkAppOptM ``id #[some result.expr, some fact]
+  return (goal, facts)
 
 end Morew.Elab.DCP.Evidence.Comparison

@@ -298,9 +298,10 @@ private def linearArithmetic (goal : Expr) (facts : Array Expr) : MetaM Expr :=
       q(inferInstance : LT ℝ), q(inferInstance : HAdd ℝ ℝ ℝ),
       q(inferInstance : HSub ℝ ℝ ℝ), q(inferInstance : HMul ℝ ℝ ℝ),
       q(inferInstance : Neg ℝ)] do
-    let result ← mkFreshExprMVar goal
+    let (goal, facts) ← normalizeArithmeticComparisons goal facts
+    let result ← mkFreshExprMVar goal.expr
     Mathlib.Tactic.Linarith.linarith true facts.toList {} result.mvarId!
-    instantiateMVars result
+    goal.mkEqMPR (← instantiateMVars result)
 
 private def tryLinearArithmetic (goal : Expr) (facts : Array Expr) : SearchM (Option Expr) := do
   if facts.isEmpty || !(← spend) then return none
