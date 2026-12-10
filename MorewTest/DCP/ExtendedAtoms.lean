@@ -27,6 +27,8 @@ run_elab do
   assertDCP (← `(fun (M : ℝ) (_hM : 0 ≤ M) (x : ℝ) => Fn.huber M (-(x ^ 2)))) .convex 2
   assertDCP (← `(fun x : ℝ => Real.cosh x)) .convex
   assertDCP (← `(fun x : ℝ => Real.cosh (-(Real.exp x)))) .convex
+  assertDCP (← `(fun x : ℝ => (Real.cosh x) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => |Real.cosh (x ^ 2)|)) .convex
   assertDCP (← `(fun x : ℝ => (Fn.softplus (x ^ 2)) ^ 2)) .convex
   checkNative (← `(fun x : ℝ => Real.cosh (Real.log (1 + Real.exp (x ^ 2))))) .convex
   assertRejected (← `(fun x : ℝ => Fn.huber (-1) x)) .convex
