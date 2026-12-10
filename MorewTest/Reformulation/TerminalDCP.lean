@@ -369,6 +369,26 @@ example : (certifiedChainedEntropyLossBounds.dcpForm n).data.toProblem = chained
 
 end
 
+def indexedEntropyLossBound (n : ℕ) (i : Fin n) :=
+  problem (x y v z : Fin n → ℝ) (t : ℝ)
+    minimize t
+    subject to
+      nonnegative : 0 ≤ x
+      lower : 1 ≤ z
+      bridge : z i ≤ 2 * v i - 1
+      link : v ≤ y
+      upper : t ≥ x i * Real.log (x i / y i)
+
+section
+variable (n : ℕ) (i : Fin n)
+
+reformulation certifiedIndexedEntropyLossBound : (indexedEntropyLossBound n i) := by dcp
+
+example : (certifiedIndexedEntropyLossBound.dcpForm n i).data.toProblem = indexedEntropyLossBound n i :=
+  (certifiedIndexedEntropyLossBound.dcpForm n i).represents
+
+end
+
 def shiftedLogUtility (n : ℕ) :=
   problem (x : Fin n → ℝ) (t : ℝ)
     maximize ∑ i, Real.log (Real.sqrt (x i + 1))

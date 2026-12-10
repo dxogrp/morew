@@ -238,12 +238,15 @@ private def LinearFacts.add (facts : LinearFacts) (proof : Expr) : MetaM LinearF
 private def LinearFacts.revision (facts : LinearFacts) : Nat × Nat :=
   (facts.proofs.size, facts.families.size)
 
+private def comparisonEndpoints (comparison : Expr) : Array Expr :=
+  let args := comparison.getAppArgs
+  #[args[args.size - 2]!, args[args.size - 1]!]
+
 private def LinearFacts.targets (facts : LinearFacts) (goal : Expr) : MetaM (Array Expr) := do
   let mut seen : ExprSet := {}
   let mut targets := #[]
   for comparison in #[goal] ++ (← facts.proofs.mapM inferType) do
-    let args := comparison.getAppArgs
-    for endpoint in #[args[args.size - 2]!, args[args.size - 1]!] do
+    for endpoint in comparisonEndpoints comparison do
       unless !endpoint.hasFVar || seen.contains endpoint do
         seen := seen.insert endpoint
         targets := targets.push endpoint
@@ -319,8 +322,7 @@ private def tryLinearBeforeSignRules (goal : Expr) : MetaM Bool := do
 -- Keep projections and function applications intact as arithmetic terms.
 private def comparisonTerms (comparison : Expr) (seen : ExprSet := {})
     (opaqueNonlinear : Bool := false) : MetaM (Array Expr) := do
-  let args := comparison.getAppArgs
-  let mut pending := [args[args.size - 2]!, args[args.size - 1]!]
+  let mut pending := (comparisonEndpoints comparison).toList
   let mut visited := seen
   let mut terms := #[]
   while let value :: rest := pending do
@@ -328,32 +330,22 @@ private def comparisonTerms (comparison : Expr) (seen : ExprSet := {})
     if !(value.hasFVar || value.hasMVar) || visited.contains value then continue
     visited := visited.insert value
     Core.checkSystem "DCP comparison terms"
-    let args := value.getAppArgs
-    if args.size == 6 then
-      let a := args[4]!
-      let b := args[5]!
-      let aVaries := a.hasFVar || a.hasMVar
-      let bVaries := b.hasFVar || b.hasMVar
-      if value.isAppOf ``HAdd.hAdd || value.isAppOf ``HSub.hSub ||
-          ((value.isAppOf ``HMul.hMul || value.isAppOf ``HSMul.hSMul) &&
-            (!opaqueNonlinear || !aVaries || !bVaries)) ||
-          (value.isAppOf ``HDiv.hDiv && (!opaqueNonlinear || !bVaries)) then
-        pending := a :: b :: pending
+    if let some (head, operands) := arithmeticApplication? value then
+      let varies := fun (operand : Expr) => operand.hasFVar || operand.hasMVar
+      let keepTerm := opaqueNonlinear && match head with
+        | ``HMul.hMul | ``HSMul.hSMul => operands.all varies
+        | ``HDiv.hDiv => varies operands[1]!
+        | _ => false
+      unless keepTerm do
+        pending := operands.toList ++ pending
         continue
-    if value.isAppOfArity ``Neg.neg 3 then
-      pending := args[2]! :: pending
-    else
-      let term ← if opaqueNonlinear then Expr.reduceStructure value (preserveLets := true)
-        else pure value
-      terms := terms.push term
+    let term ← if opaqueNonlinear then Expr.reduceStructure value (preserveLets := true)
+      else pure value
+    terms := terms.push term
   return terms
 
-private def comparisonKeys (comparison : Expr) : MetaM (Array Expr) := do
-  return (← comparisonTerms comparison (opaqueNonlinear := true)).map comparisonTermKey
-
 private def comparisonTargets (comparison : Expr) : MetaM (Array Expr) := do
-  let args := comparison.getAppArgs
-  let endpoints := #[args[args.size - 2]!, args[args.size - 1]!].filter (·.hasFVar)
+  let endpoints := (comparisonEndpoints comparison).filter (·.hasFVar)
   let terms ← comparisonTerms comparison (opaqueNonlinear := true)
   let mut targets := #[]
   for term in endpoints ++ terms do
@@ -364,33 +356,44 @@ private def hasLocalHead (term : Expr) : Bool :=
   let head := term.getAppFn
   head.isFVar || head.isProj
 
+-- Use canonical keys for connectivity and keep typed terms for specialization.
+private structure ComparisonGraph where
+  terms : Array (Array Expr)
+  occurrences : ExprMap (Array Nat)
+
+private def ComparisonGraph.ofComparisons (comparisons : Array Expr) : MetaM ComparisonGraph := do
+  let mut terms := #[]
+  let mut occurrences : ExprMap (Array Nat) := {}
+  for index in [:comparisons.size] do
+    let endpoints ← comparisonTerms comparisons[index]! (opaqueNonlinear := true)
+    terms := terms.push endpoints
+    for endpoint in endpoints do
+      let key := comparisonTermKey endpoint
+      occurrences := occurrences.insert key ((occurrences[key]?.getD #[]).push index)
+  return { terms, occurrences }
+
 -- Comparisons can establish a bound through intermediate terms. Follow shared
 -- terms without entering the arguments of opaque nonlinear expressions.
 private def focusedComparisons (goal : Expr) (proofs : Array Expr) :
     MetaM (Option Expr × Array Expr) := do
   let comparisons ← proofs.mapM inferType
   if let some index := comparisons.findIdx? (· == goal) then return (proofs[index]?, #[])
-  let mut occurrences : ExprMap (Array Nat) := {}
-  let mut termsByProof := #[]
+  let graph ← ComparisonGraph.ofComparisons comparisons
   let mut relevant : Std.HashSet Nat := {}
   for index in [:comparisons.size] do
-    let comparison := comparisons[index]!
-    let terms ← comparisonKeys comparison
-    termsByProof := termsByProof.push terms
-    if terms.isEmpty then relevant := relevant.insert index
-    for term in terms do
-      occurrences := occurrences.insert term ((occurrences[term]?.getD #[]).push index)
-  let mut pending := (← comparisonKeys goal).toList
+    if graph.terms[index]!.isEmpty then relevant := relevant.insert index
+  let mut pending := (← comparisonTerms goal (opaqueNonlinear := true)).toList
   let mut seen : ExprSet := {}
   while let term :: rest := pending do
     pending := rest
-    if seen.contains term then continue
-    seen := seen.insert term
+    let key := comparisonTermKey term
+    if seen.contains key then continue
+    seen := seen.insert key
     Core.checkSystem "DCP comparison relevance"
-    for index in occurrences[term]?.getD #[] do
+    for index in graph.occurrences[key]?.getD #[] do
       if relevant.contains index then continue
       relevant := relevant.insert index
-      pending := termsByProof[index]!.toList ++ pending
+      pending := graph.terms[index]!.toList ++ pending
   let mut selected := #[]
   for index in [:proofs.size] do
     if relevant.contains index then selected := selected.push proofs[index]!
@@ -784,27 +787,39 @@ private partial def tryFocusedLinearFacts (goal : Expr) (linear : LinearFacts) :
 -- comparisons before extending the search to other expressions.
 private partial def specializeLocalComparisons (goal : Expr) (initialTargets : Array Expr)
     (initial : LinearFacts) (depth : Nat) : SearchM (Option Expr × LinearFacts) := do
-  if initial.families.isEmpty then return (none, initial)
+  if initial.families.isEmpty || initialTargets.isEmpty then return (none, initial)
   withComparisonSearch .direct do
     let templates := initial.families.foldl (· ++ ·) #[]
+    let comparisons ← initial.proofs.mapM fun proof => do inferType proof
+    let graph ← ComparisonGraph.ofComparisons comparisons
     let mut linear := initial
     let mut targets := initialTargets
     let mut scheduled : ExprSet := targets.foldl (·.insert ·) {}
+    let mut visited : Std.HashSet Nat := {}
     let mut cursor := 0
     let mut compared := 0
     let mut nextBatch := 2
     while let some target := targets[cursor]? do
       cursor := cursor + 1
-      for template in templates do
-        if (← get).exhausted then break
-        if let some comparison ← attemptProof none do
-            matchLinearFact #[target] (← template.openFact) linear.types depth then
-          linear ← linear.add comparison
-          -- Follow newly discovered local terms through every family once.
-          for endpoint in ← comparisonTerms (← inferType comparison) (opaqueNonlinear := true) do
-            if hasLocalHead endpoint && !scheduled.contains endpoint then
-              scheduled := scheduled.insert endpoint
-              targets := targets.push endpoint
+      Core.checkSystem "DCP scoped comparison relevance"
+      let key := comparisonTermKey target
+      let mut neighbors := #[]
+      -- A target can enter the complete comparisons through any specialized bound.
+      for index in graph.occurrences[key]?.getD #[] do
+        if visited.contains index then continue
+        visited := visited.insert index
+        neighbors := neighbors ++ graph.terms[index]!
+      if cursor ≤ initialTargets.size || hasLocalHead target then
+        for template in templates do
+          if (← get).exhausted then break
+          if let some comparison ← attemptProof none do
+              matchLinearFact #[target] (← template.openFact) linear.types depth then
+            linear ← linear.add comparison
+            neighbors := neighbors ++ (← comparisonTerms (← inferType comparison) (opaqueNonlinear := true))
+      for endpoint in neighbors do
+        if !scheduled.contains endpoint then
+          scheduled := scheduled.insert endpoint
+          targets := targets.push endpoint
       let count := linear.proofs.size - initial.proofs.size
       -- A link can expose its own bound. Try the connected pool when the
       -- queue drains, or in wider batches when additional targets keep arriving.
@@ -1205,8 +1220,7 @@ private partial def matchLinearFact (targets : Array Expr) (fact : ScopedFact)
     (known : ExprSet) (depth : Nat) : SearchM (Option Expr) := do
   let comparison ← inferType fact.proof
   if known.contains comparison then return none
-  let args := comparison.getAppArgs
-  let endpoints := #[args[args.size - 2]!, args[args.size - 1]!]
+  let endpoints := comparisonEndpoints comparison
   let matchTerms (terms : Array Expr) : SearchM (Option Expr) := do
     for target in targets do
       for term in terms do
