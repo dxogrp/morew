@@ -34,11 +34,20 @@ run_elab do
   checkNative (← `(fun x : ℝ => (Real.cosh x + Real.cosh x) ^ 2)) .convex
   checkNative (← `(fun x : ℝ => (Real.cosh x + Real.cosh (x + 1) - 2) ^ 2)) .convex
   checkNative (← `(fun x : ℝ => Real.cosh (Real.cosh (Real.cosh x - 1) - 1))) .convex
+  checkNative (← `(fun x : ℝ => Real.cosh (2 * Real.cosh (x ^ 2) + 3 * Real.cosh x - 5))) .convex
+  checkNative (← `(fun (n : ℕ) (x : Fin n → ℝ) =>
+    ∑ i, (Real.cosh (x i) + Real.cosh ((x i) ^ 2) +
+      Real.cosh (x i + 1) + Real.cosh (x i + 2) - 4) ^ 2)) .convex 1
   assertDCP (← `(fun x : ℝ => (Fn.softplus (x ^ 2)) ^ 2)) .convex
   checkNative (← `(fun x : ℝ => Real.cosh (Real.log (1 + Real.exp (x ^ 2))))) .convex
   assertRejected (← `(fun x : ℝ => Fn.huber (-1) x)) .convex
   assertRejected (← `(fun x : ℝ => Fn.huber (x ^ 2) x)) .convex
   assertRejected (← `(fun (M : ℝ) (x : ℝ) => Fn.huber M x)) .convex 1
+
+run_elab do
+  checkNative (← `(fun x : ℝ => (Real.cosh x + Real.cosh (x + 1) + Real.cosh (x + 2) +
+    Real.cosh (x + 3) + Real.cosh (x + 4) + Real.cosh (x + 5) + Real.cosh (x + 6) +
+    Real.cosh (x + 7) - 8) ^ 2)) .convex
 
 run_elab do
   assertDCP (← `(fun x : Fin 2 → ℝ => Fn.logSumExp x)) .convex

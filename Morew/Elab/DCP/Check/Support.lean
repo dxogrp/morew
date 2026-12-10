@@ -73,6 +73,32 @@ meta def finish (ctx : Context) (point body certificate : Expr)
     reject body "the derivation contains unresolved evidence"
   return result
 
+-- Exposing one optional list cell must leave resources for other evidence.
+private meta def exposeRangeList? (list : MetaM Expr) : MetaM (Option Expr) := do
+  Core.checkSystem "DCP range list exposure"
+  let context ← readThe Core.Context
+  let elapsed := (← IO.getNumHeartbeats) - context.initHeartbeats
+  let heartbeats := if context.maxHeartbeats == 0 then 100_000
+    else min 100_000 ((context.maxHeartbeats - elapsed) / 4)
+  let depth := context.currRecDepth
+  let depthAllowance := if context.maxRecDepth == 0 then 256
+    else min 256 ((context.maxRecDepth - depth) / 2)
+  if heartbeats == 0 || depthAllowance == 0 then return none
+  let saved ← saveState
+  tryCatchRuntimeEx
+    (withTheReader Core.Context (fun context => { context with
+        maxHeartbeats := elapsed + heartbeats, maxRecDepth := depth + depthAllowance }) do
+      let list ← whnf (← list)
+      Core.checkSystem "DCP range list exposure"
+      return some list)
+    fun exception => do
+      saved.restore
+      setEnv saved.core.env
+      if exception.isMaxRecDepth then return none
+      unless exception.isMaxHeartbeat do throw exception
+      Core.checkSystem "DCP range list exposure"
+      return none
+
 /-- Derive pointwise range facts from registered atoms when ordinary evidence is insufficient. -/
 private meta def rangeFacts (ctx : Context) (sources : Array Expr)
     (provePremise useFact : Expr → MetaM (Option Expr)) : MetaM (Option Expr) := do
@@ -97,7 +123,8 @@ private meta def rangeFacts (ctx : Context) (sources : Array Expr)
               Match.declaration entry.declaration point expression provePremise
                 ctx.session.config.maxSearchSteps (chargeCoordinates := fun n => charge ctx.session .atom n)
             | return none
-          let mut ranges ← whnf (← mkProjection app.atom `ranges)
+          let some first ← exposeRangeList? (mkProjection app.atom `ranges) | return none
+          let mut ranges := first
           unless ranges.isAppOf ``List.cons do return none
           let membershipGoal ← mkAppM ``Set.Mem #[app.domain, app.argument]
           let some membership ← provePremise membershipGoal | return none
@@ -108,7 +135,8 @@ private meta def rangeFacts (ctx : Context) (sources : Array Expr)
             let sound ← mkProjection args[1]! `sound
             let fact := mkAppN sound #[app.argument, membership]
             if let some proof ← useFact fact then return some proof
-            ranges ← whnf args[2]!
+            let some tail ← exposeRangeList? (pure args[2]!) | break
+            ranges := tail
           return none
         let result ← liftM (m := MetaM) <| State.withIsolatedMVars do
           let .ok (some proof) ← candidate.runCatching expression | return .error ()
@@ -152,7 +180,7 @@ meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr := #[])
     else rangeFacts ctx #[goal] prove use
   let result ← Evidence.proveWithBudget goal (charge ctx.session .evidence) facts
     ctx.session.evidence.prove? direct (some discover)
-    (remaining? := some ctx.session.remaining)
+    (remaining? := some ctx.session.remaining) (checkedRanges := ranges.map (·.useRelevant))
   match result with
   | .ok proof => return .ok proof
   | .error failure =>
@@ -178,7 +206,9 @@ private meta def exactRange? (goal : Expr) (ranges : OutputRanges) : MetaM (Opti
       checkWithKernel proof
       return .ok proof)
     fun exception => do
-      if exception.isMaxHeartbeat then Core.checkMaxHeartbeats "DCP exact range evidence"
+      if exception.isMaxRecDepth then return .error ()
+      unless exception.isMaxHeartbeat do throw exception
+      Core.checkMaxHeartbeats "DCP exact range evidence"
       return .error ()
   return result.toOption
 
@@ -270,39 +300,51 @@ meta def outputRanges (ctx : Context) (source : Expr) (app : Match.Application)
   let empty ← IO.mkRef false
   let entries : MetaM (Option Expr) := do
     if ← empty.get then return none
-    let list ← whnf (← mkProjection app.atom `ranges)
+    let some list ← exposeRangeList? (mkProjection app.atom `ranges) | return none
     if list.isAppOf ``List.nil then
       empty.set true
       return none
     return some list
-  let proveRange (fact : Expr) : MetaM Expr := do
+  let composed : MetaM Expr := do
+    let .forallE _ pointType _ _ ← whnf (← inferType source)
+      | throwError "expected a function when composing a DCP range"
+    withLocalDeclD `point pointType fun point =>
+      mkLambdaFVars #[point] (app.function.beta #[source.beta #[point]])
+  let proveRange (function fact : Expr) : MetaM Expr := do
     let sound ← mkProjection fact `sound
     let target ← mkProjection fact `target
     let proof ← mkAppOptM ``Set.MapsTo.comp
       #[none, none, none, some ctx.domain.domain, some app.domain, some target,
         some source, some app.function, some sound, some range]
     -- Keep the application visible to comparison search and linear arithmetic.
-    let .forallE _ pointType _ _ ← whnf (← inferType source)
-      | throwError "expected a function when composing a DCP range"
-    let composed ← withLocalDeclD `point pointType fun point =>
-      mkLambdaFVars #[point] (app.function.beta #[source.beta #[point]])
-    let type ← mkAppM ``Set.MapsTo #[composed, ctx.domain.domain, target]
+    let type ← mkAppM ``Set.MapsTo #[function, ctx.domain.domain, target]
     mkAppOptM ``id #[some type, some proof]
+  let visit := fun function initial use => do
+    let mut list : Expr := initial
+    while list.isAppOf ``List.cons do
+      unless ← charge ctx.session .evidence do return none
+      let args := list.getAppArgs
+      if let some result ← use (← proveRange function args[1]!) then return some result
+      let some tail ← exposeRangeList? (pure args[2]!) | return none
+      list := tail
+    return none
   return some {
-    mayHaveFact := return (← entries).isSome
+    mayHaveFact := do
+      discard entries
+      return !(← empty.get)
     first? := do
       let some list ← entries | return none
       unless list.isAppOf ``List.cons do return none
-      return some (← proveRange list.getAppArgs[1]!)
+      return some (← proveRange (← composed) list.getAppArgs[1]!)
     use := fun use => do
       let some initial ← entries | return none
-      let mut list := initial
-      while list.isAppOf ``List.cons do
-        unless ← charge ctx.session .evidence do return none
-        let args := list.getAppArgs
-        if let some result ← use (← proveRange args[1]!) then return some result
-        list ← whnf args[2]!
-      return none }
+      visit (← composed) initial use
+    useRelevant := fun relevant use => do
+      if (← empty.get) || (← ctx.session.remaining) == 0 then return none
+      let function ← composed
+      unless ← relevant function do return none
+      let some initial ← entries | return none
+      visit function initial use }
 
 /-- Read the monotonicity relation and its proof from a matched atom. -/
 meta def relation? (app : Match.Application) : MetaM (Option (Expr × Expr)) := do

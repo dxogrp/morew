@@ -144,6 +144,9 @@ meta structure RangeProducer where
   use : (Expr → MetaM (Option Expr)) → MetaM (Option Expr)
   /-- Read the first fact without charging a search step. The caller charges on use. -/
   first? : MetaM (Option Expr) := pure none
+  /-- Offer stable certificates only for accepted functions. Use the same stability
+  contract as `Evidence.CheckedRanges`. -/
+  useRelevant : Evidence.CheckedRanges := fun _ _ => pure none
 
 /-- Optional lazy range evidence retained by a checked expression. -/
 meta abbrev OutputRanges := Option RangeProducer
@@ -157,7 +160,10 @@ meta def OutputRanges.join : OutputRanges → OutputRanges → OutputRanges
     first? := do if let some proof ← left.first? then pure (some proof) else right.first?
     use := fun use => do
       if let some proof ← left.use use then return some proof
-      right.use use }
+      right.use use
+    useRelevant := fun relevant use => do
+      if let some proof ← left.useRelevant relevant use then return some proof
+      right.useRelevant relevant use }
 
 /-- Test whether any lazy range facts remain available. -/
 meta def OutputRanges.mayHaveFact : OutputRanges → MetaM Bool
@@ -193,7 +199,17 @@ meta def OutputRanges.bind (ranges : OutputRanges) (close : Expr → MetaM Expr)
       let callerInstances ← getLocalInstances
       withLCtx context instances <| provide.use fun proof => do
         let proof ← close proof
-        withLCtx caller callerInstances (use proof) }
+        withLCtx caller callerInstances (use proof)
+    useRelevant := fun relevant use => do
+      let caller ← getLCtx
+      let callerInstances ← getLocalInstances
+      withLCtx context instances <| provide.useRelevant
+        (fun function => do
+          let function ← close function
+          withLCtx caller callerInstances (relevant function))
+        (fun proof => do
+          let proof ← close proof
+          withLCtx caller callerInstances (use proof)) }
 
 /-- Internal checked expression together with lazy ranges and scheduling information. -/
 meta structure Result where

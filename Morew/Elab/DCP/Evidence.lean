@@ -33,6 +33,12 @@ Premises use the current search; a fact is retained only when its continuation s
 abbrev RangeProvider := (sources : Array Expr) → (prove : Expr → MetaM (Option Expr)) →
   (useFact : Expr → MetaM (Option Expr)) → MetaM (Option Expr)
 
+/-- Visit retained range certificates for the selected functions. Test each function
+before opening its ranges. Certificates remain usable in the caller's context after
+their callbacks return, even when the callback returned none. -/
+abbrev CheckedRanges := (relevant : Expr → MetaM Bool) →
+  (useFact : Expr → MetaM (Option Expr)) → MetaM (Option Expr)
+
 /-- Why a bounded evidence search ended without a proof. A limit records that
 some branch reached it; successful alternatives still take precedence. -/
 inductive Failure where
@@ -61,6 +67,8 @@ private structure Context where
   remaining? : Option (MetaM Nat)
   rules : RuleProvider
   ranges : Option RangeProvider
+  checkedRanges : Option CheckedRanges
+  evaluation? : Option (Expr × Expr) := none
   comparisonSearch : ComparisonSearch := .full
   intrinsicOnly : Bool := false
   active : ExprSet := {}
@@ -302,6 +310,27 @@ private def tryLinearBeforeSignRules (goal : Expr) : MetaM Bool := do
   return value.isProj || (value.isApp && (function.isFVar || function.isProj)) ||
     function.isConstOf ``HAdd.hAdd || function.isConstOf ``HSub.hSub ||
     (function.isConstOf ``Real.sqrt && sign == .positive)
+
+-- Estimate the initial batch size from the distinct terms in the arithmetic.
+private def comparisonWidth (goal : Expr) : MetaM Nat := do
+  let args := goal.getAppArgs
+  let mut pending := [args[args.size - 2]!, args[args.size - 1]!]
+  let mut visited : ExprSet := {}
+  let mut width := 0
+  while let value :: rest := pending do
+    pending := rest
+    if !value.hasFVar || visited.contains value then continue
+    visited := visited.insert value
+    Core.checkSystem "DCP comparison batch sizing"
+    let args := value.getAppArgs
+    if args.size == 6 &&
+        #[``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``HDiv.hDiv, ``HSMul.hSMul].any value.isAppOf then
+      pending := args[4]! :: args[5]! :: pending
+    else if value.isAppOfArity ``Neg.neg 3 then
+      pending := args[2]! :: pending
+    else
+      width := width + 1
+  return width
 
 mutual
 
@@ -561,6 +590,63 @@ private partial def tryLinearFacts (goal : Expr) (linear : LinearFacts) :
   let linear := { linear with arithmeticAt := linear.proofs.size }
   return (← tryLinearArithmetic goal linear.proofs, linear)
 
+-- A MapsTo obligation has already opened its evaluation point and domain hypothesis.
+-- Specialize checked ranges there and add each relevant comparison once.
+private partial def collectCheckedLinear (goal : Expr) (initial : LinearFacts) :
+    SearchM (Option Expr × LinearFacts) := do
+  let context ← read
+  let some ranges := context.checkedRanges | return (none, initial)
+  let some (point, domain) := context.evaluation? | return (none, initial)
+  let membership ← mkAppM ``Membership.mem #[domain, point]
+  let some hypothesis := (← availableFacts).2[membership]? | return (none, initial)
+  let pointType ← inferType point
+  let collected ← IO.mkRef initial
+  let width ← comparisonWidth goal
+  let next ← IO.mkRef (if width ≤ 1 then 1 else 2 * width)
+  let result ← controlAt MetaM fun run => State.withIsolatedMVars do
+    try
+      let proof? ← ranges
+        (fun function => run do
+          unless ← spend do return false
+          let .forallE _ input output _ ← whnf (← inferType function) | return false
+          unless output.isConstOf ``Real && (← withReducible (isDefEq input pointType)) do return false
+          let application ← Expr.reduceStructure (mkApp function point)
+          let value ← reduceLinearCoordinates application spend
+          return (goal.find? (· == value)).isSome)
+        (fun range => run do
+          let sourceType ← inferType range
+          let mut linear ← collected.get
+          if linear.sourceTypes.contains sourceType then return none
+          let type ← Expr.reduceStructure sourceType
+          unless type.isAppOfArity ``Set.MapsTo 5 && type.getAppArgs[3]! == domain do return none
+          let templates ← linearTemplates (mkApp2 range point hypothesis)
+          if templates.isEmpty then return none
+          for template in templates do
+            if template.arity == 0 then
+              let type ← inferType template.proof
+              let comparison ← reduceComparisonCoordinates type spend
+              let proof ← if type == comparison then pure template.proof
+                else mkAppOptM ``id #[some comparison, some template.proof]
+              linear ← linear.add proof
+          if templates.all (·.arity == 0) then
+            linear := { linear with sourceTypes := linear.sourceTypes.insert sourceType }
+          collected.set linear
+          -- Use wider batches as more comparisons arrive.
+          let count := linear.proofs.size - initial.proofs.size
+          if count < (← next.get) then return none
+          next.set (2 * count)
+          let (proof, updated) ← tryLinearFacts goal linear
+          collected.set updated
+          return proof)
+      let linear ← collected.get
+      if let some proof := proof? then return .ok (some proof, linear)
+      return .ok (← run (tryLinearFacts goal linear))
+    catch exception =>
+      if exception.isInterrupt || exception.isMaxRecDepth || exception.isMaxHeartbeat then
+        throw exception
+      return .error ()
+  return result.toOption.getD (none, initial)
+
 -- Arithmetic sees each distinct pool once. Structural producers share the same pool.
 private partial def proveLinearFacts (goal : Expr) (linear : LinearFacts)
     (depth : Nat) : SearchM (Option Expr × LinearFacts) := do
@@ -589,8 +675,10 @@ private partial def prepareLinear (goal : Expr) (facts : Array Expr) (depth : Na
   let (result, linear') ← tryLinearFacts goal linear
   if result.isSome then return (result, linear')
   linear := linear'
-  -- Try intrinsic signs after direct scalar facts, before specializing quantified bounds.
-  if ← tryLinearBeforeSignRules goal then
+  let earlySign ← tryLinearBeforeSignRules goal
+  let inEvaluationScope := (← read).evaluation?.isSome
+  -- Keep the intrinsic path for obligations without a checked evaluation scope.
+  if earlySign && !inEvaluationScope then
     if let some proof ← tryIntrinsic goal depth then return (some proof, linear)
   let args := goal.getAppArgs
   let targets := #[args[args.size - 2]!, args[args.size - 1]!].filter (·.hasFVar)
@@ -611,7 +699,13 @@ private partial def prepareLinear (goal : Expr) (facts : Array Expr) (depth : Na
               if (head.isFVar || head.isProj) && !targets.contains endpoint then
                 targets := targets.push endpoint
       return linear
-  proveLinearFacts goal linear depth
+  let (result, prepared) ← proveLinearFacts goal linear depth
+  if result.isSome then return (result, prepared)
+  let (result, checked) ← collectCheckedLinear goal prepared
+  if result.isSome then return (result, checked)
+  if earlySign && inEvaluationScope then
+    if let some proof ← tryIntrinsic goal depth then return (some proof, checked)
+  return (none, checked)
 
 private partial def proveLinear (goal : Expr) (facts : Array Expr)
     (depth : Nat) (initial? : Option LinearFacts) : SearchM (Option Expr) := do
@@ -731,7 +825,12 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
     return some (← mkAppM ``And.intro #[left, right])
   if let .forallE name type body info := reduced then
     let result ← attempt goal <| withLocalDecl name info type fun binding => do
-        let some proof ← proveCore (body.instantiate1 binding) (depth + 1) | return none
+        let search := proveCore (body.instantiate1 binding) (depth + 1)
+        let result ← if goal.isAppOfArity ``Set.MapsTo 5 && (← read).checkedRanges.isSome then
+            withReader (fun context => { context with
+              evaluation? := some (binding, goal.getAppArgs[3]!) }) search
+          else search
+        let some proof := result | return none
         return some (← mkLambdaFVars #[binding] proof)
     if result.isSome then return result
     let typeShape ← whnf type
@@ -1010,7 +1109,8 @@ def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[
     (extra : Expr → MetaM (Option Expr) := fun _ => pure none)
     (rules : RuleProvider := fun _ _ _ => pure none)
     (ranges : Option RangeProvider := none)
-    (remaining? : Option (MetaM Nat) := none) : MetaM (Except Failure Expr) := do
+    (remaining? : Option (MetaM Nat) := none)
+    (checkedRanges : Option CheckedRanges := none) : MetaM (Except Failure Expr) := do
   let saved ← saveState
   tryCatchRuntimeEx
     (State.withIsolatedMVars do
@@ -1026,7 +1126,7 @@ def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[
           else min context.maxHeartbeats localLimit
         withTheReader Core.Context (fun context => { context with maxHeartbeats := limit }) do
           let (proof?, state) ← ((proveCore goal 0).run
-            { facts, extra, charge := spend, remaining?, rules, ranges }).run {}
+            { facts, extra, charge := spend, remaining?, rules, ranges, checkedRanges }).run {}
           let some proof := proof? | return .error <|
             if state.exhausted then .steps else if state.depthLimited then .depth else .unavailable
           let proof ← instantiateMVars proof

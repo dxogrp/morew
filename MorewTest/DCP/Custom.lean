@@ -8,6 +8,7 @@ module
 import MorewTest.DCP.CheckSupport
 import Mathlib.Analysis.Normed.Module.Convex
 import Mathlib.Analysis.SpecialFunctions.Log.NegMulLog
+import Mathlib.Analysis.SpecialFunctions.Trigonometric.DerivHyp
 import Mathlib.Analysis.InnerProductSpace.PiL2
 import Mathlib.Analysis.Matrix.Normed
 import Mathlib.Tactic.Linarith
@@ -537,6 +538,20 @@ run_elab do
 
 private def deferredExp (x : ℝ) : ℝ := Real.exp x
 
+private def shiftedCosh (x : ℝ) : ℝ := Real.cosh x
+
+@[morew_dcp] private def shiftedCoshAtom : Atom Set.univ .convex shiftedCosh where
+  sound := Morew.DCP.Atoms.cosh.sound
+  ranges :=
+    { target := Set.Ici 1, sound := fun x _ => Real.one_le_cosh x } ::
+    List.replicate 256 { target := Set.Ici 0, sound := fun x _ => (Real.cosh_pos x).le }
+
+-- A usable checked bound closes arithmetic without visiting the remaining ranges.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (shiftedCosh x - 1) ^ 2))
+  check source (← univDomain source) .convex true
+    (some { maxExpansionDepth := 0, maxSearchSteps := 96 })
+
 private def deferredExpRanges : Nat → List (RangeFact Set.univ deferredExp)
   | 0 => [{ target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }]
   | n + 1 => deferredExpRanges n
@@ -551,6 +566,34 @@ run_elab do
     `(fun (_h : Set.MapsTo deferredExp Set.univ (Set.Ici (0 : ℝ))) (x : ℝ) => (deferredExp x) ^ 2))
   lambdaBoundedTelescope expression 1 fun _ source => do
     check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
+
+private def nativeExpRangeDelay : Nat → List (RangeFact Set.univ Real.exp)
+  | 0 => []
+  | n + 1 => nativeExpRangeDelay n
+
+private def expWithDelayedRanges : Atom Set.univ .convex Real.exp where
+  sound := convexOn_exp
+  ranges := nativeExpRangeDelay 100000
+
+private def expWithDelayedTail : Atom Set.univ .convex Real.exp where
+  sound := convexOn_exp
+  ranges := { target := Set.univ, sound := fun _ _ => Set.mem_univ _ } :: nativeExpRangeDelay 100000
+
+-- Intrinsic sign rules remain available after a deferred first range or tail.
+section
+attribute [-morew_dcp] Morew.DCP.Atoms.exp
+
+section
+attribute [local morew_dcp] expWithDelayedRanges
+run_elab withoutExpansion (← `(fun x : ℝ => (1 + Real.exp x) ^ 2)) .convex
+end
+
+section
+attribute [local morew_dcp] expWithDelayedTail
+run_elab withoutExpansion (← `(fun x : ℝ => (1 + Real.exp x) ^ 2)) .convex
+end
+
+end
 
 -- Successful monotone composition does not retry each nested child as affine.
 run_elab do

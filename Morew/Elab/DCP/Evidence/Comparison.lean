@@ -113,9 +113,9 @@ def realComparison? (proposition : Expr) : MetaM (Option Expr) := do
   unless ← isDefEq proposition expected do return none
   return some expected
 
--- Reduce fixed coordinates after specialization. A coordinate can occur in an
--- arithmetic operand, or be applied to another index in a matrix literal.
-private def reduceLinearCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
+/-- Reduce fixed coordinates within a comparison endpoint, including coordinates
+inside arithmetic operands and repeated indexing into a matrix literal. -/
+def reduceLinearCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
     (expression : Expr) (charge : m Bool) : m Expr := do
   let expression ← reduceCoordinates expression charge
   if (expression.find? (·.isConstOf ``Matrix.vecCons)).isNone then return expression
