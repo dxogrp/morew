@@ -60,11 +60,15 @@ private partial def inputRoot (expression : Expr) : Expr :=
   | head => head
 
 -- A vector input applied to an opened Fin index can determine the complete coordinate function.
-private def indexedCapture (input expected type : Expr) (indices : Array Expr) : MetaM Bool := do
-  let .app function index := expected | return false
-  unless function == input && indices.contains index do return false
-  unless ← isDefEq type (mkConst ``Real) do return false
-  return (← whnf (← inferType index)).isAppOfArity ``Fin 1
+private def captureIndex? (input expected type : Expr) (indices : Array Expr) :
+    MetaM (Option Expr) := do
+  let .app function index := expected | return none
+  unless function == input && !indices.isEmpty do return none
+  let index ← Reduction.structural index
+  unless indices.contains index do return none
+  unless ← isDefEq type (mkConst ``Real) do return none
+  unless (← whnf (← inferType index)).isAppOfArity ``Fin 1 do return none
+  return some index
 
 -- Definitional equality is used beneath equal operation heads, never to replace
 -- a source operation by an unrelated implementation before matching its instances.
@@ -93,8 +97,11 @@ private partial def matchValue (reduceSource : Expr → MetaM Expr) (captures : 
     return
   if let some input := captures.wholeInput? then
     if inputRoot expected == input.placeholder then
-      if !(← instantiateMVars input.argument).isMVar ||
-          (← indexedCapture input.placeholder expected type indices) then
+      let value? ← if (← instantiateMVars input.argument).isMVar then do
+          let index? ← captureIndex? input.placeholder expected type indices
+          pure (index?.map (mkApp input.argument))
+        else pure (some value)
+      if let some value := value? then
         unless ← isDefEq value actual do
           throwError "atom input does not match {actual}"
       else

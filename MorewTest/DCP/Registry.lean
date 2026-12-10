@@ -401,13 +401,19 @@ private def aliasedCoordinateTotal : Atom Set.univ .affine
     (fun x : Fin 2 → CoordinateScalar => uniformCoordinateTotal (fun i => x i)) :=
   repeatedCoordinateTotal
 
-section
-attribute [local morew_dcp] aliasedCoordinateTotal
+private def projectedCoordinateTotal : Atom Set.univ .affine
+    (fun x : Fin 2 → CoordinateScalar => uniformCoordinateTotal (fun i => x (i, true).1)) :=
+  repeatedCoordinateTotal
 
--- A scalar alias admits whole-input capture at a bound coordinate.
+section
+attribute [local morew_dcp] projectedCoordinateTotal
+
+-- A scalar alias and a projected index admit whole-input capture at a bound coordinate.
 run_elab do
   let term ← `(fun x : Fin 2 → ℝ => uniformCoordinateTotal (fun i => x i + 1))
-  checkMatch term (← `(fun (x : Fin 2 → ℝ) (i : Fin 2) => x i + 1)) ``aliasedCoordinateTotal
+  let argument ← `(fun (x : Fin 2 → ℝ) (i : Fin 2) => x i + 1)
+  checkMatch term argument ``aliasedCoordinateTotal
+  checkMatch term argument ``projectedCoordinateTotal
   let source ← elaborateUnchecked term
   MorewTest.DCP.Check.check source (← MorewTest.DCP.Check.univDomain source) .affine true
     (some { maxExpansionDepth := 0 })
