@@ -312,15 +312,12 @@ private def tryLinearBeforeSignRules (goal : Expr) : MetaM Bool := do
     function.isConstOf ``HAdd.hAdd || function.isConstOf ``HSub.hSub ||
     (function.isConstOf ``Real.sqrt && sign == .positive)
 
--- Estimate the initial batch size from distinct terms without an existing bound.
-private def comparisonWidth (goal : Expr) (proofs : Array Expr) : MetaM Nat := do
-  let args := goal.getAppArgs
+-- Keep projections and function applications intact as arithmetic terms.
+private def comparisonTerms (comparison : Expr) (seen : ExprSet := {}) : MetaM (Array Expr) := do
+  let args := comparison.getAppArgs
   let mut pending := [args[args.size - 2]!, args[args.size - 1]!]
-  let mut visited : ExprSet := {}
-  for proof in proofs do
-    let args := (← inferType proof).getAppArgs
-    visited := (visited.insert args[args.size - 2]!).insert args[args.size - 1]!
-  let mut width := 0
+  let mut visited := seen
+  let mut terms := #[]
   while let value :: rest := pending do
     pending := rest
     if !value.hasFVar || visited.contains value then continue
@@ -333,8 +330,16 @@ private def comparisonWidth (goal : Expr) (proofs : Array Expr) : MetaM Nat := d
     else if value.isAppOfArity ``Neg.neg 3 then
       pending := args[2]! :: pending
     else
-      width := width + 1
-  return width
+      terms := terms.push value
+  return terms
+
+-- Estimate the initial batch size from distinct terms without an existing bound.
+private def comparisonWidth (goal : Expr) (proofs : Array Expr) : MetaM Nat := do
+  let mut bounded : ExprSet := {}
+  for proof in proofs do
+    let args := (← inferType proof).getAppArgs
+    bounded := (bounded.insert args[args.size - 2]!).insert args[args.size - 1]!
+  return (← comparisonTerms goal bounded).size
 
 -- A sum's membership proof can determine an index absent from its summand.
 private partial def completeRangeArguments (parameters facts : Array Expr) :
@@ -417,7 +422,8 @@ private partial def fromRules (goal : Expr) (depth : Nat) : SearchM (Option Expr
 -- Intrinsic rules are speculative: reserve most of the caller's allowance for
 -- whole-expression bounds. Every attempted step still charges the shared budget.
 -- Local slice exhaustion is not a failure of the overall evidence search.
-private partial def tryIntrinsic (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
+private partial def tryIntrinsic (goal : Expr) (depth : Nat) (facts : Array Expr) :
+    SearchM (Option Expr) := do
   let context ← read
   let allowance ← match context.remaining? with
     | some remaining => pure (min 32 ((← remaining) / 4))
@@ -435,6 +441,7 @@ private partial def tryIntrinsic (goal : Expr) (depth : Nat) : SearchM (Option E
   let action : MetaM (Option Expr) :=
     ((proveStructural goal depth).run { context with
       intrinsicOnly := true
+      facts := facts
       charge := charge
       remaining? := some remaining.get }).run' {}
   attempt goal <| tryCatchRuntimeEx
@@ -453,6 +460,8 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
   if goal.hasMVar || (← read).active.contains goal then return none
   withReader (fun context => { context with active := context.active.insert goal }) do
     if (← read).intrinsicOnly then
+      for proof in (← read).facts do
+        if (← inferType proof) == goal then return some proof
       return ← attempt goal <| proveStructural goal depth
     let (facts, byType) ← availableFacts
     if let some proof := byType[goal]? then return some proof
@@ -662,6 +671,21 @@ private partial def tryLinearFacts (goal : Expr) (linear : LinearFacts) :
   let linear := { linear with arithmeticAt := linear.proofs.size }
   return (← tryLinearArithmetic goal linear.proofs, linear)
 
+-- Try complete local comparisons involving only terms already present in the goal.
+-- Broader arithmetic and specialization can still use the full comparison pool.
+private partial def tryFocusedLinearFacts (goal : Expr) (linear : LinearFacts) :
+    SearchM (Option Expr × LinearFacts) := do
+  if linear.proofs.isEmpty then return (none, linear)
+  let terms := (← comparisonTerms goal).foldl (·.insert ·) ({} : ExprSet)
+  let mut relevant := #[]
+  for proof in linear.proofs do
+    let comparison ← inferType proof
+    if comparison == goal then return (some proof, linear)
+    if (← comparisonTerms comparison).all terms.contains then
+      relevant := relevant.push proof
+  if relevant.size == linear.proofs.size then return ← tryLinearFacts goal linear
+  return (← tryLinearArithmetic goal relevant, linear)
+
 -- A MapsTo obligation has already opened its evaluation point and domain hypothesis.
 -- Specialize checked ranges there and add each relevant comparison once.
 private partial def collectCheckedLinear (goal : Expr) (initial : LinearFacts) :
@@ -777,14 +801,15 @@ private partial def prepareLinear (goal : Expr) (facts : Array Expr) (depth : Na
         family := family.push template
     unless family.isEmpty do
       linear := { linear with families := linear.families.push family }
-  let (result, linear') ← tryLinearFacts goal linear
+  let (result, linear') ← tryFocusedLinearFacts goal linear
   if result.isSome then return (result, linear')
   linear := linear'
   let earlySign ← tryLinearBeforeSignRules goal
   let inEvaluationScope := (← read).evaluation?.isSome
-  -- Keep the intrinsic path for obligations without a checked evaluation scope.
-  if earlySign && !inEvaluationScope then
-    if let some proof ← tryIntrinsic goal depth then return (some proof, linear)
+  -- Try exact local sign premises before exploring unrelated comparison endpoints.
+  let tryIntrinsicEarly := earlySign && (!inEvaluationScope || !linear.proofs.isEmpty)
+  if tryIntrinsicEarly then
+    if let some proof ← tryIntrinsic goal depth linear.proofs then return (some proof, linear)
   let args := goal.getAppArgs
   let targets := #[args[args.size - 2]!, args[args.size - 1]!].filter (·.hasFVar)
   unless targets.isEmpty do
@@ -808,8 +833,8 @@ private partial def prepareLinear (goal : Expr) (facts : Array Expr) (depth : Na
   if result.isSome then return (result, prepared)
   let (result, checked) ← collectCheckedLinear goal prepared
   if result.isSome then return (result, checked)
-  if earlySign && inEvaluationScope then
-    if let some proof ← tryIntrinsic goal depth then return (some proof, checked)
+  if earlySign && !tryIntrinsicEarly then
+    if let some proof ← tryIntrinsic goal depth checked.proofs then return (some proof, checked)
   return (none, checked)
 
 private partial def proveLinear (goal : Expr) (facts : Array Expr)

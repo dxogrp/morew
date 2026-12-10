@@ -220,6 +220,36 @@ example : certifiedLoss.dcpForm.data.toProblem = lossMinimum :=
 example : ConvexOn ℝ {p | lossMinimum.feasible p} lossMinimum.objective :=
   certifiedLoss.dcpForm.obj_convexOn_feasible rfl
 
+def nativeRelativeEntropyGuard :=
+  problem (x y t : ℝ)
+    maximize Real.log (Real.sqrt y)
+    subject to
+      nonnegative : 0 ≤ x
+      positive : 0 < y
+      upper : t ≥ x * Real.log (x / y)
+
+reformulation certifiedNativeRelativeEntropyGuard : nativeRelativeEntropyGuard := by dcp
+
+example : ConcaveOn (β := ℝ) ℝ {p | nativeRelativeEntropyGuard.feasible p}
+    nativeRelativeEntropyGuard.objective :=
+  certifiedNativeRelativeEntropyGuard.dcpForm.obj_concaveOn_feasible rfl
+
+def nativeEntropyLosses :=
+  problem (x y t : ℝ)
+    minimize x * Real.log (x / Real.sqrt (y + 1))
+    subject to
+      nonnegative : 0 ≤ x
+      lower : 0 ≤ y
+      upper : t ≥ (x * Real.log (x / (y + 1)) - x + (y + 1)) ^ 2
+
+reformulation certifiedNativeEntropyLosses : nativeEntropyLosses := by dcp
+
+example : certifiedNativeEntropyLosses.dcpForm.data.toProblem = nativeEntropyLosses :=
+  certifiedNativeEntropyLosses.dcpForm.represents
+
+example : ConvexOn ℝ {p | nativeEntropyLosses.feasible p} nativeEntropyLosses.objective :=
+  certifiedNativeEntropyLosses.dcpForm.obj_convexOn_feasible rfl
+
 def klSimplex {n : ℕ} (q : Fin n → ℝ) :=
   problem (x : Fin n → ℝ)
     minimize ∑ i, Fn.klDiv (x i) (q i)
