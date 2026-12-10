@@ -171,21 +171,31 @@ private def attempt (goal : Expr) (action : SearchM (Option Expr)) : SearchM (Op
 private def canonical (source expected : Expr) (operands : Nat) : MetaM Bool := do
   return (← Expr.operationPrefixMismatch? source expected operands).isNone
 
--- The simp rules can refer to auxiliary declarations created during
--- preprocessing. Keep them in the same environment as those declarations.
-private initialize membershipExtension : EnvExtension (Option SimpTheorems) ←
-  registerEnvExtension (pure none) (asyncMode := .local)
+private structure MembershipTheorems where
+  internal : Option SimpTheorems := none
+  exported : Option SimpTheorems := none
+  deriving Inhabited
+
+-- Preprocessing can create auxiliary lemmas. Keep the rules in the same
+-- environment as their declarations and respect their export visibility.
+private initialize membershipExtension : EnvExtension MembershipTheorems ←
+  registerEnvExtension (pure {}) (asyncMode := .local)
 
 private def membershipContext : MetaM Simp.Context := do
-  let theorems ← if let some theorems := membershipExtension.getState (← getEnv) then
-      pure theorems
+  let environment ← getEnv
+  let cached := membershipExtension.getState environment
+  let exporting := environment.isExporting
+  let theorems? := if exporting then cached.exported else cached.internal
+  let theorems ← if let some theorems := theorems? then pure theorems
     else do
       let mut theorems : SimpTheorems := {}
       for name in #[``Set.mem_univ, ``Set.mem_setOf_eq, ``Set.mem_inter_iff,
           ``Set.mem_Ioi, ``Set.mem_Iio, ``Set.mem_Ici, ``Set.mem_Iic,
           ``Set.mem_Icc, ``Set.mem_Ico, ``Set.mem_Ioc, ``Set.mem_Ioo, ``Set.mem_pi] do
         theorems ← theorems.addConst name
-      modifyEnv fun env => membershipExtension.setState env (some theorems)
+      let updated := if exporting then { cached with exported := some theorems }
+        else { cached with internal := some theorems }
+      modifyEnv fun env => membershipExtension.setState env updated
       pure theorems
   Simp.mkContext (config := { zeta := false, contextual := false })
     (simpTheorems := #[theorems])

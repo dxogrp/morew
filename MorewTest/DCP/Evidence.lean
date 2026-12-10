@@ -4,7 +4,7 @@ SPDX-License-Identifier: Apache-2.0
 -/
 module
 
-import Morew.Elab.DCP.Evidence
+public import Morew.Elab.DCP.Evidence
 import MorewTest.ElabSupport
 import Lean.Meta.Tactic.AuxLemma
 
@@ -55,6 +55,12 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     MorewTest.checkCompleteWithKernel proof "incomplete membership-based evidence"
     unless ← isDefEq (← inferType proof) goal do
       throwError "membership-based evidence proves the wrong proposition"
+
+-- Membership evidence also works when an exported pass follows an internal pass.
+run_cmd Lean.Elab.Command.liftTermElabM <| withDeclNameForAuxNaming `MorewMembershipVisibility do
+  let goal ← MorewTest.Affine.elaborate (← `((0 : ℕ) ∈ (Set.univ : Set ℕ)))
+  withoutExporting (checkEvidenceExpr goal)
+  withExporting (checkEvidenceExpr goal)
 
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `((0 : ℝ) ≤ 2))
