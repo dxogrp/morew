@@ -220,6 +220,27 @@ example : certifiedLoss.dcpForm.data.toProblem = lossMinimum :=
 example : ConvexOn ℝ {p | lossMinimum.feasible p} lossMinimum.objective :=
   certifiedLoss.dcpForm.obj_convexOn_feasible rfl
 
+def klSimplex {n : ℕ} (q : Fin n → ℝ) :=
+  problem (x : Fin n → ℝ)
+    minimize ∑ i, Fn.klDiv (x i) (q i)
+    subject to
+      nonnegative : 0 ≤ x
+      mass : ∑ i, x i = 1
+
+section
+variable {n : ℕ} (q : Fin n → ℝ) (hq : ∀ i, 0 < q i)
+
+include hq in
+reformulation certifiedKlSimplex : (klSimplex q) := by dcp
+
+example : (certifiedKlSimplex.dcpForm q hq).data.toProblem = klSimplex q :=
+  (certifiedKlSimplex.dcpForm q hq).represents
+
+example : ConvexOn ℝ {x | (klSimplex q).feasible x} (klSimplex q).objective :=
+  (certifiedKlSimplex.dcpForm q hq).obj_convexOn_feasible rfl
+
+end
+
 def entropyMaximum :=
   problem (x : ℝ)
     maximize Fn.entr x

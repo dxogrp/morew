@@ -196,15 +196,30 @@ private def interval? (session : AnalysisSession) (point body : Expr) : MetaM (O
   let right ← compare (name == ``Set.Ico || name == ``Set.Ioo) value values[3]!
   return some (mkApp2 (mkConst ``And) left right)
 
+-- Keep real zero explicit when a pointwise guard is later used as sign evidence.
+private def pointwiseCoordinate (value index target : Expr) : MetaM Expr := do
+  let coordinate := mkApp value index
+  let value := value.consumeMData
+  let numeral := value.getAppArgs[1]?
+  let literalZero := value.isAppOfArity ``Zero.zero 2 ||
+    (value.isAppOfArity ``OfNat.ofNat 3 &&
+      (numeral == some (mkRawNatLit 0) || numeral == some (mkNatLit 0)))
+  let zero := q(0 : ℝ)
+  if literalZero && (← isDefEq target q(ℝ)) && (← isDefEq coordinate zero) then
+    return zero
+  return coordinate
+
 private def expandPointwise (body : Expr) (relation : Relation)
     (lhs rhs index target : Expr) : MetaM (Expr × Expr) :=
   withLocalDeclD `i index fun i => do
+    let left ← pointwiseCoordinate lhs i target
+    let right ← pointwiseCoordinate rhs i target
     let term ← match relation with
-      | .eq => mkEq (mkApp lhs i) (mkApp rhs i)
+      | .eq => mkEq left right
       | .le | .ge => do
         let some order ← canonicalLE? target | throwError "unsupported pointwise order"
-        let (lhs, rhs) := if let .ge := relation then (rhs, lhs) else (lhs, rhs)
-        mkAppOptM ``LE.le #[some target, some order, some (mkApp lhs i), some (mkApp rhs i)]
+        let (left, right) := if let .ge := relation then (right, left) else (left, right)
+        mkAppOptM ``LE.le #[some target, some order, some left, some right]
       | _ => throwError "strict pointwise comparisons are unsupported"
     let expanded ← mkForallFVars #[i] term
     let equivalence ← if let .eq := relation then
