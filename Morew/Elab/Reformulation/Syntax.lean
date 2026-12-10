@@ -85,11 +85,11 @@ syntax (name := dcpConstraintClauseStx) "at " ident " using " term : dcpConstrai
 the objective, feasible set, and optimization sense.
 
 Automatic certification uses registered atoms and structural expression and
-constraint rules. Bounded side-condition search uses local facts, certified
-ranges, sign rules, and connected linear comparisons. Comparison normalization
-exposes reducible aliases of scalar arithmetic. Scoped bounds are instantiated
-at indices in the goal, complete local facts, certified ranges, or the local
-scope. When search leaves an obligation, `using` supplies a `DCP.CertifiedMin`
+constraint rules. Bounded side-condition search uses local proofs, structural
+signs, scoped bounds at observed indices, and certified ranges. It checks
+connected linear comparisons from these facts. Comparison normalization
+exposes reducible aliases of scalar arithmetic.
+When search leaves an obligation, `using` supplies a `DCP.CertifiedMin`
 or `DCP.CertifiedMax` for the whole objective, and `at label using` supplies a
 `DCP.CertifiedConstraint` for the named constraint. Each supplied domain must
 contain all feasible points. -/
