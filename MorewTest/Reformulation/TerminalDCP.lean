@@ -234,6 +234,22 @@ example : ConcaveOn (β := ℝ) ℝ {p | nativeRelativeEntropyGuard.feasible p}
     nativeRelativeEntropyGuard.objective :=
   certifiedNativeRelativeEntropyGuard.dcpForm.obj_concaveOn_feasible rfl
 
+def nativeRelativeEntropyTransitiveGuard :=
+  problem (x y z t : ℝ)
+    maximize Real.log (Real.sqrt y)
+    subject to
+      nonnegative : 0 ≤ x
+      margin : 1 ≤ z
+      bridge : z ≤ y
+      upper : t ≥ x * Real.log (x / y)
+
+reformulation certifiedNativeRelativeEntropyTransitiveGuard : nativeRelativeEntropyTransitiveGuard := by
+  dcp
+
+example : ConcaveOn (β := ℝ) ℝ {p | nativeRelativeEntropyTransitiveGuard.feasible p}
+    nativeRelativeEntropyTransitiveGuard.objective :=
+  certifiedNativeRelativeEntropyTransitiveGuard.dcpForm.obj_concaveOn_feasible rfl
+
 def nativeEntropyLosses :=
   problem (x y t : ℝ)
     minimize x * Real.log (x / Real.sqrt (y + 1))

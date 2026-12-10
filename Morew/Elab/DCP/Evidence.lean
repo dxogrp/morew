@@ -313,7 +313,8 @@ private def tryLinearBeforeSignRules (goal : Expr) : MetaM Bool := do
     (function.isConstOf ``Real.sqrt && sign == .positive)
 
 -- Keep projections and function applications intact as arithmetic terms.
-private def comparisonTerms (comparison : Expr) (seen : ExprSet := {}) : MetaM (Array Expr) := do
+private def comparisonTerms (comparison : Expr) (seen : ExprSet := {})
+    (opaqueNonlinear : Bool := false) : MetaM (Array Expr) := do
   let args := comparison.getAppArgs
   let mut pending := [args[args.size - 2]!, args[args.size - 1]!]
   let mut visited := seen
@@ -322,16 +323,54 @@ private def comparisonTerms (comparison : Expr) (seen : ExprSet := {}) : MetaM (
     pending := rest
     if !value.hasFVar || visited.contains value then continue
     visited := visited.insert value
-    Core.checkSystem "DCP comparison batch sizing"
+    Core.checkSystem "DCP comparison terms"
     let args := value.getAppArgs
-    if args.size == 6 &&
-        #[``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``HDiv.hDiv, ``HSMul.hSMul].any value.isAppOf then
-      pending := args[4]! :: args[5]! :: pending
-    else if value.isAppOfArity ``Neg.neg 3 then
+    if args.size == 6 then
+      let a := args[4]!
+      let b := args[5]!
+      if value.isAppOf ``HAdd.hAdd || value.isAppOf ``HSub.hSub ||
+          ((value.isAppOf ``HMul.hMul || value.isAppOf ``HSMul.hSMul) &&
+            (!opaqueNonlinear || !a.hasFVar || !b.hasFVar)) ||
+          (value.isAppOf ``HDiv.hDiv && (!opaqueNonlinear || !b.hasFVar)) then
+        pending := a :: b :: pending
+        continue
+    if value.isAppOfArity ``Neg.neg 3 then
       pending := args[2]! :: pending
     else
       terms := terms.push value
   return terms
+
+-- Comparisons can establish a bound through intermediate terms. Follow shared
+-- terms without entering the arguments of opaque nonlinear expressions.
+private def focusedComparisons (goal : Expr) (proofs : Array Expr) :
+    MetaM (Option Expr × Array Expr) := do
+  let comparisons ← proofs.mapM inferType
+  if let some index := comparisons.findIdx? (· == goal) then return (proofs[index]?, #[])
+  let mut occurrences : ExprMap (Array Nat) := {}
+  let mut termsByProof := #[]
+  let mut relevant : Std.HashSet Nat := {}
+  for index in [:comparisons.size] do
+    let comparison := comparisons[index]!
+    let terms ← comparisonTerms comparison (opaqueNonlinear := true)
+    termsByProof := termsByProof.push terms
+    if terms.isEmpty then relevant := relevant.insert index
+    for term in terms do
+      occurrences := occurrences.insert term ((occurrences[term]?.getD #[]).push index)
+  let mut pending := (← comparisonTerms goal (opaqueNonlinear := true)).toList
+  let mut seen : ExprSet := {}
+  while let term :: rest := pending do
+    pending := rest
+    if seen.contains term then continue
+    seen := seen.insert term
+    Core.checkSystem "DCP comparison relevance"
+    for index in occurrences[term]?.getD #[] do
+      if relevant.contains index then continue
+      relevant := relevant.insert index
+      pending := termsByProof[index]!.toList ++ pending
+  let mut selected := #[]
+  for index in [:proofs.size] do
+    if relevant.contains index then selected := selected.push proofs[index]!
+  return (none, selected)
 
 -- Estimate the initial batch size from distinct terms without an existing bound.
 private def comparisonWidth (goal : Expr) (proofs : Array Expr) : MetaM Nat := do
@@ -460,8 +499,13 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
   if goal.hasMVar || (← read).active.contains goal then return none
   withReader (fun context => { context with active := context.active.insert goal }) do
     if (← read).intrinsicOnly then
-      for proof in (← read).facts do
-        if (← inferType proof) == goal then return some proof
+      let facts := (← read).facts
+      unless facts.isEmpty do
+        if let some comparison ← realComparison? goal then
+          let comparison ← reduceComparisonCoordinates comparison spend
+          let (exact, relevant) ← focusedComparisons comparison facts
+          if exact.isSome then return exact
+          if let some proof ← tryLinearArithmetic comparison relevant then return some proof
       return ← attempt goal <| proveStructural goal depth
     let (facts, byType) ← availableFacts
     if let some proof := byType[goal]? then return some proof
@@ -671,18 +715,12 @@ private partial def tryLinearFacts (goal : Expr) (linear : LinearFacts) :
   let linear := { linear with arithmeticAt := linear.proofs.size }
   return (← tryLinearArithmetic goal linear.proofs, linear)
 
--- Try complete local comparisons involving only terms already present in the goal.
--- Broader arithmetic and specialization can still use the full comparison pool.
+-- Try the connected local pool before broad arithmetic and specialization.
 private partial def tryFocusedLinearFacts (goal : Expr) (linear : LinearFacts) :
     SearchM (Option Expr × LinearFacts) := do
   if linear.proofs.isEmpty then return (none, linear)
-  let terms := (← comparisonTerms goal).foldl (·.insert ·) ({} : ExprSet)
-  let mut relevant := #[]
-  for proof in linear.proofs do
-    let comparison ← inferType proof
-    if comparison == goal then return (some proof, linear)
-    if (← comparisonTerms comparison).all terms.contains then
-      relevant := relevant.push proof
+  let (exact, relevant) ← focusedComparisons goal linear.proofs
+  if exact.isSome then return (exact, linear)
   if relevant.size == linear.proofs.size then return ← tryLinearFacts goal linear
   return (← tryLinearArithmetic goal relevant, linear)
 
