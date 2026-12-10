@@ -501,6 +501,15 @@ private def LinearFacts.add (facts : LinearFacts) (proof : Expr) : MetaM LinearF
   return { facts with
     proofs := facts.proofs.push proof, byType := facts.byType.insert type proof, graph }
 
+-- Admit a complete proof of an already recognized comparison.
+private def LinearFacts.addGroundComparison (facts : LinearFacts) (proof type comparison : Expr) :
+    SearchM LinearFacts := do
+  let comparison ← normalizeComparisonOperands comparison spend
+  if facts.byType.contains comparison then return facts
+  let proof ← if type == comparison then pure proof
+    else mkAppOptM ``id #[some comparison, some proof]
+  facts.add proof
+
 -- Comparisons can establish a bound through intermediate terms. Follow shared
 -- terms without entering the arguments of opaque nonlinear expressions.
 private def LinearFacts.focusedComparisons (facts : LinearFacts) (goal : Expr) :
@@ -1090,10 +1099,7 @@ private partial def collectCheckedLinear (goal : Expr) (initial : LinearFacts) :
           for template in templates do
             if template.arity == 0 then
               let type ← inferType template.proof
-              let comparison ← normalizeComparisonOperands type spend
-              let proof ← if type == comparison then pure template.proof
-                else mkAppOptM ``id #[some comparison, some template.proof]
-              linear ← linear.add proof
+              linear ← linear.addGroundComparison template.proof type type
               linear := { linear with indexSources := linear.indexSources.push type }
           if ← proceed then
             seen.modify (·.insert sourceType)
@@ -1294,11 +1300,7 @@ private partial def proveLinear (goal originalGoal : Expr) (facts : Array Expr)
         pending := (← mkAppM ``And.left #[fact]) :: (← mkAppM ``And.right #[fact]) :: pending
         continue
       let some comparison ← realComparison? type | continue
-      let comparison ← normalizeComparisonOperands comparison spend
-      if linear.byType.contains comparison then continue
-      let fact ← if type == comparison then pure fact
-        else mkAppOptM ``id #[some comparison, some fact]
-      linear ← linear.add fact
+      linear ← linear.addGroundComparison fact type comparison
     return (← tryFocusedLinearFacts goal linear).1
   let (result, initial) ← match initial? with
     | some linear => pure (none, linear)
