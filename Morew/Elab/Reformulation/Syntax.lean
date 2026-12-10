@@ -81,7 +81,15 @@ declare_syntax_cat dcpConstraintClause
 /-- Select the current label and supply its complete DCP certificate. -/
 syntax (name := dcpConstraintClauseStx) "at " ident " using " term : dcpConstraintClause
 
-/-- Certify the current problem as DCP, optionally supplying explicit certificates. -/
+/-- Finish the reformulation with a DCP certificate. The resulting form preserves
+the objective, feasible set, and optimization sense.
+
+Automatic certification uses registered atoms and structural expression and
+constraint rules. Bounded side-condition search uses local facts, certified
+ranges, sign rules, and connected linear comparisons. When search leaves an
+obligation, `using` supplies a `DCP.CertifiedMin` or `DCP.CertifiedMax` for the whole
+objective, and `at label using` supplies a `DCP.CertifiedConstraint` for the named
+constraint. Each supplied domain must contain all feasible points. -/
 syntax (name := dcpStep)
   withPosition("dcp" (" using " term)? (ppIndent(ppLine colGt dcpConstraintClause))*) :
   reformulationStep

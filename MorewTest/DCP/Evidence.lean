@@ -89,6 +89,11 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => fun (_ : 1 ≤ x) => x > 0))
   checkEvidence (← `(fun x : ℝ => fun (_ : @GE.ge ℝ ⟨fun a b => b ≤ a⟩ x 1) => 0 < x)) false
 
+-- Linear evidence uses bounds connected to the requested comparison.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (x y : ℝ) (_ : x ≤ 0) (_ : 1 ≤ x) => 0 < y)) false
+  checkEvidence (← `(fun (x y z : ℝ) (_ : y ≤ z) (_ : x ≤ 0) (_ : 1 ≤ y) => 0 < z))
+
 private abbrev Weight := ℝ
 
 run_cmd Lean.Elab.Command.liftTermElabM do

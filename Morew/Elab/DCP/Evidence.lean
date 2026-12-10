@@ -17,8 +17,9 @@ public meta import Morew.Elab.RealOrder
 
 The local pass uses exact and scoped proofs, closed bounds, structural sign
 rules, and ranges supplied with certificates. The comparison pass can also
-use linear arithmetic on the relevant proofs. Both draw from the caller's
-search allowance and return checked proofs of the original propositions. -/
+use closed comparisons and bounds connected to the goal by shared terms.
+Both draw from the caller's search allowance and return checked proofs of
+the original propositions. -/
 
 public meta section
 
@@ -85,7 +86,6 @@ private structure LinearFacts where
   byType : ExprMap Expr := {}
   sourceTypes : ExprSet := {}
   families : Array (Array LinearTemplate) := #[]
-  arithmeticAt : Nat := 0
   focusedArithmetic : Array Expr := #[]
   structuralSeen : ExprSet := {}
   structuralCursor : Nat := 0
@@ -322,19 +322,6 @@ private def attemptLinearArithmetic (goal : Expr) (facts : Array Expr) : SearchM
 private def tryLinearArithmetic (goal : Expr) (facts : Array Expr) : SearchM (Option Expr) := do
   if facts.isEmpty || !(← spend) then return none
   attemptLinearArithmetic goal facts
-
--- Remember completed arithmetic trials for this goal. If an attempt was denied
--- or interrupted by a local limit, another phase can still try the same pool.
-private def tryComparisonPool (goal : Expr) (linear : LinearFacts) (pool : Array Expr) :
-    SearchM (Option Expr × LinearFacts) := do
-  if pool.isEmpty || pool == linear.focusedArithmetic then return (none, linear)
-  if pool.size == linear.arithmeticAt &&
-      pool == linear.proofs.extract 0 linear.arithmeticAt then return (none, linear)
-  unless ← spend do return (none, linear)
-  let proof ← attemptLinearArithmetic goal pool
-  let linear := if pool.size == linear.proofs.size then { linear with arithmeticAt := pool.size }
-    else { linear with focusedArithmetic := pool }
-  return (proof, linear)
 
 -- Whole-expression bounds can avoid recursive sign searches for operands.
 private def tryLinearBeforeSignRules (goal : Expr) : MetaM Bool := do
@@ -649,7 +636,7 @@ private partial def proveIntrinsicPremise (goal : Expr) (depth : Nat)
   let structural :=
     if !structuralPass || structuralFirst then attempt goal (proveStructural goal depth)
     else pure none
-  let linear := { intrinsic.linear with arithmeticAt := 0, focusedArithmetic := #[] }
+  let linear := { intrinsic.linear with focusedArithmetic := #[] }
   -- Composite signs can request simpler premises in the structural pass.
   -- Atomic coordinates can specialize a scoped comparison directly.
   let specialize := !structuralFirst && !linear.families.isEmpty
@@ -882,11 +869,8 @@ private partial def collectSuppliedFacts (goal : Expr) (linear : LinearFacts) (d
         linear.suppliedPending.push { request with attemptedAt := some revision } }
   return linear
 
-private partial def tryLinearFacts (goal : Expr) (linear : LinearFacts) :
-    SearchM (Option Expr × LinearFacts) :=
-  tryComparisonPool goal linear linear.proofs
-
--- Try the connected local pool before broad arithmetic and specialization.
+-- Remember completed arithmetic trials for the connected pool. A denied or
+-- interrupted trial leaves the pool available to a later pass.
 private partial def tryFocusedLinearFacts (goal : Expr) (linear : LinearFacts) :
     SearchM (Option Expr × LinearFacts) := do
   if let some proof := linear.byType[goal]? then return (some proof, linear)
@@ -894,8 +878,11 @@ private partial def tryFocusedLinearFacts (goal : Expr) (linear : LinearFacts) :
   if (← read).intrinsic?.any (·.pass == .structural) then
     return (← tryClosedThreshold goal linear, linear)
   let relevant ← focusedComparisons goal linear.proofs
-  if relevant.isEmpty then return (none, linear)
-  let compare := tryComparisonPool goal linear relevant
+  if relevant.isEmpty || relevant == linear.focusedArithmetic then return (none, linear)
+  let compare : SearchM (Option Expr × LinearFacts) := do
+    unless ← spend do return (none, linear)
+    let proof ← attemptLinearArithmetic goal relevant
+    return (proof, { linear with focusedArithmetic := relevant })
   let some intrinsic := (← read).intrinsic? | return ← compare
   let wasConnected ← intrinsic.connectedArithmetic.get
   intrinsic.connectedArithmetic.set true
@@ -1092,12 +1079,12 @@ private partial def collectGoalSigns (goal : Expr) (initial : LinearFacts) (dept
   if proof.isSome || linear.proofs.size == initial.proofs.size then return (proof, linear)
   tryFocusedLinearFacts goal linear
 
--- Arithmetic sees each distinct pool once. Structural producers share the same pool.
+-- New structural facts can extend the connected pool for the same goal.
 private partial def proveLinearFacts (goal : Expr) (linear : LinearFacts)
     (depth : Nat) : SearchM (Option Expr × LinearFacts) := do
-  let (result, linear) ← tryLinearFacts goal linear
+  let (result, linear) ← tryFocusedLinearFacts goal linear
   if result.isSome then return (result, linear)
-  tryLinearFacts goal (← collectStructuralFacts linear depth)
+  tryFocusedLinearFacts goal (← collectStructuralFacts linear depth)
 
 -- First use facts already specialized in this scope, then ask for bounds on
 -- the goal's endpoints. A proved bound stays available to further search.
@@ -1168,7 +1155,7 @@ private partial def proveLinear (goal : Expr) (facts : Array Expr)
       let fact ← if type == comparison then pure fact
         else mkAppOptM ``id #[some comparison, some fact]
       comparisons := comparisons.push fact
-    return ← tryLinearArithmetic goal comparisons
+    return ← tryLinearArithmetic goal (← focusedComparisons goal comparisons)
   let (result, initial) ← match initial? with
     | some linear => pure (none, linear)
     | none => prepareLinear goal facts depth
@@ -1213,7 +1200,7 @@ private partial def continueLinear (goal : Expr) (initial : LinearWork)
     let (result, expanded) ← proveLinearFacts goal work.facts depth
     if let some proof := result then return some proof
     let supplied ← collectSuppliedFacts goal expanded depth
-    let (result, supplied) ← tryLinearFacts goal supplied
+    let (result, supplied) ← tryFocusedLinearFacts goal supplied
     if let some proof := result then return some proof
     work := { work with facts := supplied }
     let revision := work.facts.revision
