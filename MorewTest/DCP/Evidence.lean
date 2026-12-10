@@ -170,7 +170,7 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x : ℝ) (_ : 1 ≤ @HSMul.hSMul ℕ ℝ ℝ ⟨fun _ a => -a⟩ 2 x) => 0 < x))
     false
 
--- Specialize finite facts at coordinates mentioned by another comparison or in scope.
+-- Specialize finite facts at coordinates mentioned by a relevant comparison.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (t : ℝ)
     (_ : ∀ i, 1 ≤ x i) (_ : x 0 ≤ t) => 0 < t))
@@ -178,8 +178,6 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     (_ : ∀ i ∈ s, 1 ≤ x i) (_ : x 0 ≤ t) (_ : (0 : Fin 2) ∈ s) => 0 < t))
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (t : ℝ) (s : Finset (Fin 2))
     (_ : ∀ i ∈ s, 1 ≤ x i) (_ : x 0 ≤ t) => 0 < t)) false
-  checkEvidence (← `(fun (ι : Type) (_i : ι) (a : ι → ℝ) (t : ℝ)
-    (_ : ∀ i, 1 ≤ a i) (_ : ∀ i, a i ≤ t) => 0 < t))
   checkEvidence (← `(fun (a : Fin 3 → ℝ) (b : Fin 2 → ℝ) (j : Fin 2 → Fin 3) (t : ℝ)
     (_ : ∀ k, 1 ≤ a k) (_ : a (j 0) ≤ b 0) (_ : b 0 ≤ t) => 0 < t))
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (_ : ∀ i, ![1, 2] i ≤ x i) => 0 < x 0))
@@ -188,6 +186,17 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     (_ : ∀ i j, x i j = ![![1, 2], ![3, 4]] i j) => 0 < x 0 0))
   checkEvidence (← `(fun (n : ℕ) (i : Fin n) (y : Fin n → ℝ) (z : ℝ)
     (_ : 1 ≤ z) (_ : z ≤ y ⟨i.rev.val, i.rev.isLt⟩) => 0 < y i.rev))
+
+-- A local index alone does not determine where to specialize a bound.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let expression ← MorewTest.Affine.elaborate (← `(fun (ι : Type) (i : ι) (a : ι → ℝ) (t : ℝ)
+    (_ : ∀ j, 1 ≤ a j) (_ : ∀ j, a j ≤ t) => 0 < t))
+  lambdaTelescope expression fun args goal => do
+    let before ← getMCtx
+    let .error .unavailable ← Evidence.proveWithBudget goal (pure true)
+      | throwError "DCP evidence guessed the index of a bound"
+    MorewTest.assertExprMVarStateUnchanged before "DCP evidence with an unanchored bound"
+    checkEvidenceExpr goal (facts := #[mkApp args[5]! args[1]!])
 
 -- Match the coordinate in a requested comparison before exploring other indices.
 run_cmd Lean.Elab.Command.liftTermElabM do
@@ -608,7 +617,7 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     withReducible <| checkRangeEvidence goal fun _ _ use =>
       withTransparency .default (use range)
 
--- A quantified range gets a turn before enumerating every unrelated index.
+-- A quantified range uses an index from a comparison connected to the goal.
 run_cmd Lean.Elab.Command.liftTermElabM do
   let statement ← MorewTest.Affine.elaborate (← `(
     fun (x : ℕ → ℝ) (t : ℝ) (_ : ∀ i, Nonnegative (x i))
