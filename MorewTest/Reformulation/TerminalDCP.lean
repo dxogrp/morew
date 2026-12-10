@@ -420,7 +420,7 @@ example : ConvexOn ℝ {p | shiftedCoshSquare.feasible p} shiftedCoshSquare.obje
 
 def shiftedRootUtility :=
   problem (x : Fin 2 → ℝ) (w t : ℝ)
-    maximize Real.log (Real.sqrt (x 0 + 1) + w - 1)
+    maximize Real.log (Real.sqrt (x 0 + (1 / 2 : ℝ)) + w - 1)
     subject to
       nonnegative : 0 ≤ x
       lower : 1 ≤ w

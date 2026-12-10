@@ -988,7 +988,9 @@ private partial def prepareLinear (goal : Expr) (facts : Array Expr) (depth : Na
       linear := { linear with families := linear.families.push family }
   let (result, linear') ← tryFocusedLinearFacts goal linear
   if result.isSome then return (result, linear')
-  linear := linear'
+  let (result, earlySigned) ← collectGoalSigns goal linear' depth
+  if result.isSome then return (result, earlySigned)
+  linear := earlySigned
   let earlySign ← tryLinearBeforeSignRules goal
   let inEvaluationScope := (← read).evaluation?.isSome
   -- Try exact local sign premises before exploring unrelated comparison endpoints.
@@ -1002,7 +1004,9 @@ private partial def prepareLinear (goal : Expr) (facts : Array Expr) (depth : Na
   -- Try retained ranges and local bounds together before exploring unrelated terms.
   let (result, checked) ← collectCheckedLinear goal specialized
   if result.isSome then return (result, checked)
-  let (result, signed) ← collectGoalSigns goal checked depth
+  let (result, signed) ← if checked.revision != earlySigned.revision then
+    collectGoalSigns goal checked depth
+  else pure (none, checked)
   if result.isSome then return (result, signed)
   let (result, prepared) ← proveLinearFacts goal signed depth
   if result.isSome then return (result, prepared)
