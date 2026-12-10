@@ -384,27 +384,3 @@ Smooth nonlinear formulations also support arithmetic and finite sums.
 Logarithms, square roots, and general real powers require positive arguments
 for smoothness; division requires a nonzero denominator. See the
 [smoothness API](api/Morew/NLP/Smooth.html) and [domain API](api/Morew/NLP/Domain.html).
-
-# Disciplined convex programming
-
-The `dcp` command recognizes the following families with their stated domains
-and parameter assumptions.
-
-- `Fn.huber M x` and `Real.cosh x` are convex for all real inputs. The Huber
-  threshold $`M` is fixed and nonnegative. Both functions are nondecreasing
-  on the nonnegative half-line and nonincreasing on the nonpositive half-line.
-  Their values are bounded below by zero and one, respectively.
-- `Fn.quadForm x Q` and `x ⬝ᵥ (Q *ᵥ x)` require an affine vector argument
-  and a fixed matrix. The form is convex and nonnegative when `Q.PosSemidef`
-  holds. It is concave and nonpositive when `(-Q).PosSemidef` holds.
-- `Fn.entr x` and `Real.negMulLog x` are concave for $`x\geq 0`,
-  including zero. The DCP rule accepts affine arguments.
-- `Fn.relEntr a b` and `a * Real.log (a / b)` are jointly convex for
-  $`a\geq 0` and $`b>0`. The first argument must be affine. The function
-  is nonincreasing in the second argument, so that argument may be concave.
-  `Fn.klDiv a b` and `a * Real.log (a / b) - a + b` are jointly convex
-  and nonnegative on the same domain. Their DCP rules take affine arguments.
-- `Fn.softplus x` and `Real.log (1 + Real.exp x)` are convex, nondecreasing,
-  and positive on the real line. `Fn.logSumExp v` and
-  `Real.log (∑ i, Real.exp (v i))` are convex and nondecreasing in each
-  coordinate for vectors of positive length.
