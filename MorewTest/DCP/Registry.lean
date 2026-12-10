@@ -318,17 +318,23 @@ private meta def checkMatch (source expectedArgument : TSyntax `term) (name : Na
 
 private def squareExponent : Nat := 2
 
+private noncomputable def projectedSoftplusSource (x : ℝ) : ℝ :=
+  Real.log ((![((0 : ℝ), (0 : ℝ)), (1 + Real.exp x, 0)] : Fin 2 → ℝ × ℝ) 1).1
+
 private noncomputable def projectedSoftplus : Atom Set.univ .convex (fun x : ℝ =>
-    (![Real.log ((![1 + Real.exp x, 0] : Fin 2 → ℝ) 0), 0] : Fin 2 → ℝ) 0) :=
+    (![Real.log ((![((0 : ℝ), (0 : ℝ)), ((1 + Real.exp x), 0)] : Fin 2 → ℝ × ℝ) 1).1,
+      0] : Fin 2 → ℝ) 0) :=
   Atoms.softplusNative
 
 section
 attribute [local morew_dcp] projectedSoftplus
 
--- Literal coordinates expose the same fixed operations in the certificate and the source.
+-- Literal coordinates beneath projections expose the same fixed operations on both sides.
 run_elab do
   for term in #[← `(fun x : ℝ => Real.log (1 + Real.exp x)),
-      ← `(fun x : ℝ => Real.log ((![1 + Real.exp x, 0] : Fin 2 → ℝ) 0))] do
+      ← `(fun x : ℝ => Real.log ((![1 + Real.exp x, 0] : Fin 2 → ℝ) 0)),
+      ← `(fun x : ℝ =>
+        Real.log ((![((0 : ℝ), (0 : ℝ)), (1 + Real.exp x, 0)] : Fin 2 → ℝ × ℝ) 1).1)] do
     checkMatch term (← `(fun x : ℝ => x)) ``projectedSoftplus
   let candidates ← checkCandidates (← `(Real.log (1 + Real.exp (2 : ℝ))))
     #[``Atoms.log, ``Atoms.softplusNative, ``projectedSoftplus]
@@ -337,6 +343,15 @@ run_elab do
   discard <| checkCandidates (← `(Real.log (1 + |(2 : ℝ)|))) #[``Atoms.log]
 
 end
+
+run_elab do
+  let source ← elaborateUnchecked (← `(fun x : ℝ =>
+    Real.log ((![((0 : ℝ), (0 : ℝ)), (1 + Real.exp x, 0)] : Fin 2 → ℝ × ℝ) 1).1))
+  MorewTest.DCP.Check.check source (← MorewTest.DCP.Check.univDomain source) .convex true
+    (some { maxExpansionDepth := 0 })
+  let helper ← elaborateUnchecked (← `(fun x : ℝ => projectedSoftplusSource x))
+  MorewTest.DCP.Check.check helper (← MorewTest.DCP.Check.univDomain helper) .convex true
+    (some { maxExpansionDepth := 1 })
 
 -- Traversing equal fixed heads can exhaust the local probe allowance before a mismatch.
 run_elab do
@@ -377,6 +392,14 @@ private def mixedCoordinateAtom : Atom Set.univ .affine
     (fun x : (Fin 2 → ℝ) × ℝ => mixedCoordinate (x.1 0) x x.2) where
   sound := Curvature.Holds.affineMap (AffineMap.snd : ((Fin 2 → ℝ) × ℝ) →ᵃ[ℝ] ℝ) convex_univ
 
+private def projectedCoordinate (_ coordinate : ℝ) : ℝ := coordinate
+
+private def projectedCoordinateAtom : Atom Set.univ .affine
+    (fun p : ℝ × ℝ => projectedCoordinate p.1 p.2) where
+  sound := Curvature.Holds.affineMap (AffineMap.snd : (ℝ × ℝ) →ᵃ[ℝ] ℝ) convex_univ
+
+private def replaceSecond (p : ℝ × ℝ) : ℝ × ℝ := (p.1, p.1)
+
 run_elab do
   checkMatch (← `(fun x : ℝ => shiftedExp 2 (x + 1)))
     (← `(fun x : ℝ => x + 1)) ``shifted
@@ -416,6 +439,11 @@ run_elab do
     (← `(fun x : (Fin 2 → ℝ) × ℝ => x)) ``mixedCoordinateAtom
   checkMatch (← `(fun x : (Fin 2 → ℝ) × ℝ => mixedCoordinate (x.1 1) x x.2))
     (← `(fun x : (Fin 2 → ℝ) × ℝ => x)) ``mixedCoordinateAtom false
+  checkMatch (← `(fun p : ℝ × ℝ => projectedCoordinate p.1 p.2))
+    (← `(fun p : ℝ × ℝ => p)) ``projectedCoordinateAtom
+  -- The root of the first projection cannot satisfy the second equation.
+  checkMatch (← `(fun p : ℝ × ℝ => projectedCoordinate (replaceSecond p).1 p.2))
+    (← `(fun p : ℝ × ℝ => p)) ``projectedCoordinateAtom
   checkMatch (← `(fun x : ℝ =>
     letI : HPow ℝ ℕ ℝ := ⟨fun _ _ => 0⟩
     x ^ (2 : ℕ))) (← `(fun x : ℝ => x)) ``Morew.DCP.Atoms.square false

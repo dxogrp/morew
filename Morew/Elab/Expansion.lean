@@ -8,6 +8,7 @@ import Mathlib.Analysis.InnerProductSpace.PiL2
 import Mathlib.Data.Fin.VecNotation
 import Mathlib.LinearAlgebra.Matrix.ToLin
 import Mathlib.Data.Matrix.Block
+import Morew.Elab.Expr
 public import Morew.Core
 public import Lean.Meta.InferType
 public import Lean.Meta.Match.MatcherInfo
@@ -278,10 +279,11 @@ charge structural substitutions before construction. Native source uses `reduce`
 Callers visit operands of standard operations separately. -/
 partial def reduceChecked (source : Expr) (reduce : Expr → Bool → MetaM Expr)
     (bounds : Config) (helper? : Option Expr := none) (reduceSubtypes : Bool := false)
-    (check : MetaM Unit := pure ()) : ExpandM Expr := do
+    (check : MetaM Unit := pure ()) (reduceVectors : Bool := false) : ExpandM Expr := do
   if helper?.isNone then return ← reduce source true
   check
-  let again := fun expression => reduceChecked expression reduce bounds helper? reduceSubtypes check
+  let again := fun expression =>
+    reduceChecked expression reduce bounds helper? reduceSubtypes check reduceVectors
   let expression := (← instantiateMVars source).consumeMData
   match expression with
   | .fvar id =>
@@ -350,7 +352,11 @@ partial def reduceChecked (source : Expr) (reduce : Expr → Bool → MetaM Expr
         let index := if function.isConstOf ``Morew.Problem.objective then 2 else 3
         return ← again (mkAppN problem.getAppArgs[index]! (arguments.extract 3 arguments.size))
       return mkAppN function (arguments.set! 2 problem)
-    return mkAppN function arguments
+    let application := mkAppN function arguments
+    if reduceVectors then
+      if let some coordinate ← Expr.literalVectorCoordinate? application then
+        return ← again coordinate
+    return application
   | _ => return expression
 
 end Morew.Elab.Expansion

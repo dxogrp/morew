@@ -97,9 +97,8 @@ private partial def matchValue (reduceSource : Expr → MetaM Expr) (captures : 
         unless ← isDefEq value actual do
           throwError "atom input does not match {actual}"
       else
-        -- A single projection or literal coordinate cannot determine the input.
-        -- Check it after another occurrence captures the input.
-        let expected ← mkLambdaFVars indices value
+        -- Prefer a bare input capture to inferring the input from this spine.
+        let expected ← mkLambdaFVars indices expected
         let actual ← mkLambdaFVars indices actual
         input.deferred.modify fun deferred => deferred.push (expected, actual)
       return
@@ -128,17 +127,51 @@ private partial def matchValue (reduceSource : Expr → MetaM Expr) (captures : 
       throwError "atom operation does not match {actual}"
   | _, _ =>
     if expected.isApp || actual.isApp then
-      let sameHead := match expected.getAppFn, actual.getAppFn with
+      let expectedHead := expected.getAppFn
+      let actualHead := actual.getAppFn
+      let sameHead := match expectedHead, actualHead with
         | .const name _, .const otherName _ => name == otherName
         | first, second => first == second
-      unless sameHead && expected.getAppNumArgs == actual.getAppNumArgs do
+      unless expected.getAppNumArgs == actual.getAppNumArgs do
         throwError "atom expression does not match {actual}"
+      unless sameHead do
+        let .fvar id := inputRoot expectedHead | throwError "atom expression does not match {actual}"
+        unless captures.values.contains id do throwError "atom expression does not match {actual}"
+        matchValue reduceSource captures expectedHead actualHead indices
       let expectedArguments := expected.getAppArgs
       let actualArguments := actual.getAppArgs
       for i in [:expectedArguments.size] do
         matchValue reduceSource captures expectedArguments[i]! actualArguments[i]! indices
     else unless expected == actual do
       throwError "atom expression does not match {actual}"
+
+private def checkDeferredInputs (reduceSource : Expr → MetaM Expr) (captures : Captures)
+    (input : WholeInput) : MetaM Unit := do
+  let deferred ← input.deferred.get
+  if deferred.isEmpty then return
+  let validate := do
+    for (expected, actual) in deferred do
+      unless ← isDefEq (captures.resolve expected) actual do
+        throwError "atom input does not match {actual}"
+  if !(← instantiateMVars input.argument).isMVar then
+    validate
+    return
+  -- A matching rigid source spine can reveal the input root. Try another spine
+  -- if that input fails an equation or if its root refers to a local index.
+  let saved ← saveState
+  for (expected, actual) in deferred do
+    try
+      matchValue reduceSource { captures with wholeInput? := none } expected actual
+      if (← instantiateMVars input.argument).isMVar then
+        throwError "the atom template does not determine the whole input"
+      validate
+      return
+    catch exception =>
+      if exception.isInterrupt || exception.isMaxRecDepth || exception.isMaxHeartbeat then
+        throw exception
+      saved.restore
+      setEnv saved.core.env
+  throwError "the atom template does not determine the whole input"
 
 private def matchCoordinates (function inputType body : Expr) (maxCoordinates : Nat)
     (reduceSource : Expr → MetaM Expr) (chargeCoordinates : Nat → MetaM Bool) : MetaM Expr := do
@@ -226,16 +259,10 @@ private def attempt (original point body : Expr) (prove? : Prove)
       let argument ← mkFreshExprMVar inputType
       withLocalDeclD `input inputType fun placeholder => do
         let values := ({} : FVarIdMap Expr).insert placeholder.fvarId! argument
-        let deferred ← IO.mkRef #[]
-        matchValue reduceSource { values, wholeInput? := some { placeholder, argument, deferred } }
-          (mkApp function placeholder) body
-        let checks ← deferred.get
-        unless checks.isEmpty do
-          if (← instantiateMVars argument).isMVar then
-            throwError "the atom template does not determine the whole input"
-          for (expected, actual) in checks do
-            unless ← isDefEq expected actual do
-              throwError "atom input does not match {actual}"
+        let input : WholeInput := { placeholder, argument, deferred := ← IO.mkRef #[] }
+        let captures : Captures := { values, wholeInput? := some input }
+        matchValue reduceSource captures (mkApp function placeholder) body
+        checkDeferredInputs reduceSource captures input
       pure argument
   for parameter in parameters do solveParameter point parameter prove?
   let atom ← instantiateMVars atom

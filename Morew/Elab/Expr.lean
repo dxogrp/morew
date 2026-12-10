@@ -4,6 +4,7 @@ SPDX-License-Identifier: Apache-2.0
 -/
 module
 
+import Lean.Meta.LitValues
 public import Morew.Core
 public import Morew.Matrix.SymmMatrix
 public import Mathlib.Analysis.InnerProductSpace.PiL2
@@ -107,19 +108,33 @@ def hoistProjectionLets : Expr → Expr
     | value => .proj name index value
   | expression => expression
 
+/-- Select one coordinate of an explicit vector when its index is a literal. -/
+def literalVectorCoordinate? (expression : Expr) : MetaM (Option Expr) := do
+  unless expression.getAppFn.isConstOf ``Matrix.vecCons do return none
+  let args := expression.getAppArgs
+  unless args.size ≥ 5 do return none
+  let some index ← getNatValue? (← whnf (← mkAppM ``Fin.val #[args[4]!]))
+    | return none
+  let coordinate ← if index == 0 then pure args[2]! else do
+    let tailIndex ← mkAppM ``Fin.ofNat #[args[1]!, mkNatLit (index - 1)]
+    pure (mkApp args[3]! tailIndex)
+  return some (mkAppN coordinate (args.extract 5 args.size))
+
 /-- Reduce local lets, applications, projections, and tuple matches.
 Named unfolding is limited to fields of problem definitions and single-alternative
 product matchers. `preserveLets` stops at outer lets. `opaqueProblemDependencies?`
 preserves named problems depending on that variable. `unfoldProblems` allows named
 problem definitions to unfold. `reduceSubtypes` selects values of subtype constructors.
-`check` lets callers bound structural traversal. -/
+`check` lets callers bound structural traversal. `reduceVectors` selects literal
+coordinates of explicit vectors. -/
 partial def reduceStructure (expression : Expr) (preserveLets : Bool := false)
     (opaqueProblemDependencies? : Option Expr := none) (unfoldProblems : Bool := true)
-    (reduceSubtypes : Bool := false) (check : MetaM Unit := pure ()) : MetaM Expr := do
+    (reduceSubtypes : Bool := false) (check : MetaM Unit := pure ())
+    (reduceVectors : Bool := false) : MetaM Expr := do
   check
   let reduce := fun expression =>
     reduceStructure expression preserveLets opaqueProblemDependencies? unfoldProblems
-      reduceSubtypes check
+      reduceSubtypes check reduceVectors
   let expression := (← instantiateMVars expression).consumeMData
   match expression with
   | .letE _ _ value body _ =>
@@ -186,18 +201,12 @@ partial def reduceStructure (expression : Expr) (preserveLets : Bool := false)
       if problem.isAppOf ``Morew.Problem.mk then
         let index := if function.isConstOf ``Morew.Problem.objective then 2 else 3
         return ← reduce (mkAppN problem.getAppArgs[index]! (arguments.extract 3 arguments.size))
-    return mkAppN function arguments
+    let application := mkAppN function arguments
+    if reduceVectors then
+      if let some coordinate ← literalVectorCoordinate? application then
+        return ← reduce coordinate
+    return application
   | _ => pure expression
-
-/-- Select one coordinate of an explicit vector when its index is a literal. -/
-meta def literalVectorCoordinate? (expression : Expr) : MetaM (Option Expr) := do
-  unless expression.isAppOfArity ``Matrix.vecCons 5 do return none
-  let args := expression.getAppArgs
-  let some index ← getNatValue? (← whnf (← mkAppM ``Fin.val #[args[4]!]))
-    | return none
-  if index == 0 then return some args[2]!
-  let tailIndex ← mkAppM ``Fin.ofNat #[args[1]!, mkNatLit (index - 1)]
-  return some (mkApp args[3]! tailIndex)
 
 /-- Recognize exactly a real Euclidean space indexed by `Fin n`, including aliases. -/
 def euclideanDimension? (type : Expr) : MetaM (Option Expr) := do

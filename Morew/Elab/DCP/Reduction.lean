@@ -28,12 +28,9 @@ structure Reduction where
 namespace Reduction
 
 /-- Structural reduction for atom templates and queries outside an analysis session. -/
-partial def structural (expression : Expr) (check : MetaM Unit := pure ()) : MetaM Expr := do
-  let expression ← Expr.reduceStructure expression
-    (unfoldProblems := false) (reduceSubtypes := true) (check := check)
-  if let some coordinate ← Expr.literalVectorCoordinate? expression then
-    return ← structural coordinate check
-  return expression
+def structural (expression : Expr) (check : MetaM Unit := pure ()) : MetaM Expr :=
+  Expr.reduceStructure expression (unfoldProblems := false) (reduceSubtypes := true)
+    (check := check) (reduceVectors := true)
 
 /-- Start one reduction session for an expression. -/
 def create (config : Expansion.Config) : MetaM Reduction :=
@@ -67,13 +64,12 @@ partial def reduce (reduction : Reduction) (point expression : Expr)
     (preserveLets : Bool := true) (check : MetaM Unit := pure ()) : MetaM Expr := do
   let expression ← reduction.checked <| Expansion.reduceChecked expression
     (fun expression preserve => Expr.reduceStructure expression preserve (some point)
-      (reduceSubtypes := true) (check := check))
+      (reduceSubtypes := true) (check := check) (reduceVectors := true))
     reduction.config reduction.helper? (reduceSubtypes := true) (check := check)
+    (reduceVectors := true)
   if !preserveLets then
     if let .letE _ type value body _ := expression then
       return ← reduction.reduce point (← reduction.substituteLet type value body) false check
-  if let some coordinate ← Expr.literalVectorCoordinate? expression then
-    return ← reduction.reduce point coordinate preserveLets check
   return expression
 
 /-- Inspect the matching view without consuming the caller's helper-expansion budget. -/
