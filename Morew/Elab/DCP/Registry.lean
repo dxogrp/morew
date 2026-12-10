@@ -17,6 +17,16 @@ namespace Morew.Elab.DCP.Registry
 
 open Lean Lean.Meta Morew.DCP
 
+/-- A fixed operation at one real-valued position in an application. -/
+structure OperandHead where
+  /-- The argument position within the enclosing application. -/
+  position : Nat
+  /-- The name of the operation at this position. -/
+  name : Name
+  /-- Fixed operation heads within this operation's real-valued operands. -/
+  operands : Array OperandHead
+  deriving BEq
+
 /-- Discovery information for a typed atom declaration. -/
 structure Entry where
   /-- The declaration to instantiate and check on use. -/
@@ -29,8 +39,8 @@ structure Entry where
   curvature? : Option Curvature := none
   /-- Canonical natural literals by argument position. -/
   natLiterals : Array (Nat × Nat) := #[]
-  /-- Fixed operation heads at real-valued argument positions. -/
-  operandHeads : Array (Nat × Name) := #[]
+  /-- Fixed operation heads in real-valued operands. -/
+  operandHeads : Array OperandHead := #[]
   /-- False only when a direct atom constructor has a syntactically empty range list. -/
   mayHaveRanges : Bool := true
   deriving BEq, Inhabited
@@ -69,14 +79,36 @@ private def operandHead? (expression : Expr) : Option Name := do
     `Real.exp, `Real.log, ``Finset.sum].contains head)
   return head
 
-private def operandHeadMismatch (expression : Expr) (expected : Name) : MetaM Bool := do
-  if let some actual := operandHead? expression then return actual != expected
-  match expression.consumeMData.getAppFn with
+private partial def operandHeads (expression : Expr) : MetaM (Array OperandHead) := do
+  let mut heads := #[]
+  let arguments := expression.getAppArgs
+  for argument in arguments, position in [:arguments.size] do
+    let argument := argument.consumeMData
+    let some name := operandHead? argument | continue
+    unless (← inferType argument).isConstOf ``Real do continue
+    heads := heads.push { position, name, operands := ← operandHeads argument }
+  return heads
+
+-- Registry and DCP source reduction can expose different heads at these applications.
+private def mayReduceHead (name : Name) : MetaM Bool := do
+  if #[``Prod.casesOn, ``Prod.rec, ``Prod.fst, ``Prod.snd, ``Subtype.val,
+      `Morew.Problem.objective, `Morew.Problem.feasible, `Matrix.vecCons].contains name then
+    return true
+  return (← getMatcherInfo? name).isSome
+
+private partial def operandHeadMismatch (arguments : Array Expr) (expected : OperandHead) :
+    MetaM Bool := do
+  let some expression := arguments[expected.position]? | return false
+  let expression := expression.consumeMData
+  match expression.getAppFn with
+  | .const actual _ =>
+    if actual != expected.name then return !(← mayReduceHead actual)
+    let arguments := expression.getAppArgs
+    expected.operands.anyM (operandHeadMismatch arguments)
   | .fvar id =>
     -- A local definition may expose an operation during matching.
     let some declaration := (← getLCtx).find? id | return false
     return (declaration.value? (allowNondep := true)).isNone
-  | .const name _ => return name == ``OfNat.ofNat
   | _ => return false
 
 -- Do not evaluate arbitrary certificate constructors merely to obtain discovery metadata.
@@ -98,14 +130,11 @@ private def entry (declaration : Name) : MetaM Entry := do
         | throwError "cannot register {declaration}: the atom function must have a fixed operation head"
       let arguments := body.getAppArgs
       let mut natLiterals := #[]
-      let mut operandHeads := #[]
       for i in [:arguments.size] do
         let argument := arguments[i]!
         if let some n := natLiteral? argument then
           natLiterals := natLiterals.push (i, n)
-        if let some head := operandHead? argument then
-          if (← inferType argument).isConstOf ``Real then
-            operandHeads := operandHeads.push (i, head)
+      let operandHeads ← operandHeads body
       let curvature? ← knownCurvature? curvature
       return {
         declaration, head, curvature?, natLiterals, operandHeads, mayHaveRanges
@@ -179,9 +208,6 @@ def candidateEntries (body : Expr) : MetaM (Array Entry) := do
     entry.arity?.all (· == arguments.size) &&
     (entry.natLiterals.all fun (position, expected) =>
       (arguments[position]?.bind natLiteral?).all (· == expected))
-  candidates.filterM fun entry =>
-    entry.operandHeads.allM fun (position, expected) => do
-      let some argument := arguments[position]? | return true
-      return !(← operandHeadMismatch argument expected)
+  candidates.filterM fun entry => return !(← entry.operandHeads.anyM (operandHeadMismatch arguments))
 
 end Morew.Elab.DCP.Registry

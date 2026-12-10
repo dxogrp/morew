@@ -136,19 +136,25 @@ run_elab do
   unless varying[0]!.curvature?.isNone do
     throwError "the registry fixed a parameter-dependent curvature"
 
--- Candidate discovery rejects stable mismatches and leaves projected operands to the matcher.
+-- Candidate discovery rejects stable mismatches and keeps operands that may reduce.
 run_elab do
   discard <| checkCandidates (← `(Real.exp (1 : ℝ) + 2)) #[]
   discard <| checkCandidates (← `(Real.log (1 + Real.exp (2 : ℝ))))
     #[``Atoms.log, ``Atoms.softplusNative]
   discard <| checkCandidates (← `((![Real.exp (1 : ℝ), 0] : Fin 2 → ℝ) 0 + 2))
     #[``Atoms.klDivNative]
+  discard <| checkCandidates (← `((((1 : ℝ) * Real.log (1 / 2), true).1 - 1) + 2))
+    #[``Atoms.klDivNative]
+  discard <| checkCandidates (← `(((let a := (1 : ℝ) * Real.log (1 / 2); a) - 1) + 2))
+    #[``Atoms.klDivNative]
 
 -- Unrelated additions leave the search allowance for the ordinary sum rule.
 run_elab do
-  for constantPrefix in #[false, true] do
+  for term in #[← `(fun x : ℝ => x), ← `(fun _ : ℝ => (1 : ℝ)),
+      ← `(fun x : ℝ => max x 1), ← `(fun x : ℝ => |x|), ← `(fun x : ℝ => x ^ 2 - 1)] do
+    let prefixFn ← elaborateUnchecked term
     let source ← withLocalDeclD `x (mkConst ``Real) fun x => do
-      let left ← if constantPrefix then elaborateUnchecked (← `((1 : ℝ))) else pure x
+      let left := prefixFn.beta #[x]
       let mut body := mkApp (mkConst ``Real.exp) x
       for _ in [:8] do body ← mkAppM ``HAdd.hAdd #[left, body]
       mkLambdaFVars #[x] body
