@@ -157,6 +157,11 @@ partial def reduceCoordinates [Monad m] [MonadLiftT MetaM m]
 /-- Recognize real equality or canonical real order, orienting inequalities as `≤` or `<`. -/
 def realComparison? (proposition : Expr) : MetaM (Option Expr) := do
   let proposition ← Expr.reduceStructure proposition
+  let comparisonHead (expression : Expr) : Bool :=
+    #[``Eq, ``GT.gt, ``GE.ge, ``LT.lt, ``LE.le].any expression.isAppOf
+  -- Preserve the order operation and its instance when exposing a proposition alias.
+  let proposition ← if comparisonHead proposition then pure proposition
+    else withReducible <| whnfHeadPred proposition fun expression => pure (!comparisonHead expression)
   let args := proposition.getAppArgs
   if proposition.isAppOfArity ``Eq 3 then
     unless ← isDefEq args[0]! q(ℝ) do return none

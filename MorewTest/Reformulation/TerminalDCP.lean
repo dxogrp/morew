@@ -510,6 +510,38 @@ example : (certifiedShiftedRootWithScopedBound.dcpForm i).data.toProblem =
 
 end
 
+def shiftedRootWithParameter (a : ℝ) :=
+  problem (w : ℝ)
+    maximize Real.log (Real.sqrt a + w - 2)
+    subject to
+      lower : 2 ≤ w
+
+abbrev positiveParameter (a : ℝ) : Prop := a > 0
+
+section
+variable (a : ℝ) (ha : positiveParameter a)
+
+include ha in
+reformulation certifiedShiftedRootWithParameter : (shiftedRootWithParameter a) := by dcp
+
+example : (certifiedShiftedRootWithParameter.dcpForm a ha).data.toProblem =
+    shiftedRootWithParameter a :=
+  (certifiedShiftedRootWithParameter.dcpForm a ha).represents
+
+end
+
+section
+variable (a : Fin 2 → ℝ) (i : Fin 2) (ha : ∀ j, positiveParameter (a j))
+
+include ha in
+reformulation certifiedShiftedRootWithScopedParameter : (shiftedRootWithParameter (a i)) := by dcp
+
+example : (certifiedShiftedRootWithScopedParameter.dcpForm a i ha).data.toProblem =
+    shiftedRootWithParameter (a i) :=
+  (certifiedShiftedRootWithScopedParameter.dcpForm a i ha).represents
+
+end
+
 def sumOfRootsUtility (offset : ℝ) :=
   problem (x y : ℝ)
     maximize Real.log (Real.sqrt (y - 1) + Real.sqrt (x + offset))
