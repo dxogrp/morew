@@ -429,10 +429,14 @@ private def uniformSum {n : Nat} (x : Fin n → ℝ) : ℝ := ∑ i, x i
 
 -- A symbolic family uses uniform directions and child ranges to meet a product domain.
 run_elab do
-  let family ← MorewTest.Affine.elaborate (←
-    `(fun (n : Nat) (x : Fin n → ℝ) => (uniformSum (fun i => rise (x i))) ^ 2))
-  lambdaBoundedTelescope family 1 fun _ source => do
-    check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
+  for term in #[
+      ← `(fun (n : Nat) (x : Fin n → ℝ) => (uniformSum (fun i => rise (x i))) ^ 2),
+      ← `(fun (n : Nat) (x : Fin n → ℝ) => uniformSum (fun i =>
+        Real.cosh (x i) + Real.cosh (x i + 1) + Real.cosh (x i + 2) +
+          Real.cosh (x i + 3) - 4))] do
+    let family ← MorewTest.Affine.elaborate term
+    lambdaBoundedTelescope family 1 fun _ source => do
+      check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
 
 -- Constant-coordinate composition retains child ranges for a symbolic product domain.
 section

@@ -33,12 +33,12 @@ Premises use the current search; a fact is retained only when its continuation s
 abbrev RangeProvider := (sources : Array Expr) → (prove : Expr → MetaM (Option Expr)) →
   (useFact : Expr → MetaM (Option Expr)) → MetaM (Option Expr)
 
-/-- Visit retained range certificates for the selected functions while the caller has
-resources for another fact. Test each function before opening its ranges. Certificates
-remain usable in the caller's context after their callbacks return, even when the
-callback returned none. -/
-abbrev CheckedRanges := (proceed : MetaM Bool) → (relevant : Expr → MetaM Bool) →
-  (useFact : Expr → MetaM (Option Expr)) → MetaM (Option Expr)
+/-- Select arguments for the leading binders of each checked function before opening
+its ranges. The same arguments specialize its certificates in the caller's scope,
+where they remain usable after the callback returns. -/
+abbrev CheckedRanges := (proceed : MetaM Bool) →
+  (specialize : Expr → MetaM (Array (Array Expr))) →
+  (useFact : Array (Array Expr) → Expr → MetaM (Option Expr)) → MetaM (Option Expr)
 
 /-- Why a bounded evidence search ended without a proof. A limit records that
 some branch reached it; successful alternatives still take precedence. -/
@@ -336,6 +336,61 @@ private def comparisonWidth (goal : Expr) (proofs : Array Expr) : MetaM Nat := d
       width := width + 1
   return width
 
+-- A sum's membership proof can determine an index absent from its summand.
+private def completeRangeArguments (parameters facts : Array Expr) :
+    SearchM (Option (Array Expr)) := do
+  for parameter in parameters do
+    let parameter ← instantiateMVars parameter
+    unless parameter.isMVar do continue
+    let type ← inferType parameter
+    unless ← isProp type do continue
+    for fact in facts do
+      unless ← spend do return none
+      if ← liftM (m := MetaM) (commitWhen (withReducible (isDefEq type (← inferType fact)))) then
+        parameter.mvarId!.assign fact
+        break
+  let arguments ← parameters.mapM instantiateMVars
+  return if arguments.any (·.hasMVar) then none else some arguments
+
+-- Match a closed range family at the current decision point. Candidate indices
+-- come from occurrences of this function in the goal and its local premises.
+private def checkedSpecializations (goal function point pointType : Expr) (facts : Array Expr) :
+    SearchM (Array (Array Expr)) := do
+  unless ← spend do return #[]
+  let type ← whnf (← inferType function)
+  let .forallE _ input output _ := type | return #[]
+  if output.isConstOf ``Real then
+    unless ← withReducible (isDefEq input pointType) do return #[]
+    let application ← Expr.reduceStructure (mkApp function point)
+    let value ← reduceLinearCoordinates application spend
+    return if (goal.find? (· == value)).isSome then #[#[]] else #[]
+  controlAt MetaM fun run => withoutModifyingState <| run do
+    let (arguments, _, output) ← forallMetaTelescopeReducing type
+    unless output.isConstOf ``Real && arguments.size > 1 do return #[]
+    unless ← withReducible (isDefEq (← inferType arguments.back!) pointType) do return #[]
+    let parameters := arguments.extract 0 (arguments.size - 1)
+    let application ← Expr.reduceStructure (mkAppN function (parameters.push point))
+    let value ← reduceLinearCoordinates application spend
+    let mut pending := [goal]
+    let mut seen : ExprSet := {}
+    let mut result := #[]
+    while let term :: rest := pending do
+      pending := rest
+      if term.hasLooseBVars || seen.contains term then continue
+      seen := seen.insert term
+      unless ← spend do break
+      if term.getAppFn == value.getAppFn && term.getAppNumArgs == value.getAppNumArgs then
+        let specialized ← controlAt MetaM fun run => withoutModifyingState <| run do
+          unless ← withReducible (isDefEq value term) do return none
+          completeRangeArguments parameters facts
+        if let some arguments := specialized then
+          unless result.contains arguments do result := result.push arguments
+      match term with
+      | .app .. => pending := term.getAppArgs.toList ++ pending
+      | .proj _ _ value | .mdata _ value => pending := value :: pending
+      | _ => pure ()
+    return result
+
 mutual
 
 private partial def fromRules (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
@@ -602,7 +657,8 @@ private partial def collectCheckedLinear (goal : Expr) (initial : LinearFacts) :
   let some ranges := context.checkedRanges | return (none, initial)
   let some (point, domain) := context.evaluation? | return (none, initial)
   let membership ← mkAppM ``Membership.mem #[domain, point]
-  let some hypothesis := (← availableFacts).2[membership]? | return (none, initial)
+  let (facts, byType) ← availableFacts
+  let some hypothesis := byType[membership]? | return (none, initial)
   let pointType ← inferType point
   let collected ← IO.mkRef initial
   let width ← comparisonWidth goal initial.proofs
@@ -626,46 +682,45 @@ private partial def collectCheckedLinear (goal : Expr) (initial : LinearFacts) :
     try
       let retained ← IO.mkRef (← saveState)
       let seen ← IO.mkRef initial.sourceTypes
+      let useRange := fun range => do
+        let linear? ← inspect do
+          let sourceType ← inferType range
+          if (← seen.get).contains sourceType then return none
+          let type ← Expr.reduceStructure sourceType
+          unless type.isAppOfArity ``Set.MapsTo 5 && type.getAppArgs[3]! == domain do return none
+          let mut linear ← collected.get
+          let templates ← linearTemplates (mkApp2 range point hypothesis)
+          for template in templates do
+            if template.arity == 0 then
+              let type ← inferType template.proof
+              let comparison ← reduceComparisonCoordinates type spend
+              let proof ← if type == comparison then pure template.proof
+                else mkAppOptM ``id #[some comparison, some template.proof]
+              linear ← linear.add proof
+          if ← proceed then
+            seen.modify (·.insert sourceType)
+            if templates.all (·.arity == 0) then
+              linear := { linear with sourceTypes := linear.sourceTypes.insert sourceType }
+          return some linear
+        let some linear := linear? | return none
+        retained.set (← saveState)
+        collected.set linear
+        -- Use wider batches as more comparisons arrive.
+        let count := linear.proofs.size - initial.proofs.size
+        if count < (← next.get) then return none
+        next.set (2 * count)
+        let (proof, updated) ← withTheReader Core.Context
+          (fun context => { context with maxHeartbeats := core.maxHeartbeats })
+          (run (tryLinearFacts goal linear))
+        collected.set updated
+        return proof
       let enumerate := ranges proceed
-        (fun function => inspect do
-          unless ← spend do return false
-          let .forallE _ input output _ ← whnf (← inferType function) | return false
-          unless output.isConstOf ``Real && (← withReducible (isDefEq input pointType)) do return false
-          let application ← Expr.reduceStructure (mkApp function point)
-          let value ← reduceLinearCoordinates application spend
-          return (goal.find? (· == value)).isSome)
-        (fun range => do
-          let linear? ← inspect do
-            let sourceType ← inferType range
-            if (← seen.get).contains sourceType then return none
-            let type ← Expr.reduceStructure sourceType
-            unless type.isAppOfArity ``Set.MapsTo 5 && type.getAppArgs[3]! == domain do return none
-            let mut linear ← collected.get
-            let templates ← linearTemplates (mkApp2 range point hypothesis)
-            for template in templates do
-              if template.arity == 0 then
-                let type ← inferType template.proof
-                let comparison ← reduceComparisonCoordinates type spend
-                let proof ← if type == comparison then pure template.proof
-                  else mkAppOptM ``id #[some comparison, some template.proof]
-                linear ← linear.add proof
-            if ← proceed then
-              seen.modify (·.insert sourceType)
-              if templates.all (·.arity == 0) then
-                linear := { linear with sourceTypes := linear.sourceTypes.insert sourceType }
-            return some linear
-          let some linear := linear? | return none
-          retained.set (← saveState)
-          collected.set linear
-          -- Use wider batches as more comparisons arrive.
-          let count := linear.proofs.size - initial.proofs.size
-          if count < (← next.get) then return none
-          next.set (2 * count)
-          let (proof, updated) ← withTheReader Core.Context
-            (fun context => { context with maxHeartbeats := core.maxHeartbeats })
-            (run (tryLinearFacts goal linear))
-          collected.set updated
-          return proof)
+        (fun function => inspect (checkedSpecializations goal function point pointType facts))
+        (fun specializations range => do
+          for arguments in specializations do
+            unless ← proceed do break
+            if let some proof ← useRange (mkAppN range arguments) then return some proof
+          return none)
       let proof? ← tryCatchRuntimeEx
         (withTheReader Core.Context (fun context => { context with maxHeartbeats := limit }) enumerate)
         fun exception => do

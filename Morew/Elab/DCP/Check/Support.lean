@@ -340,12 +340,13 @@ meta def outputRanges (ctx : Context) (source : Expr) (app : Match.Application)
     use := fun use => do
       let some initial ← entries | return none
       visit (← composed) initial (pure true) use
-    useRelevant := fun proceed relevant use => do
+    useRelevant := fun proceed specialize use => do
       if (← empty.get) || !(← proceed) then return none
       let function ← composed
-      unless (← relevant function) && (← proceed) do return none
+      let specializations ← specialize function
+      unless !specializations.isEmpty && (← proceed) do return none
       let some initial ← entries | return none
-      visit function initial proceed use }
+      visit function initial proceed (use specializations) }
 
 /-- Read the monotonicity relation and its proof from a matched atom. -/
 meta def relation? (app : Match.Application) : MetaM (Option (Expr × Expr)) := do

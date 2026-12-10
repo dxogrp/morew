@@ -49,6 +49,13 @@ run_elab do
     Real.cosh (x + 3) + Real.cosh (x + 4) + Real.cosh (x + 5) + Real.cosh (x + 6) +
     Real.cosh (x + 7) - 8) ^ 2)) .convex
 
+-- Specialize checked bounds under the index and membership binders of a sum.
+run_elab do
+  checkNative (← `(fun (n : ℕ) (s : Finset (Fin n)) (x : Fin n → ℝ) =>
+    (∑ i ∈ s, (Real.cosh (x i) + Real.cosh (x i + 1) - 2)) ^ 2)) .convex 2
+  assertRejected (← `(fun (n : ℕ) (x : Fin n → ℝ) =>
+    (∑ i, (Real.cosh (x i) - 2)) ^ 2)) .convex 1
+
 run_elab do
   assertDCP (← `(fun x : Fin 2 → ℝ => Fn.logSumExp x)) .convex
   assertDCP (← `(fun (n : ℕ) (_hn : 0 < n) (x : Fin n → ℝ) =>

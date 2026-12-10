@@ -161,10 +161,10 @@ meta def OutputRanges.join : OutputRanges → OutputRanges → OutputRanges
     use := fun use => do
       if let some proof ← left.use use then return some proof
       right.use use
-    useRelevant := fun proceed relevant use => do
-      if let some proof ← left.useRelevant proceed relevant use then return some proof
+    useRelevant := fun proceed specialize use => do
+      if let some proof ← left.useRelevant proceed specialize use then return some proof
       unless ← proceed do return none
-      right.useRelevant proceed relevant use }
+      right.useRelevant proceed specialize use }
 
 /-- Test whether any lazy range facts remain available. -/
 meta def OutputRanges.mayHaveFact : OutputRanges → MetaM Bool
@@ -201,16 +201,16 @@ meta def OutputRanges.bind (ranges : OutputRanges) (close : Expr → MetaM Expr)
       withLCtx context instances <| provide.use fun proof => do
         let proof ← close proof
         withLCtx caller callerInstances (use proof)
-    useRelevant := fun proceed relevant use => do
+    useRelevant := fun proceed specialize use => do
       let caller ← getLCtx
       let callerInstances ← getLocalInstances
       withLCtx context instances <| provide.useRelevant proceed
         (fun function => do
           let function ← close function
-          withLCtx caller callerInstances (relevant function))
-        (fun proof => do
+          withLCtx caller callerInstances (specialize function))
+        (fun specializations proof => do
           let proof ← close proof
-          withLCtx caller callerInstances (use proof)) }
+          withLCtx caller callerInstances (use specializations proof)) }
 
 /-- Internal checked expression together with lazy ranges and scheduling information. -/
 meta structure Result where
