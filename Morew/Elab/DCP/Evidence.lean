@@ -1057,7 +1057,6 @@ private partial def specializeLocalComparisons (goal : Expr) (initialTargets : A
           if let some comparison ← attemptProof none do
               matchLinearFact #[target] (← template.openFact) (pure linear.byType) depth
                 (some linear.indexInScope) (endpointsOnly := !followLinks) then
-            -- Matching skips known types, so this comparison adds a new graph entry.
             linear ← linear.add comparison
             if structural then
               if let some proof := linear.byType[goal]? then return (some proof, linear)
@@ -1065,6 +1064,7 @@ private partial def specializeLocalComparisons (goal : Expr) (initialTargets : A
                 return (some proof, linear)
             if followLinks then
               if linear.graph.view?.isSome then
+                -- Matching skips known types, so this comparison is last in the index.
                 for term in linear.graph.terms.back! do
                   neighbors := neighbors.push term.expr
               else
