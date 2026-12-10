@@ -894,7 +894,7 @@ private partial def collectCheckedLinear (goal : Expr) (initial : LinearFacts) :
         next.set (2 * count)
         let (proof, updated) ← withTheReader Core.Context
           (fun context => { context with maxHeartbeats := core.maxHeartbeats })
-          (run (tryLinearFacts goal linear))
+          (run (tryFocusedLinearFacts goal linear))
         collected.set updated
         return proof
       let enumerate := ranges proceed
@@ -915,7 +915,7 @@ private partial def collectCheckedLinear (goal : Expr) (initial : LinearFacts) :
           return none
       let linear ← collected.get
       if let some proof := proof? then return .ok (some proof, linear)
-      return .ok (← run (tryLinearFacts goal linear))
+      return .ok (← run (tryFocusedLinearFacts goal linear))
     catch exception =>
       if exception.isInterrupt || exception.isMaxRecDepth || exception.isMaxHeartbeat then
         throw exception
@@ -960,13 +960,14 @@ private partial def prepareLinear (goal : Expr) (facts : Array Expr) (depth : Na
   let targets ← if linear.families.isEmpty then pure #[] else comparisonTargets goal
   let (result, specialized) ← specializeLocalComparisons goal targets linear depth
   if result.isSome then return (result, specialized)
-  let (result, prepared) ← proveLinearFacts goal specialized depth
-  if result.isSome then return (result, prepared)
-  let (result, checked) ← collectCheckedLinear goal prepared
+  -- Try retained ranges and local bounds together before exploring unrelated terms.
+  let (result, checked) ← collectCheckedLinear goal specialized
   if result.isSome then return (result, checked)
+  let (result, prepared) ← proveLinearFacts goal checked depth
+  if result.isSome then return (result, prepared)
   if earlySign && !tryIntrinsicEarly then
-    if let some proof ← tryIntrinsic goal depth checked then return (some proof, checked)
-  return (none, checked)
+    if let some proof ← tryIntrinsic goal depth prepared then return (some proof, prepared)
+  return (none, prepared)
 
 private partial def proveLinear (goal : Expr) (facts : Array Expr)
     (depth : Nat) (initial? : Option LinearFacts) : SearchM (Option Expr) := do

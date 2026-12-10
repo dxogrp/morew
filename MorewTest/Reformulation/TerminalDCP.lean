@@ -406,6 +406,18 @@ example : (certifiedShiftedLogUtility.dcpForm n).data.toProblem = shiftedLogUtil
 
 end
 
+def shiftedCoshSquare :=
+  problem (x : Fin 2 → ℝ) (w t : ℝ)
+    minimize (Real.cosh (x 0) + w - 2)^2
+    subject to
+      lower : 1 ≤ w
+      upper : t ≥ ∑ i, x i
+
+reformulation certifiedShiftedCoshSquare : shiftedCoshSquare := by dcp
+
+example : ConvexOn ℝ {p | shiftedCoshSquare.feasible p} shiftedCoshSquare.objective :=
+  certifiedShiftedCoshSquare.dcpForm.obj_convexOn_feasible rfl
+
 def klSimplex {n : ℕ} (q : Fin n → ℝ) :=
   problem (x : Fin n → ℝ)
     minimize ∑ i, Fn.klDiv (x i) (q i)
