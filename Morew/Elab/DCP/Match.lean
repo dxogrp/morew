@@ -62,7 +62,8 @@ private partial def inputRoot (expression : Expr) : Expr :=
 -- A vector input applied to an opened Fin index can determine the complete coordinate function.
 private def indexedCapture (input expected type : Expr) (indices : Array Expr) : MetaM Bool := do
   let .app function index := expected | return false
-  unless function == input && indices.contains index && type.isConstOf ``Real do return false
+  unless function == input && indices.contains index do return false
+  unless ← isDefEq type (mkConst ``Real) do return false
   return (← whnf (← inferType index)).isAppOfArity ``Fin 1
 
 -- Definitional equality is used beneath equal operation heads, never to replace

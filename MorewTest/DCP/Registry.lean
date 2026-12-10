@@ -393,6 +393,27 @@ private def repeatedCoordinateTotal :
     Curvature.Holds.sum .affine Finset.univ convex_univ (fun _ _ =>
       Curvature.Holds.affineMap (AffineMap.proj i : (Fin 2 → ℝ) →ᵃ[ℝ] ℝ) convex_univ))
 
+private abbrev CoordinateScalar := ℝ
+
+private def uniformCoordinateTotal (x : Fin 2 → ℝ) : ℝ := ∑ i, ∑ _j : Fin 2, x i
+
+private def aliasedCoordinateTotal : Atom Set.univ .affine
+    (fun x : Fin 2 → CoordinateScalar => uniformCoordinateTotal (fun i => x i)) :=
+  repeatedCoordinateTotal
+
+section
+attribute [local morew_dcp] aliasedCoordinateTotal
+
+-- A scalar alias admits whole-input capture at a bound coordinate.
+run_elab do
+  let term ← `(fun x : Fin 2 → ℝ => uniformCoordinateTotal (fun i => x i + 1))
+  checkMatch term (← `(fun (x : Fin 2 → ℝ) (i : Fin 2) => x i + 1)) ``aliasedCoordinateTotal
+  let source ← elaborateUnchecked term
+  MorewTest.DCP.Check.check source (← MorewTest.DCP.Check.univDomain source) .affine true
+    (some { maxExpansionDepth := 0 })
+
+end
+
 private def mixedCoordinate (_ : ℝ) (_ : (Fin 2 → ℝ) × ℝ) (coordinate : ℝ) : ℝ :=
   coordinate
 
