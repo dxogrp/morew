@@ -506,6 +506,12 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     (_ : ∀ j ∈ s, x j ≠ 0) (_ : i ∈ s) (_ : 2 ≤ w) => 2 < x i ^ 2 + w))
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i : Fin 2) (w : ℝ)
     (_ : ∀ j ∈ s, x j ≠ 0) (_ : 2 ≤ w) => 2 < x i ^ 2 + w)) false
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i : Fin 2) (w : ℝ)
+    (_ : ∀ j, (let k := j; k ∈ s) → x j ≠ 0) (_ : i ∈ s ∧ True)
+    (_ : 2 ≤ w) => 2 < x i ^ 2 + w))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i k : Fin 2) (w : ℝ)
+    (_ : ∀ j, (let l := j; l ∈ s) → x j ≠ 0) (_ : k ∈ s)
+    (_ : 2 ≤ w) => 2 < x i ^ 2 + w)) false
   let statement ← MorewTest.Affine.elaborate (← `(
     fun (x w : ℝ) (_ : PLift (x ≠ 0)) (_ : 2 ≤ w) => 2 < x ^ 2 + w))
   lambdaTelescope statement fun parameters goal => do

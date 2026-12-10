@@ -643,7 +643,8 @@ def scopedSquaredParameterMargin {n : ℕ} (a : Fin n → ℝ) (s : Finset (Fin 
       lower : 2 ≤ w
 
 section
-variable {n : ℕ} (a : Fin n → ℝ) (s : Finset (Fin n)) (ha : ∀ i ∈ s, a i ≠ 0)
+variable {n : ℕ} (a : Fin n → ℝ) (s : Finset (Fin n))
+  (ha : ∀ i, (let j := i; j ∈ s) → a i ≠ 0)
 
 include ha in
 reformulation certifiedScopedSquaredMargin : (scopedSquaredParameterMargin a s) := by dcp

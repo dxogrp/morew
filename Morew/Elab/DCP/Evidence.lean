@@ -268,6 +268,29 @@ private def LinearFacts.exactProof? (facts : LinearFacts) (goal : Expr) : MetaM 
     unless ← Morew.Elab.Evidence.complete declaration.toExpr do return none
     return some declaration.toExpr
 
+-- Compare already ground premises without using unification to select an index.
+private def LinearFacts.scopedPremiseProof (facts : LinearFacts) (goal : Expr) :
+    SearchM (Option Expr) := do
+  if goal.hasMVar then return none
+  if let some proof ← facts.exactProof? goal then return some proof
+  let head (type : Expr) : MetaM Expr := do
+    let function := type.consumeMData.getAppFn
+    if function.isConst || function.isFVar then return function
+    return (← Expr.reduceStructure type).getAppFn
+  let goalHead ← head goal
+  let matchesType (type : Expr) : SearchM Bool := do
+    unless !type.hasMVar && (← head type) == goalHead && (← spend) do return false
+    liftM (m := MetaM) <| withoutModifyingState <| withReducible (isDefEq type goal)
+  for declaration in ← getLCtx do
+    if !declaration.isImplementationDetail && (← matchesType declaration.type) &&
+        (← Morew.Elab.Evidence.complete declaration.toExpr) then
+      return some declaration.toExpr
+  for (type, proof) in facts.exactProofs.byType do
+    if ← matchesType type then return some proof
+  for (type, proof) in facts.byType do
+    if ← matchesType type then return some proof
+  return none
+
 -- Match the whole premise and discharge only exact hypotheses from the live scope.
 private def scopedExactProof (goal : Expr) (facts : LinearFacts) : SearchM (Option Expr) := do
   let head := goal.consumeMData.getAppFn
@@ -283,7 +306,7 @@ private def scopedExactProof (goal : Expr) (facts : LinearFacts) : SearchM (Opti
             let type ← instantiateMVars (← inferType argument)
             if ← isProp type then
               if argument.isMVar then
-                let some proof ← facts.exactProof? type | return none
+                let some proof ← facts.scopedPremiseProof type | return none
                 argument.mvarId!.assign proof
             else
               unless !argument.hasMVar &&
