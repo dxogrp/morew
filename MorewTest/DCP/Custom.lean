@@ -529,6 +529,12 @@ run_elab do
   check source (← univDomain source) .convex true
     (some { maxExpansionDepth := 0, maxSearchSteps := 32 })
 
+-- A strict range that does not match the domain leaves the budget for sign reasoning.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (Real.exp x) ^ 2))
+  check source (← univDomain source) .convex true
+    (some { maxExpansionDepth := 0, maxSearchSteps := 14 })
+
 -- Successful monotone composition does not retry each nested child as affine.
 run_elab do
   let source ← withLocalDeclD `x (mkConst ``Real) fun x => do

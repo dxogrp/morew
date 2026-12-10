@@ -142,6 +142,8 @@ meta structure RangeProducer where
   mayHaveFact : MetaM Bool
   /-- Visit facts until the caller proves its obligation. -/
   use : (Expr → MetaM (Option Expr)) → MetaM (Option Expr)
+  /-- Read the first fact without charging a search step. The caller charges on use. -/
+  first? : MetaM (Option Expr) := pure none
 
 /-- Optional lazy range evidence retained by a checked expression. -/
 meta abbrev OutputRanges := Option RangeProducer
@@ -152,6 +154,7 @@ meta def OutputRanges.join : OutputRanges → OutputRanges → OutputRanges
   | left, none => left
   | some left, some right => some {
     mayHaveFact := do if ← left.mayHaveFact then pure true else right.mayHaveFact
+    first? := do if let some proof ← left.first? then pure (some proof) else right.first?
     use := fun use => do
       if let some proof ← left.use use then return some proof
       right.use use }
@@ -160,6 +163,11 @@ meta def OutputRanges.join : OutputRanges → OutputRanges → OutputRanges
 meta def OutputRanges.mayHaveFact : OutputRanges → MetaM Bool
   | none => pure false
   | some provide => provide.mayHaveFact
+
+/-- Read at most one range fact for an exact match. -/
+meta def OutputRanges.first? : OutputRanges → MetaM (Option Expr)
+  | none => pure none
+  | some provide => provide.first?
 
 /-- Consume range facts until an obligation is proved. -/
 meta def OutputRanges.prove (ranges : OutputRanges) (use : Expr → MetaM (Option Expr)) :
@@ -177,6 +185,9 @@ meta def OutputRanges.bind (ranges : OutputRanges) (close : Expr → MetaM Expr)
   let instances ← getLocalInstances
   return some {
     mayHaveFact := withLCtx context instances provide.mayHaveFact
+    first? := withLCtx context instances do
+      let some proof ← provide.first? | return none
+      return some (← close proof)
     use := fun use => do
       let caller ← getLCtx
       let callerInstances ← getLocalInstances

@@ -151,15 +151,18 @@ private meta def mapsTo (ctx : Context) (source argument target : Expr)
       return ← mkAppM ``Set.mapsTo_id #[target]
   let goal ← mkAppM ``Set.MapsTo #[source, ctx.domain.domain, target]
   -- Try one certified range directly before analyzing the argument's arithmetic.
-  if ranges.isSome then
+  -- Charge only on success so unrelated ranges leave the ordinary search budget available.
+  if ranges.isSome && (← ctx.session.remaining) > 0 then
     let direct : Except Unit Expr ← liftM (m := MetaM) <| State.withIsolatedMVars do
-      let some proof ← ranges.prove (fun proof => pure (some proof)) | return .error ()
+      let some proof ← ranges.first? | return .error ()
       unless ← isDefEq (← inferType proof) goal do return .error ()
       let proof ← instantiateMVars proof
       unless ← Morew.Elab.Evidence.complete proof do return .error ()
       checkWithKernel proof
       return .ok proof
-    if let .ok proof := direct then return proof
+    if let .ok proof := direct then
+      tick ctx argument .evidence
+      return proof
   match ← proveEvidence ctx goal (ranges := ranges) with
   | .ok proof => return proof
   | .error .unavailable => reject argument m!"missing domain evidence: {goal}"
@@ -232,30 +235,32 @@ meta def affine (ctx : Context) (source : Expr) (mode : AffineMode) :
 meta def outputRanges (ctx : Context) (source : Expr) (app : Match.Application)
     (range : Expr) : MetaM OutputRanges := do
   let empty ← IO.mkRef false
+  let entries : MetaM (Option Expr) := do
+    if ← empty.get then return none
+    let list ← whnf (← mkProjection app.atom `ranges)
+    if list.isAppOf ``List.nil then
+      empty.set true
+      return none
+    return some list
+  let proveRange (fact : Expr) : MetaM Expr := do
+    let sound ← mkProjection fact `sound
+    let target ← mkProjection fact `target
+    mkAppOptM ``Set.MapsTo.comp
+      #[none, none, none, some ctx.domain.domain, some app.domain, some target,
+        some source, some app.function, some sound, some range]
   return some {
-    mayHaveFact := do
-      if ← empty.get then return false
-      let list ← whnf (← mkProjection app.atom `ranges)
-      if list.isAppOf ``List.nil then
-        empty.set true
-        return false
-      return true
+    mayHaveFact := return (← entries).isSome
+    first? := do
+      let some list ← entries | return none
+      unless list.isAppOf ``List.cons do return none
+      return some (← proveRange list.getAppArgs[1]!)
     use := fun use => do
-      if ← empty.get then return none
-      let mut list ← whnf (← mkProjection app.atom `ranges)
-      if list.isAppOf ``List.nil then
-        empty.set true
-        return none
+      let some initial ← entries | return none
+      let mut list := initial
       while list.isAppOf ``List.cons do
         unless ← charge ctx.session .evidence do return none
         let args := list.getAppArgs
-        let fact := args[1]!
-        let sound ← mkProjection fact `sound
-        let target ← mkProjection fact `target
-        let proof ← mkAppOptM ``Set.MapsTo.comp
-          #[none, none, none, some ctx.domain.domain, some app.domain, some target,
-            some source, some app.function, some sound, some range]
-        if let some result ← use proof then return some result
+        if let some result ← use (← proveRange args[1]!) then return some result
         list ← whnf args[2]!
       return none }
 
