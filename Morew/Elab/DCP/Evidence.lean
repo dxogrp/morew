@@ -475,21 +475,11 @@ private def checkedSpecializations (goal function point pointType : Expr) (facts
       | _ => pure ()
     return result
 
-mutual
-
-private partial def fromRules (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
-  let rules := (← read).rules
-  attempt goal <| controlAt MetaM fun run =>
-    rules goal (fun premise => run (proveCore premise (depth + 1))) (fun fact => run do
-      unless (← isProp (← inferType fact)) &&
-          (← Morew.Elab.Evidence.complete fact) do return none
-      fromFact goal fact depth .default)
-
 -- Intrinsic rules are speculative: reserve most of the caller's allowance for
 -- whole-expression bounds. Every attempted step still charges the shared budget.
 -- Local slice exhaustion is not a failure of the overall evidence search.
-private partial def tryIntrinsic (goal : Expr) (depth : Nat) (linear : LinearFacts) :
-    SearchM (Option Expr) := do
+private def withIntrinsicBudget (linear : LinearFacts) (search : SearchM (Option α)) :
+    SearchM (Option α) := do
   let context ← read
   let allowance ← match context.remaining? with
     | some remaining => pure (min 32 ((← remaining) / 4))
@@ -510,20 +500,41 @@ private partial def tryIntrinsic (goal : Expr) (depth : Nat) (linear : LinearFac
     if steps == 0 then return false
     remaining.set (steps - 1)
     context.charge
-  let action : MetaM (Option Expr) :=
-    ((proveStructural goal depth).run { context with
+  let action : MetaM (Option α) :=
+    (search.run { context with
       intrinsic? := some { linear, connectedArithmetic }
       facts := linear.proofs
       charge := charge
       remaining? := some remaining.get }).run' {}
-  attempt goal <| tryCatchRuntimeEx
+  let saved ← (saveState : MetaM SavedState)
+  tryCatchRuntimeEx
     (withTheReader Core.Context (fun core => { core with maxHeartbeats := arithmeticLimit })
       (liftM (m := MetaM) action))
     fun exception => do
+      saved.restore
+      setEnv saved.core.env
       if exception.isMaxRecDepth then return none
       unless exception.isMaxHeartbeat do throw exception
       Core.checkMaxHeartbeats "DCP intrinsic evidence"
       return none
+
+private def hasNonnegativeSignRule (value : Expr) : Bool :=
+  #[``Real.exp, ``Real.sqrt, ``abs, ``PosPart.posPart, ``HPow.hPow].any
+    (value.getAppFn.isConstOf ·)
+
+mutual
+
+private partial def fromRules (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
+  let rules := (← read).rules
+  attempt goal <| controlAt MetaM fun run =>
+    rules goal (fun premise => run (proveCore premise (depth + 1))) (fun fact => run do
+      unless (← isProp (← inferType fact)) &&
+          (← Morew.Elab.Evidence.complete fact) do return none
+      fromFact goal fact depth .default)
+
+private partial def tryIntrinsic (goal : Expr) (depth : Nat) (linear : LinearFacts) :
+    SearchM (Option Expr) :=
+  attempt goal <| withIntrinsicBudget linear (proveStructural goal depth)
 
 private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
   unless ← spend do return none
@@ -672,10 +683,9 @@ private partial def collectStructuralFacts (linear : LinearFacts) (depth : Nat) 
     linear := { linear with structuralSeen := linear.structuralSeen.insert value }
     pending := value.getAppArgs.toList ++ pending
     let head := value.getAppFn.constName?
-    let nonnegative := #[``Real.exp, ``Real.sqrt, ``abs, ``PosPart.posPart, ``HPow.hPow]
     let other := #[``HMul.hMul, ``HSMul.hSMul, ``HDiv.hDiv, ``Inv.inv, ``Min.min,
       ``Max.max, ``Finset.sum]
-    let intrinsicallyNonnegative := nonnegative.any (some · == head)
+    let intrinsicallyNonnegative := hasNonnegativeSignRule value
     unless intrinsicallyNonnegative || other.any (some · == head) do continue
     unless ← isDefEq (← inferType value) q(ℝ) do continue
     let signs := if intrinsicallyNonnegative then #[Sign.positive, .nonneg]
@@ -922,6 +932,35 @@ private partial def collectCheckedLinear (goal : Expr) (initial : LinearFacts) :
       return .error ()
   return result.toOption.getD (none, initial)
 
+-- A nonlinear term in the goal can supply a sign that combines with local
+-- affine bounds. Search all such terms within one shared intrinsic reservation.
+private partial def collectGoalSigns (goal : Expr) (initial : LinearFacts) (depth : Nat) :
+    SearchM (Option Expr × LinearFacts) := do
+  let terms := (← comparisonTerms goal (opaqueNonlinear := true)).filter hasNonnegativeSignRule
+  if terms.isEmpty then return (none, initial)
+  let collected? ← withIntrinsicBudget initial do
+    let mut linear := initial
+    for term in terms do
+      if (← get).exhausted then break
+      unless ← isDefEq (← inferType term) q(ℝ) do continue
+      for sign in #[Sign.positive, .nonneg] do
+        let premise := signGoal sign term
+        if linear.types.contains premise then break
+        if premise == goal then continue
+        let proof? ← attempt premise <| withReader (fun context => {
+          context with
+          intrinsic? := context.intrinsic?.map ({ · with linear })
+          facts := linear.proofs }) (proveStructural premise (depth + 1))
+        if let some proof := proof? then
+          let proof ← if (← inferType proof) == premise then pure proof
+            else mkAppOptM ``id #[some premise, some proof]
+          linear ← linear.add proof
+          break
+    return some linear
+  let linear := collected?.getD initial
+  if linear.proofs.size == initial.proofs.size then return (none, linear)
+  tryFocusedLinearFacts goal linear
+
 -- Arithmetic sees each distinct pool once. Structural producers share the same pool.
 private partial def proveLinearFacts (goal : Expr) (linear : LinearFacts)
     (depth : Nat) : SearchM (Option Expr × LinearFacts) := do
@@ -963,7 +1002,9 @@ private partial def prepareLinear (goal : Expr) (facts : Array Expr) (depth : Na
   -- Try retained ranges and local bounds together before exploring unrelated terms.
   let (result, checked) ← collectCheckedLinear goal specialized
   if result.isSome then return (result, checked)
-  let (result, prepared) ← proveLinearFacts goal checked depth
+  let (result, signed) ← collectGoalSigns goal checked depth
+  if result.isSome then return (result, signed)
+  let (result, prepared) ← proveLinearFacts goal signed depth
   if result.isSome then return (result, prepared)
   if earlySign && !tryIntrinsicEarly then
     if let some proof ← tryIntrinsic goal depth prepared then return (some proof, prepared)

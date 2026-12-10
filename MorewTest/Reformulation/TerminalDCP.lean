@@ -418,6 +418,19 @@ reformulation certifiedShiftedCoshSquare : shiftedCoshSquare := by dcp
 example : ConvexOn ℝ {p | shiftedCoshSquare.feasible p} shiftedCoshSquare.objective :=
   certifiedShiftedCoshSquare.dcpForm.obj_convexOn_feasible rfl
 
+def shiftedRootUtility :=
+  problem (x : Fin 2 → ℝ) (w t : ℝ)
+    maximize Real.log (Real.sqrt (x 0 + 1) + w - 1)
+    subject to
+      nonnegative : 0 ≤ x
+      lower : 1 ≤ w
+      upper : t ≥ ∑ i, x i
+
+reformulation certifiedShiftedRootUtility : shiftedRootUtility := by dcp
+
+example : ConcaveOn (β := ℝ) ℝ {p | shiftedRootUtility.feasible p} shiftedRootUtility.objective :=
+  certifiedShiftedRootUtility.dcpForm.obj_concaveOn_feasible rfl
+
 def klSimplex {n : ℕ} (q : Fin n → ℝ) :=
   problem (x : Fin n → ℝ)
     minimize ∑ i, Fn.klDiv (x i) (q i)
