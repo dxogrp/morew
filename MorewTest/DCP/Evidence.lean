@@ -501,17 +501,28 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 
 private abbrev scopedMember (i : Fin 2) (s : Finset (Fin 2)) : Prop := i ∈ s
 
+private abbrev nonzero (x : ℝ) : Prop := ¬ x = 0
+
 -- A structural sign used by arithmetic can take an exact nonzero premise.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x w : ℝ) (_ : x ≠ 0 ∧ 2 ≤ w) => 2 < x ^ 2 + w))
+  checkEvidence (← `(fun (x w : ℝ) (_ : nonzero x) (_ : 2 ≤ w) => 2 < x ^ 2 + w))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (i : Fin 2) (w : ℝ)
+    (_ : ¬ x ⟨i.val, i.isLt⟩ = 0) (_ : 2 ≤ w) => 2 < x i ^ 2 + w))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (w : ℝ)
+    (_ : x 0 ≠ 0) (_ : 2 ≤ w) => 2 < x 0 ^ 2 + w))
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (i : Fin 2) (w : ℝ)
     (_ : ∀ j, x j ≠ 0 ∧ True) (_ : 2 ≤ w) => 2 < x i ^ 2 + w))
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i : Fin 2) (w : ℝ)
     (_ : ∀ j ∈ s, x j ≠ 0) (_ : i ∈ s) (_ : 2 ≤ w) => 2 < x i ^ 2 + w))
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i : Fin 2) (w : ℝ)
     (_ : ∀ j ∈ s, ¬ x j = 0) (_ : i ∈ s) (_ : 2 ≤ w) => 2 < x i ^ 2 + w))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i : Fin 2) (w : ℝ)
+    (_ : ∀ j ∈ s, x j = 0 → False) (_ : i ∈ s) (_ : 2 ≤ w) => 2 < x i ^ 2 + w))
   checkEvidence (← `(fun (x y : Fin 2 → ℝ) (i : Fin 2) (w : ℝ)
     (_ : ∀ j, x j ≠ 0 → y j ≠ 0) (_ : ¬ x i = 0) (_ : 2 ≤ w) => 2 < y i ^ 2 + w))
+  checkEvidence (← `(fun (x y : Fin 2 → ℝ) (i : Fin 2) (w : ℝ)
+    (_ : ∀ j, x j ≠ 0 → y j ≠ 0) (_ : x i = 0 → False) (_ : 2 ≤ w) => 2 < y i ^ 2 + w))
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i : Fin 2) (w : ℝ)
     (_ : ∀ j, scopedMember j s → x j ≠ 0) (_ : i ∈ s) (_ : 2 ≤ w) => 2 < x i ^ 2 + w))
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i : Fin 2) (w : ℝ)

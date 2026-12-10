@@ -636,6 +636,18 @@ example : (certifiedSquaredParameterMargin.dcpForm a ha).data.toProblem =
 
 end
 
+section
+variable (a : Fin 2 → ℝ) (ha : ¬ a 0 = 0)
+
+include ha in
+reformulation certifiedFixedSquaredParameterMargin : (squaredParameterMargin (a 0)) := by dcp
+
+example : (certifiedFixedSquaredParameterMargin.dcpForm a ha).data.toProblem =
+    squaredParameterMargin (a 0) :=
+  (certifiedFixedSquaredParameterMargin.dcpForm a ha).represents
+
+end
+
 def scopedSquaredParameterMargin {n : ℕ} (a : Fin n → ℝ) (s : Finset (Fin n)) :=
   problem (w : Fin n → ℝ)
     maximize ∑ i ∈ s, Real.log (a i ^ 2 + w i - 2)
@@ -646,7 +658,7 @@ abbrev scopedMember {n : ℕ} (i : Fin n) (s : Finset (Fin n)) : Prop := i ∈ s
 
 section
 variable {n : ℕ} (a : Fin n → ℝ) (s : Finset (Fin n))
-  (ha : ∀ i, scopedMember i s → ¬ a i = 0)
+  (ha : ∀ i, scopedMember i s → (a i = 0 → False))
 
 include ha in
 reformulation certifiedScopedSquaredMargin : (scopedSquaredParameterMargin a s) := by dcp

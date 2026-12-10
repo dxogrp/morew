@@ -214,9 +214,15 @@ private inductive FactMode where
   deriving BEq
 
 private def scopedProofHead? (type : Expr) : MetaM (Option ScopedProofHead) := do
-  match (← withReducible (whnf type)).consumeMData.getAppFn with
+  let type ← withReducible (whnf type)
+  match type.consumeMData.getAppFn with
   | .const name _ => return some (.const name)
   | .fvar id => return some (.fvar id)
+  | .forallE _ _ body _ =>
+    -- An implication to False has the same proposition shape as native negation.
+    if !body.hasLooseBVars && (← withReducible (whnf body)).isConstOf ``False then
+      return some (.const ``Not)
+    return none
   | _ => return none
 
 private partial def linearTemplates (proof : Expr) (parameters : Array Expr := #[])
@@ -279,15 +285,23 @@ private def LinearFacts.exactProof? (facts : LinearFacts) (goal : Expr) : MetaM 
     unless ← Morew.Elab.Evidence.complete declaration.toExpr do return none
     return some declaration.toExpr
 
--- Compare already ground premises without using unification to select an index.
-private def LinearFacts.scopedPremiseProof (facts : LinearFacts) (goal : Expr) :
+-- Compare already ground propositions without using unification to select an index.
+private def LinearFacts.reducibleProof? (facts : LinearFacts) (goal : Expr) :
     SearchM (Option Expr) := do
   if goal.hasMVar then return none
-  if let some proof ← facts.exactProof? goal then return some proof
   let goalHead ← scopedProofHead? goal
+  let sameType (type goal : Expr) : MetaM Bool :=
+    withoutModifyingState <| withReducible (isDefEq type goal)
   let matchesType (type : Expr) : SearchM Bool := do
-    unless !type.hasMVar && (← scopedProofHead? type) == goalHead && (← spend) do return false
-    liftM (m := MetaM) <| withoutModifyingState <| withReducible (isDefEq type goal)
+    let type ← instantiateMVars type
+    unless !type.hasMVar && (← scopedProofHead? type) == goalHead && (← isProp type) &&
+        (← spend) do return false
+    if ← sameType type goal then return true
+    -- Comparison search may already have reduced finite coordinates in the goal.
+    let normalizedType ← reduceLinearCoordinates type spend
+    let normalizedGoal ← reduceLinearCoordinates goal spend
+    unless (normalizedType != type || normalizedGoal != goal) && (← spend) do return false
+    sameType normalizedType normalizedGoal
   for declaration in ← getLCtx do
     if !declaration.isImplementationDetail && (← matchesType declaration.type) &&
         (← Morew.Elab.Evidence.complete declaration.toExpr) then
@@ -297,6 +311,12 @@ private def LinearFacts.scopedPremiseProof (facts : LinearFacts) (goal : Expr) :
   for (type, proof) in facts.byType do
     if ← matchesType type then return some proof
   return none
+
+private def LinearFacts.scopedPremiseProof (facts : LinearFacts) (goal : Expr) :
+    SearchM (Option Expr) := do
+  if goal.hasMVar then return none
+  if let some proof ← facts.exactProof? goal then return some proof
+  facts.reducibleProof? goal
 
 -- Match the whole premise and discharge only exact hypotheses from the live scope.
 private def scopedExactProof (goal : Expr) (facts : LinearFacts) : SearchM (Option Expr) := do
@@ -711,10 +731,12 @@ private partial def proveIntrinsicPremise (goal : Expr) (depth : Nat)
       (← read).extra goal then
     return some proof
   let structuralPass := intrinsic.pass == .structural
-  if structuralPass && !goal.hasFVar then return ← proveNumeric goal
-  let comparison? ← (← realComparison? goal).mapM (normalizeComparisonOperands · spend)
+  let comparison? ← realComparison? goal
   if comparison?.isNone then
     if let some proof ← scopedExactProof goal intrinsic.linear then return some proof
+    if let some proof ← intrinsic.linear.reducibleProof? goal then return some proof
+  if structuralPass && !goal.hasFVar then return ← proveNumeric goal
+  let comparison? ← comparison?.mapM (normalizeComparisonOperands · spend)
   let structuralGoal := comparison?.getD goal
   let canDecompose ← if structuralPass then do
     match ← signView? structuralGoal with
