@@ -71,9 +71,14 @@ private structure ScopedTemplate where
   proof : Expr
   arity : Nat
 
+private inductive ScopedProofHead where
+  | const (name : Name)
+  | fvar (id : FVarId)
+  deriving BEq, Hashable
+
 private structure ExactProofs where
   byType : ExprMap Expr := {}
-  byHead : ExprMap (Array ScopedTemplate) := {}
+  byHead : Std.HashMap ScopedProofHead (Array ScopedTemplate) := {}
 
 -- These complete proofs and templates belong to this goal's local scope.
 private structure LinearFacts where
@@ -208,6 +213,12 @@ private inductive FactMode where
   | complete
   deriving BEq
 
+private def scopedProofHead? (type : Expr) : MetaM (Option ScopedProofHead) := do
+  match (← withReducible (whnf type)).consumeMData.getAppFn with
+  | .const name _ => return some (.const name)
+  | .fvar id => return some (.fvar id)
+  | _ => return none
+
 private partial def linearTemplates (proof : Expr) (parameters : Array Expr := #[])
     (exactProofs? : Option (IO.Ref ExactProofs) := none) :
     SearchM (Array ScopedTemplate) := do
@@ -227,13 +238,13 @@ private partial def linearTemplates (proof : Expr) (parameters : Array Expr := #
       else mkAppOptM ``id #[some comparison, some proof]
     return #[{ proof := ← mkLambdaFVars parameters proof, arity := parameters.size }]
   if let some exactProofs := exactProofs? then
-    let head := type.consumeMData.getAppFn
-    if !parameters.isEmpty && (head.isConst || head.isFVar) then
-      let template : ScopedTemplate := {
-        proof := ← mkLambdaFVars parameters proof, arity := parameters.size }
-      exactProofs.modify fun exact =>
-        let templates := exact.byHead[head]?.getD #[]
-        { exact with byHead := exact.byHead.insert head (templates.push template) }
+    if !parameters.isEmpty then
+      if let some head ← scopedProofHead? type then
+        let template : ScopedTemplate := {
+          proof := ← mkLambdaFVars parameters proof, arity := parameters.size }
+        exactProofs.modify fun exact =>
+          let templates := exact.byHead[head]?.getD #[]
+          { exact with byHead := exact.byHead.insert head (templates.push template) }
   if let some exposed ← exposeMembership? proof type then
     return ← linearTemplates exposed parameters exactProofs?
   let type ← whnf type
@@ -273,13 +284,9 @@ private def LinearFacts.scopedPremiseProof (facts : LinearFacts) (goal : Expr) :
     SearchM (Option Expr) := do
   if goal.hasMVar then return none
   if let some proof ← facts.exactProof? goal then return some proof
-  let head (type : Expr) : MetaM Expr := do
-    let function := type.consumeMData.getAppFn
-    if function.isConst || function.isFVar then return function
-    return (← Expr.reduceStructure type).getAppFn
-  let goalHead ← head goal
+  let goalHead ← scopedProofHead? goal
   let matchesType (type : Expr) : SearchM Bool := do
-    unless !type.hasMVar && (← head type) == goalHead && (← spend) do return false
+    unless !type.hasMVar && (← scopedProofHead? type) == goalHead && (← spend) do return false
     liftM (m := MetaM) <| withoutModifyingState <| withReducible (isDefEq type goal)
   for declaration in ← getLCtx do
     if !declaration.isImplementationDetail && (← matchesType declaration.type) &&
@@ -293,7 +300,7 @@ private def LinearFacts.scopedPremiseProof (facts : LinearFacts) (goal : Expr) :
 
 -- Match the whole premise and discharge only exact hypotheses from the live scope.
 private def scopedExactProof (goal : Expr) (facts : LinearFacts) : SearchM (Option Expr) := do
-  let head := goal.consumeMData.getAppFn
+  let some head ← scopedProofHead? goal | return none
   let some templates := facts.exactProofs.byHead[head]? | return none
   for template in templates do
     unless ← spend do return none

@@ -497,6 +497,8 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i : Fin 2)
     (_ : ∀ j ∈ s, 1 ≤ x j) => 0 < (x i)⁻¹)) false
 
+private abbrev scopedMember (i : Fin 2) (s : Finset (Fin 2)) : Prop := i ∈ s
+
 -- A structural sign used by arithmetic can take an exact nonzero premise.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x w : ℝ) (_ : x ≠ 0 ∧ 2 ≤ w) => 2 < x ^ 2 + w))
@@ -505,12 +507,24 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i : Fin 2) (w : ℝ)
     (_ : ∀ j ∈ s, x j ≠ 0) (_ : i ∈ s) (_ : 2 ≤ w) => 2 < x i ^ 2 + w))
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i : Fin 2) (w : ℝ)
+    (_ : ∀ j ∈ s, ¬ x j = 0) (_ : i ∈ s) (_ : 2 ≤ w) => 2 < x i ^ 2 + w))
+  checkEvidence (← `(fun (x y : Fin 2 → ℝ) (i : Fin 2) (w : ℝ)
+    (_ : ∀ j, x j ≠ 0 → y j ≠ 0) (_ : ¬ x i = 0) (_ : 2 ≤ w) => 2 < y i ^ 2 + w))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i : Fin 2) (w : ℝ)
+    (_ : ∀ j, scopedMember j s → x j ≠ 0) (_ : i ∈ s) (_ : 2 ≤ w) => 2 < x i ^ 2 + w))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i : Fin 2) (w : ℝ)
+    (_ : ∀ j ∈ s, x j ≠ 0) (_ : scopedMember i s ∧ True)
+    (_ : 2 ≤ w) => 2 < x i ^ 2 + w))
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i : Fin 2) (w : ℝ)
     (_ : ∀ j ∈ s, x j ≠ 0) (_ : 2 ≤ w) => 2 < x i ^ 2 + w)) false
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i : Fin 2) (w : ℝ)
     (_ : ∀ j, (let k := j; k ∈ s) → x j ≠ 0) (_ : i ∈ s ∧ True)
     (_ : 2 ≤ w) => 2 < x i ^ 2 + w))
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i k : Fin 2) (w : ℝ)
     (_ : ∀ j, (let l := j; l ∈ s) → x j ≠ 0) (_ : k ∈ s)
+    (_ : 2 ≤ w) => 2 < x i ^ 2 + w)) false
+  checkEvidence (← `(fun (x : Fin 2 → ℝ) (s : Finset (Fin 2)) (i : Fin 2) (w : ℝ)
+    (_ : ∀ j k, scopedMember k s → x j ≠ 0) (_ : i ∈ s)
     (_ : 2 ≤ w) => 2 < x i ^ 2 + w)) false
   let statement ← MorewTest.Affine.elaborate (← `(
     fun (x w : ℝ) (_ : PLift (x ≠ 0)) (_ : 2 ≤ w) => 2 < x ^ 2 + w))
