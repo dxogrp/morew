@@ -144,6 +144,18 @@ run_elab do
   discard <| checkCandidates (← `((![Real.exp (1 : ℝ), 0] : Fin 2 → ℝ) 0 + 2))
     #[``Atoms.klDivNative]
 
+-- Unrelated additions leave the search allowance for the ordinary sum rule.
+run_elab do
+  for constantPrefix in #[false, true] do
+    let source ← withLocalDeclD `x (mkConst ``Real) fun x => do
+      let left ← if constantPrefix then elaborateUnchecked (← `((1 : ℝ))) else pure x
+      let mut body := mkApp (mkConst ``Real.exp) x
+      for _ in [:8] do body ← mkAppM ``HAdd.hAdd #[left, body]
+      mkLambdaFVars #[x] body
+    let domain ← MorewTest.DCP.Check.univDomain source
+    MorewTest.DCP.Check.check source domain .convex true
+      (some { maxExpansionDepth := 0, maxSearchSteps := 32 })
+
 private def budgetProbe (x : ℝ) : ℝ := x
 
 @[morew_dcp] private def budgetConvex (_premise : False) : Atom Set.univ .convex budgetProbe where

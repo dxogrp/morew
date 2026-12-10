@@ -62,12 +62,22 @@ private def natLiteral? (expression : Expr) : Option Nat := do
   guard (getRawNatValue? ofNat.appArg! == some value)
   return value
 
--- Structural reduction preserves these operation heads. Other shapes remain eligible.
+-- Structural reduction preserves these operation heads.
 private def operandHead? (expression : Expr) : Option Name := do
   let head ← expression.consumeMData.getAppFn.constName?
   guard (#[``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``HDiv.hDiv, ``HPow.hPow, ``Neg.neg,
     `Real.exp, `Real.log, ``Finset.sum].contains head)
   return head
+
+private def operandHeadMismatch (expression : Expr) (expected : Name) : MetaM Bool := do
+  if let some actual := operandHead? expression then return actual != expected
+  match expression.consumeMData.getAppFn with
+  | .fvar id =>
+    -- A local definition may expose an operation during matching.
+    let some declaration := (← getLCtx).find? id | return false
+    return (declaration.value? (allowNondep := true)).isNone
+  | .const name _ => return name == ``OfNat.ofNat
+  | _ => return false
 
 -- Do not evaluate arbitrary certificate constructors merely to obtain discovery metadata.
 private def mayHaveRanges (declaration : ConstantInfo) : Bool := Id.run do
@@ -165,11 +175,13 @@ applications and their operation instances. -/
 def candidateEntries (body : Expr) : MetaM (Array Entry) := do
   let body ← Morew.Elab.Rewrite.Registry.structural body
   let arguments := body.getAppArgs
-  return (← entriesForHead body).filter fun entry =>
+  let candidates := (← entriesForHead body).filter fun entry =>
     entry.arity?.all (· == arguments.size) &&
     (entry.natLiterals.all fun (position, expected) =>
-      (arguments[position]?.bind natLiteral?).all (· == expected)) &&
-    (entry.operandHeads.all fun (position, expected) =>
-      (arguments[position]?.bind operandHead?).all (· == expected))
+      (arguments[position]?.bind natLiteral?).all (· == expected))
+  candidates.filterM fun entry =>
+    entry.operandHeads.allM fun (position, expected) => do
+      let some argument := arguments[position]? | return true
+      return !(← operandHeadMismatch argument expected)
 
 end Morew.Elab.DCP.Registry
