@@ -66,23 +66,21 @@ def huber (M : ℝ) (hM : 0 ≤ M) : Atom Set.univ .convex (Fn.huber M) where
   ranges := [{ target := Set.Ici 0, sound := fun x _ => Fn.huber_nonneg M x hM }]
 
 /-- Huber loss is nondecreasing on the nonnegative half-line. -/
-def huberNonneg (M : ℝ) (hM : 0 ≤ M) : Atom (Set.Ici 0) .convex (Fn.huber M) where
-  sound := (huber M hM).sound.subset (fun _ _ => Set.mem_univ _) (convex_Ici 0)
-  monotonicity := .increasing (by
-    intro x hx y hy hxy
-    apply huber_monotone_abs M hM
-    rwa [abs_of_nonneg (show 0 ≤ x from hx), abs_of_nonneg (show 0 ≤ y from hy)])
-  ranges := [{ target := Set.Ici 0, sound := fun x _ => Fn.huber_nonneg M x hM }]
+def huberNonneg (M : ℝ) (hM : 0 ≤ M) : Atom (Set.Ici 0) .convex (Fn.huber M) :=
+  { (huber M hM).restrict (Set.subset_univ _) (convex_Ici 0) with
+    monotonicity := .increasing (by
+      intro x hx y hy hxy
+      apply huber_monotone_abs M hM
+      rwa [abs_of_nonneg (show 0 ≤ x from hx), abs_of_nonneg (show 0 ≤ y from hy)]) }
 
 /-- Huber loss is nonincreasing on the nonpositive half-line. -/
-def huberNonpos (M : ℝ) (hM : 0 ≤ M) : Atom (Set.Iic 0) .convex (Fn.huber M) where
-  sound := (huber M hM).sound.subset (fun _ _ => Set.mem_univ _) (convex_Iic 0)
-  monotonicity := .decreasing (by
-    intro x hx y hy hxy
-    apply huber_monotone_abs M hM
-    rw [abs_of_nonpos (show y ≤ 0 from hy), abs_of_nonpos (show x ≤ 0 from hx)]
-    exact neg_le_neg hxy)
-  ranges := [{ target := Set.Ici 0, sound := fun x _ => Fn.huber_nonneg M x hM }]
+def huberNonpos (M : ℝ) (hM : 0 ≤ M) : Atom (Set.Iic 0) .convex (Fn.huber M) :=
+  { (huber M hM).restrict (Set.subset_univ _) (convex_Iic 0) with
+    monotonicity := .decreasing (by
+      intro x hx y hy hxy
+      apply huber_monotone_abs M hM
+      rw [abs_of_nonpos (show y ≤ 0 from hy), abs_of_nonpos (show x ≤ 0 from hx)]
+      exact neg_le_neg hxy) }
 
 end
 

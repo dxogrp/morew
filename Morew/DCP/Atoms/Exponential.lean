@@ -141,23 +141,17 @@ def cosh : Atom Set.univ .convex Real.cosh where
     { target := Set.Ici 1, sound := fun x _ => by exact Real.one_le_cosh x }]
 
 /-- Hyperbolic cosine is increasing on the nonnegative half-line. -/
-def coshNonneg : Atom (Set.Ici 0) .convex Real.cosh where
-  sound := cosh.sound.subset (fun _ _ => Set.mem_univ _) (convex_Ici 0)
-  monotonicity := .increasing (by exact Real.cosh_strictMonoOn.monotoneOn)
-  ranges := [
-    { target := Set.Ici 0, sound := fun x _ => (Real.cosh_pos x).le },
-    { target := Set.Ici 1, sound := fun x _ => by exact Real.one_le_cosh x }]
+def coshNonneg : Atom (Set.Ici 0) .convex Real.cosh :=
+  { cosh.restrict (Set.subset_univ _) (convex_Ici 0) with
+    monotonicity := .increasing (by exact Real.cosh_strictMonoOn.monotoneOn) }
 
 /-- Hyperbolic cosine is decreasing on the nonpositive half-line. -/
-def coshNonpos : Atom (Set.Iic 0) .convex Real.cosh where
-  sound := cosh.sound.subset (fun _ _ => Set.mem_univ _) (convex_Iic 0)
-  monotonicity := .decreasing (by
-    intro x hx y hy hxy
-    apply Real.cosh_le_cosh.mpr
-    simpa only [abs_of_nonpos hx, abs_of_nonpos hy] using neg_le_neg hxy)
-  ranges := [
-    { target := Set.Ici 0, sound := fun x _ => (Real.cosh_pos x).le },
-    { target := Set.Ici 1, sound := fun x _ => by exact Real.one_le_cosh x }]
+def coshNonpos : Atom (Set.Iic 0) .convex Real.cosh :=
+  { cosh.restrict (Set.subset_univ _) (convex_Iic 0) with
+    monotonicity := .decreasing (by
+      intro x hx y hy hxy
+      apply Real.cosh_le_cosh.mpr
+      simpa only [abs_of_nonpos hx, abs_of_nonpos hy] using neg_le_neg hxy) }
 
 end
 

@@ -53,20 +53,18 @@ def abs : Atom Set.univ .convex (fun x : ℝ => |x|) where
   ranges := [{ target := Set.Ici 0, sound := fun x _ => abs_nonneg x }]
 
 /-- Absolute value is increasing on the nonnegative half-line. -/
-def absNonneg : Atom (Set.Ici 0) .convex (fun x : ℝ => |x|) where
-  sound := abs.sound.subset (fun _ _ => Set.mem_univ _) (convex_Ici 0)
-  monotonicity := .increasing (by
-    intro x hx y hy hxy
-    simpa only [abs_of_nonneg hx, abs_of_nonneg hy] using hxy)
-  ranges := [{ target := Set.Ici 0, sound := fun x _ => abs_nonneg x }]
+def absNonneg : Atom (Set.Ici 0) .convex (fun x : ℝ => |x|) :=
+  { abs.restrict (Set.subset_univ _) (convex_Ici 0) with
+    monotonicity := .increasing (by
+      intro x hx y hy hxy
+      simpa only [abs_of_nonneg hx, abs_of_nonneg hy] using hxy) }
 
 /-- Absolute value is decreasing on the nonpositive half-line. -/
-def absNonpos : Atom (Set.Iic 0) .convex (fun x : ℝ => |x|) where
-  sound := abs.sound.subset (fun _ _ => Set.mem_univ _) (convex_Iic 0)
-  monotonicity := .decreasing (by
-    intro x hx y hy hxy
-    simpa only [abs_of_nonpos hx, abs_of_nonpos hy] using neg_le_neg hxy)
-  ranges := [{ target := Set.Ici 0, sound := fun x _ => abs_nonneg x }]
+def absNonpos : Atom (Set.Iic 0) .convex (fun x : ℝ => |x|) :=
+  { abs.restrict (Set.subset_univ _) (convex_Iic 0) with
+    monotonicity := .decreasing (by
+      intro x hx y hy hxy
+      simpa only [abs_of_nonpos hx, abs_of_nonpos hy] using neg_le_neg hxy) }
 
 /-- The positive part is convex, increasing, and nonnegative. -/
 def posPart : Atom Set.univ .convex (fun x : ℝ => x⁺) where
@@ -106,17 +104,14 @@ def square : Atom Set.univ .convex (fun x : ℝ => x ^ (2 : Nat)) where
   ranges := [{ target := Set.Ici 0, sound := fun x _ => sq_nonneg x }]
 
 /-- Squaring is increasing on the nonnegative half-line. -/
-def squareNonneg : Atom (Set.Ici 0) .convex (fun x : ℝ => x ^ (2 : Nat)) where
-  sound := convexOn_pow 2
-  monotonicity := .increasing (fun _ hx _ _ hxy => pow_le_pow_left₀ hx hxy 2)
-  ranges := [{ target := Set.Ici 0, sound := fun x _ => sq_nonneg x }]
+def squareNonneg : Atom (Set.Ici 0) .convex (fun x : ℝ => x ^ (2 : Nat)) :=
+  { square.restrict (Set.subset_univ _) (convex_Ici 0) with
+    monotonicity := .increasing (fun _ hx _ _ hxy => pow_le_pow_left₀ hx hxy 2) }
 
 /-- Squaring is decreasing on the nonpositive half-line. -/
-def squareNonpos : Atom (Set.Iic 0) .convex (fun x : ℝ => x ^ (2 : Nat)) where
-  sound := (show ConvexOn ℝ Set.univ (fun x : ℝ => x ^ (2 : Nat)) from square.sound).subset
-    (fun _ _ => Set.mem_univ _) (convex_Iic 0)
-  monotonicity := .decreasing (fun _ _ _ hy hxy => even_two.pow_le_pow_of_nonpos hy hxy)
-  ranges := [{ target := Set.Ici 0, sound := fun x _ => sq_nonneg x }]
+def squareNonpos : Atom (Set.Iic 0) .convex (fun x : ℝ => x ^ (2 : Nat)) :=
+  { square.restrict (Set.subset_univ _) (convex_Iic 0) with
+    monotonicity := .decreasing (fun _ _ _ hy hxy => even_two.pow_le_pow_of_nonpos hy hxy) }
 
 /-- The exponential is convex, increasing, and strictly positive. -/
 def exp : Atom Set.univ .convex Real.exp where
