@@ -80,10 +80,20 @@ private structure ExactProofs where
   byType : ExprMap Expr := {}
   byHead : Std.HashMap ScopedProofHead (Array ScopedTemplate) := {}
 
+-- Use canonical keys for connectivity and keep typed terms for specialization.
+private structure ComparisonTerm where
+  expr : Expr
+  key : Expr
+
+private structure ComparisonGraph where
+  terms : Array (Array ComparisonTerm) := #[]
+  occurrences : ExprMap (Array Nat) := {}
+
 -- These complete proofs and templates belong to this goal's local scope.
 private structure LinearFacts where
   proofs : Array Expr := #[]
   byType : ExprMap Expr := {}
+  graph : ComparisonGraph := {}
   exactProofs : ExactProofs := {}
   sourceTypes : ExprSet := {}
   families : Array (Array ScopedTemplate) := #[]
@@ -267,11 +277,6 @@ private partial def linearTemplates (proof : Expr) (parameters : Array Expr := #
 private def ScopedTemplate.openFact (template : ScopedTemplate) : MetaM ScopedFact := do
   let (pending, _, _) ← lambdaMetaTelescope template.proof (some template.arity)
   return { proof := template.proof.beta pending, pending }
-
-private def LinearFacts.add (facts : LinearFacts) (proof : Expr) : MetaM LinearFacts := do
-  let type ← inferType proof
-  if facts.byType.contains type then return facts
-  return { facts with proofs := facts.proofs.push proof, byType := facts.byType.insert type proof }
 
 private def LinearFacts.indexInScope (facts : LinearFacts) (argument : Expr) : Bool :=
   facts.localValues.contains argument ||
@@ -473,46 +478,46 @@ private def hasLocalHead (term : Expr) : Bool :=
   let head := term.getAppFn
   head.isFVar || head.isProj
 
--- Use canonical keys for connectivity and keep typed terms for specialization.
-private structure ComparisonGraph where
-  terms : Array (Array Expr)
-  occurrences : ExprMap (Array Nat)
+private def ComparisonGraph.add (graph : ComparisonGraph) (terms : Array ComparisonTerm) :
+    ComparisonGraph := Id.run do
+  let index := graph.terms.size
+  let mut occurrences := graph.occurrences
+  for term in terms do
+    let key := term.key
+    occurrences := occurrences.insert key ((occurrences[key]?.getD #[]).push index)
+  return { terms := graph.terms.push terms, occurrences }
 
-private def ComparisonGraph.ofComparisons (comparisons : Array Expr) : MetaM ComparisonGraph := do
-  let mut terms := #[]
-  let mut occurrences : ExprMap (Array Nat) := {}
-  for index in [:comparisons.size] do
-    let endpoints ← comparisonTerms comparisons[index]! (opaqueNonlinear := true)
-    terms := terms.push endpoints
-    for endpoint in endpoints do
-      let key := comparisonTermKey endpoint
-      occurrences := occurrences.insert key ((occurrences[key]?.getD #[]).push index)
-  return { terms, occurrences }
+private def LinearFacts.add (facts : LinearFacts) (proof : Expr) : MetaM LinearFacts := do
+  let type ← inferType proof
+  if facts.byType.contains type then return facts
+  let terms ← comparisonTerms type (opaqueNonlinear := true)
+  let graph := facts.graph.add (terms.map fun term => ⟨term, comparisonTermKey term⟩)
+  return { facts with
+    proofs := facts.proofs.push proof, byType := facts.byType.insert type proof, graph }
 
 -- Comparisons can establish a bound through intermediate terms. Follow shared
 -- terms without entering the arguments of opaque nonlinear expressions.
-private def focusedComparisons (goal : Expr) (proofs : Array Expr) :
+private def LinearFacts.focusedComparisons (facts : LinearFacts) (goal : Expr) :
     MetaM (Array Expr) := do
-  let comparisons ← proofs.mapM inferType
-  let graph ← ComparisonGraph.ofComparisons comparisons
+  let graph := facts.graph
   let mut relevant : Std.HashSet Nat := {}
-  for index in [:comparisons.size] do
+  for index in [:facts.proofs.size] do
     if graph.terms[index]!.isEmpty then relevant := relevant.insert index
-  let mut pending := (← comparisonTerms goal (opaqueNonlinear := true)).toList
+  let terms ← comparisonTerms goal (opaqueNonlinear := true)
+  let mut pending := terms.toList.map comparisonTermKey
   let mut seen : ExprSet := {}
-  while let term :: rest := pending do
+  while let key :: rest := pending do
     pending := rest
-    let key := comparisonTermKey term
     if seen.contains key then continue
     seen := seen.insert key
     Core.checkSystem "DCP comparison relevance"
     for index in graph.occurrences[key]?.getD #[] do
       if relevant.contains index then continue
       relevant := relevant.insert index
-      pending := graph.terms[index]!.toList ++ pending
+      pending := graph.terms[index]!.toList.map (·.key) ++ pending
   let mut selected := #[]
-  for index in [:proofs.size] do
-    if relevant.contains index then selected := selected.push proofs[index]!
+  for index in [:facts.proofs.size] do
+    if relevant.contains index then selected := selected.push facts.proofs[index]!
   return selected
 
 -- Estimate the initial batch size from distinct terms without an existing bound.
@@ -700,13 +705,13 @@ private def removeClosedScale (bound : OrderGoal) (proof endpoint : Expr) (lower
 
 -- Strengthen a known bound by comparing its closed endpoint with the requested
 -- threshold. Keep general arithmetic for comparisons that need more facts.
-private def tryClosedThreshold (goal : Expr) (linear : LinearFacts) : SearchM (Option Expr) := do
+private def tryClosedThreshold (goal : Expr) (proofs : Array Expr) : SearchM (Option Expr) := do
   let some target := OrderGoal.ofComparison? goal | return none
   let lower := isClosedExpression target.left
   if lower == isClosedExpression target.right then return none
   let shared := !lower
   let endpoint := target.endpoint shared
-  for proof in linear.proofs do
+  for proof in proofs do
     Core.checkSystem "DCP closed comparison bounds"
     let some bound := OrderGoal.ofComparison? (← inferType proof) | continue
     unless isClosedExpression (bound.endpoint lower) do continue
@@ -896,7 +901,7 @@ private partial def linearWithRanges (goal : Expr) (linear : LinearFacts)
     (depth : Nat) : SearchM (Option Expr) := do
   let some ranges := (← read).ranges | return none
   if !(← withinDepth depth) || !(← spend) then return none
-  let connected ← focusedComparisons goal linear.proofs
+  let connected ← linear.focusedComparisons goal
   let sources := #[goal] ++ (← connected.mapM fun proof => do inferType proof)
   let anchors ← comparisonTargets sources (closedRangeAnchors := true)
   let caller ← getLCtx
@@ -944,8 +949,8 @@ private partial def tryFocusedLinearFacts (goal : Expr) (linear : LinearFacts)
   if linear.proofs.isEmpty then return (none, linear)
   let structural := (← read).intrinsic?.any (·.pass == .structural)
   if structural && checkThresholds then
-    if let some proof ← tryClosedThreshold goal linear then return (some proof, linear)
-  let relevant ← focusedComparisons goal linear.proofs
+    if let some proof ← tryClosedThreshold goal linear.proofs then return (some proof, linear)
+  let relevant ← linear.focusedComparisons goal
   if relevant.isEmpty || relevant == linear.focusedArithmetic then return (none, linear)
   -- An isolated bound on the same term is handled above. Use arithmetic when
   -- a bound constrains the variable terms of an affine endpoint in the goal.
@@ -982,9 +987,7 @@ private partial def specializeLocalComparisons (goal : Expr) (initialTargets : A
   withComparisonSearch .direct do
     let structural := (← read).intrinsic?.any (·.pass == .structural)
     let templates := initial.families.foldl (· ++ ·) #[]
-    let graph ← if followLinks then
-        ComparisonGraph.ofComparisons (← initial.proofs.mapM fun proof => do inferType proof)
-      else pure { terms := #[], occurrences := {} }
+    let graph := if followLinks then initial.graph else {}
     -- Follow links at known indices. A new bound can connect another term at
     -- an existing index, but repeatedly generating indices can starve ranges.
     let mut linear := initial
@@ -1003,21 +1006,23 @@ private partial def specializeLocalComparisons (goal : Expr) (initialTargets : A
       for index in graph.occurrences[key]?.getD #[] do
         if visited.contains index then continue
         visited := visited.insert index
-        neighbors := neighbors ++ graph.terms[index]!
+        for term in graph.terms[index]! do
+          neighbors := neighbors.push term.expr
       if cursor ≤ initialTargets.size || hasLocalHead target then
         for template in templates do
           if (← get).exhausted then break
           if let some comparison ← attemptProof none do
               matchLinearFact #[target] (← template.openFact) (pure linear.byType) depth
                 (some linear.indexInScope) (endpointsOnly := !followLinks) then
+            -- Matching skips known types, so this comparison adds a new graph entry.
             linear ← linear.add comparison
             if structural then
               if let some proof := linear.byType[goal]? then return (some proof, linear)
-              if let some proof ← tryClosedThreshold goal { proofs := #[comparison] } then
+              if let some proof ← tryClosedThreshold goal #[comparison] then
                 return (some proof, linear)
             if followLinks then
-              neighbors := neighbors ++
-                (← comparisonTerms (← inferType comparison) (opaqueNonlinear := true))
+              for term in linear.graph.terms.back! do
+                neighbors := neighbors.push term.expr
       for endpoint in neighbors do
         if !scheduled.contains endpoint then
           scheduled := scheduled.insert endpoint
@@ -1140,7 +1145,7 @@ private partial def preferredTermSign (term source : Expr) (negative : Bool) : O
 -- to comparison search, so one sign request cannot cause other requests to retry.
 private partial def collectGoalSigns (goal : Expr) (initial : LinearFacts) (depth : Nat) :
     SearchM (Option Expr × LinearFacts) := do
-  let connected ← focusedComparisons goal initial.proofs
+  let connected ← initial.focusedComparisons goal
   let comparisons := #[goal] ++ (← connected.mapM fun proof => do inferType proof)
   let mut seen : ExprSet := {}
   let mut terms : Array (Expr × Bool) := #[]
