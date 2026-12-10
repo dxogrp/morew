@@ -6,7 +6,6 @@ module
 
 public meta import Morew.Elab.Expansion
 public meta import Morew.Elab.Expr
-public meta import Morew.Elab.Rewrite.Registry
 
 /-! Structural reduction and helper expansion in one DCP accounting session. -/
 
@@ -28,11 +27,12 @@ structure Reduction where
 
 namespace Reduction
 
-/-- Structural source reduction for atom queries outside an analysis session. -/
-partial def structural (expression : Expr) : MetaM Expr := do
-  let expression ← Morew.Elab.Rewrite.Registry.structural expression
+/-- Structural reduction for atom templates and queries outside an analysis session. -/
+partial def structural (expression : Expr) (check : MetaM Unit := pure ()) : MetaM Expr := do
+  let expression ← Expr.reduceStructure expression
+    (unfoldProblems := false) (reduceSubtypes := true) (check := check)
   if let some coordinate ← Expr.literalVectorCoordinate? expression then
-    return ← structural coordinate
+    return ← structural coordinate check
   return expression
 
 /-- Start one reduction session for an expression. -/
@@ -64,21 +64,23 @@ def substituteLet (reduction : Reduction) (type value body : Expr) : MetaM Expr 
 /-- Reduce source structure without unfolding named helpers. Coordinate selection and
 substitution use the same accounting as helper expansion. -/
 partial def reduce (reduction : Reduction) (point expression : Expr)
-    (preserveLets : Bool := true) : MetaM Expr := do
+    (preserveLets : Bool := true) (check : MetaM Unit := pure ()) : MetaM Expr := do
   let expression ← reduction.checked <| Expansion.reduceChecked expression
-    (fun expression preserve => Expr.reduceStructure expression preserve (some point))
-    reduction.config reduction.helper?
+    (fun expression preserve => Expr.reduceStructure expression preserve (some point)
+      (reduceSubtypes := true) (check := check))
+    reduction.config reduction.helper? (reduceSubtypes := true) (check := check)
   if !preserveLets then
     if let .letE _ type value body _ := expression then
-      return ← reduction.reduce point (← reduction.substituteLet type value body) false
+      return ← reduction.reduce point (← reduction.substituteLet type value body) false check
   if let some coordinate ← Expr.literalVectorCoordinate? expression then
-    return ← reduction.reduce point coordinate preserveLets
+    return ← reduction.reduce point coordinate preserveLets check
   return expression
 
 /-- Inspect the matching view without consuming the caller's helper-expansion budget. -/
 def probe (reduction : Reduction) (point expression : Expr) : MetaM Expr := do
   let session ← IO.mkRef (← reduction.session.get)
   { reduction with session }.reduce point expression false
+    (Core.checkSystem "DCP operand discovery")
 
 /-- Unfold one helper head and retain attribution, including for a projected problem field. -/
 def unfoldStep? (reduction : Reduction) (expression : Expr) (depth : Nat) :

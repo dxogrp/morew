@@ -38,8 +38,6 @@ structure Application where
 /-- Caller-supplied proofs of decision-independent atom premises. -/
 abbrev Prove := Expr → MetaM (Option Expr)
 
-private abbrev structural := Morew.Elab.Rewrite.Registry.structural
-
 -- Local placeholders keep their identities when structural reduction instantiates parameters.
 private structure Captures where
   values : FVarIdMap Expr
@@ -55,7 +53,7 @@ private def Captures.resolve (captures : Captures) (expression : Expr) : Expr :=
 -- a source operation by an unrelated implementation before matching its instances.
 private partial def matchValue (reduceSource : Expr → MetaM Expr) (captures : Captures)
     (expected actual : Expr) (indices : Array Expr := #[]) : MetaM Unit := do
-  let expected ← structural expected
+  let expected ← Reduction.structural expected
   if let .fvar id := expected then
     if let some value := captures.values.get? id then
       unless ← isDefEq value actual do
@@ -142,7 +140,7 @@ private def matchCoordinates (function inputType body : Expr) (maxCoordinates : 
   withLocalDeclsDND (Array.replicate dimension (`coordinate, real)) fun placeholders => do
     let template ← withLocalDeclD `input inputType fun input => do
       let template ← Meta.transform (mkApp function input) (pre := fun original => do
-        let expression ← structural original
+        let expression ← Reduction.structural original
         if expression.getAppFn == input then
           unless expression.getAppNumArgs == 1 do
             throwError "unsupported coordinate occurrence in atom template"
@@ -253,7 +251,7 @@ templates allocate at most `maxCoordinates` input holes. Source normalization us
 `reduceSource`; captured operands retain their original syntax. The optional
 `chargeCoordinates` enforces the caller's remaining budget before allocation. -/
 def certificate (atom point body : Expr) (prove? : Prove) (maxCoordinates : Nat := 4096)
-    (reduceSource : Expr → MetaM Expr := Reduction.structural)
+    (reduceSource : Expr → MetaM Expr := fun expression => Reduction.structural expression)
     (chargeCoordinates : Nat → MetaM Bool := fun _ => pure true) :
     MetaM (Except Expr.Error Application) :=
   checked (do
@@ -267,7 +265,7 @@ Coordinate templates allocate at most `maxCoordinates` input holes. Source norma
 uses `reduceSource`; captured operands retain their original syntax. The optional
 `chargeCoordinates` enforces the caller's remaining budget before allocation. -/
 def declaration (name : Name) (point body : Expr) (prove? : Prove) (maxCoordinates : Nat := 4096)
-    (reduceSource : Expr → MetaM Expr := Reduction.structural)
+    (reduceSource : Expr → MetaM Expr := fun expression => Reduction.structural expression)
     (chargeCoordinates : Nat → MetaM Bool := fun _ => pure true) :
     MetaM (Except Expr.Error Application) :=
   checked (mkConstWithFreshMVarLevels name) point body prove? maxCoordinates reduceSource chargeCoordinates

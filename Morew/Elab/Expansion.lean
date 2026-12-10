@@ -277,9 +277,11 @@ def unfoldProjected? (config : Config) (expression : Expr) (depth : Nat) :
 charge structural substitutions before construction. Native source uses `reduce`.
 Callers visit operands of standard operations separately. -/
 partial def reduceChecked (source : Expr) (reduce : Expr → Bool → MetaM Expr)
-    (bounds : Config) (helper? : Option Expr := none) : ExpandM Expr := do
+    (bounds : Config) (helper? : Option Expr := none) (reduceSubtypes : Bool := false)
+    (check : MetaM Unit := pure ()) : ExpandM Expr := do
   if helper?.isNone then return ← reduce source true
-  let again := fun expression => reduceChecked expression reduce bounds helper?
+  check
+  let again := fun expression => reduceChecked expression reduce bounds helper? reduceSubtypes check
   let expression := (← instantiateMVars source).consumeMData
   match expression with
   | .fvar id =>
@@ -294,7 +296,8 @@ partial def reduceChecked (source : Expr) (reduce : Expr → Bool → MetaM Expr
     if let .letE binding type value body nondep := value then
       -- Retain the let's scope; its eventual substitution is charged by the caller.
       return .letE binding type value (.proj name index body) nondep
-    if name == ``Prod && value.isAppOf ``Prod.mk then
+    if (name == ``Prod && value.isAppOf ``Prod.mk) ||
+        (reduceSubtypes && name == ``Subtype && value.isAppOf ``Subtype.mk) then
       return ← again value.getAppArgs[index + 2]!
     return .proj name index value
   | .app .. =>
@@ -332,6 +335,9 @@ partial def reduceChecked (source : Expr) (reduce : Expr → Bool → MetaM Expr
       let projection := Expr.proj ``Prod
         (if function.isConstOf ``Prod.fst then 0 else 1) arguments[2]!
       return ← again (mkAppN projection (arguments.extract 3 arguments.size))
+    if reduceSubtypes && function.isConstOf ``Subtype.val && arguments.size ≥ 3 then
+      return ← again (mkAppN (.proj ``Subtype 0 arguments[2]!)
+        (arguments.extract 3 arguments.size))
     if (function.isConstOf ``Morew.Problem.objective ||
         function.isConstOf ``Morew.Problem.feasible) && arguments.size ≥ 3 then
       -- Select fields of constructors; unfold named structures within the helper expansion limits.

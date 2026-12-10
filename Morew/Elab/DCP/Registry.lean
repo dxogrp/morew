@@ -84,7 +84,7 @@ private partial def operandHeads (expression : Expr) : MetaM (Array OperandHead)
   let mut heads := #[]
   let arguments := expression.getAppArgs
   for argument in arguments, position in [:arguments.size] do
-    let argument := argument.consumeMData
+    let argument ← Reduction.structural argument
     let some name := operandHead? argument | continue
     unless (← inferType argument).isConstOf ``Real do continue
     heads := heads.push { position, name, operands := ← operandHeads argument }
@@ -100,7 +100,10 @@ private def probeOperands (action : MetaM (Array Entry)) (candidates : Array Ent
   if allowance == 0 then return candidates
   tryCatchRuntimeEx
     (withTheReader Core.Context (fun context => { context with maxHeartbeats := elapsed + allowance })
-      (withoutModifyingState (withNewMCtxDepth action)))
+      (withoutModifyingState (withNewMCtxDepth do
+        let result ← action
+        Core.checkSystem "DCP operand discovery"
+        return result)))
     fun exception => do
       if exception.isMaxRecDepth then return candidates
       unless exception.isMaxHeartbeat do throw exception
@@ -109,12 +112,14 @@ private def probeOperands (action : MetaM (Array Entry)) (candidates : Array Ent
 
 private partial def operandHeadMismatch (reduceSource : Expr → MetaM Expr)
     (arguments : Array Expr) (expected : OperandHead) : MetaM Bool := do
+  Core.checkSystem "DCP operand discovery"
   let some expression := arguments[expected.position]? | return false
   let expression := expression.consumeMData
   let some expression ←
       if expression.getAppFn.isConstOf expected.name then pure (some expression)
       else try some <$> reduceSource expression catch _ => pure none
     | return false
+  Core.checkSystem "DCP operand discovery"
   let head := expression.getAppFn
   if head.isConstOf expected.name then
     return ← expected.operands.anyM (operandHeadMismatch reduceSource expression.getAppArgs)
@@ -135,7 +140,7 @@ private def entry (declaration : Name) : MetaM Entry := do
     let (inputType, _, curvature, function) ← atom type
     let mayHaveRanges := mayHaveRanges information
     withLocalDeclD `input inputType fun input => do
-      let body ← Morew.Elab.Rewrite.Registry.structural (mkApp function input)
+      let body ← Reduction.structural (mkApp function input)
       let some head := body.getAppFn.constName?
         | throwError "cannot register {declaration}: the atom function must have a fixed operation head"
       let arguments := body.getAppArgs
@@ -205,12 +210,13 @@ private def entriesForHead (body : Expr) : CoreM (Array Entry) := do
 
 /-- Discover matching heads; complete typed matching and certification follow. -/
 def candidates (body : Expr) : MetaM (Array Name) := do
-  let body ← Morew.Elab.Rewrite.Registry.structural body
+  let body ← Reduction.structural body
   return (← entriesForHead body).map (·.declaration)
 
 /-- Discover entries for a reduced source application. Use the caller's matching view
 to exclude fixed operand mismatches before charging for typed matching. -/
-def candidateEntries (body : Expr) (reduceSource : Expr → MetaM Expr := Reduction.structural) :
+def candidateEntries (body : Expr) (reduceSource : Expr → MetaM Expr :=
+    fun expression => Reduction.structural expression (Core.checkSystem "DCP operand discovery")) :
     MetaM (Array Entry) := do
   let body ← Reduction.structural body
   let arguments := body.getAppArgs
@@ -219,7 +225,8 @@ def candidateEntries (body : Expr) (reduceSource : Expr → MetaM Expr := Reduct
     (entry.natLiterals.all fun (position, expected) =>
       (arguments[position]?.bind natLiteral?).all (· == expected))
   unless candidates.any (fun entry => !entry.operandHeads.isEmpty) do return candidates
-  probeOperands (candidates.filterM fun entry =>
+  probeOperands (candidates.filterM fun entry => do
+    Core.checkSystem "DCP operand discovery"
     return !(← entry.operandHeads.anyM (operandHeadMismatch reduceSource arguments))) candidates
 
 end Morew.Elab.DCP.Registry

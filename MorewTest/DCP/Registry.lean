@@ -318,6 +318,52 @@ private meta def checkMatch (source expectedArgument : TSyntax `term) (name : Na
 
 private def squareExponent : Nat := 2
 
+private noncomputable def projectedSoftplus : Atom Set.univ .convex (fun x : ℝ =>
+    (![Real.log ((![1 + Real.exp x, 0] : Fin 2 → ℝ) 0), 0] : Fin 2 → ℝ) 0) :=
+  Atoms.softplusNative
+
+section
+attribute [local morew_dcp] projectedSoftplus
+
+-- Literal coordinates expose the same fixed operations in the certificate and the source.
+run_elab do
+  for term in #[← `(fun x : ℝ => Real.log (1 + Real.exp x)),
+      ← `(fun x : ℝ => Real.log ((![1 + Real.exp x, 0] : Fin 2 → ℝ) 0))] do
+    checkMatch term (← `(fun x : ℝ => x)) ``projectedSoftplus
+  let candidates ← checkCandidates (← `(Real.log (1 + Real.exp (2 : ℝ))))
+    #[``Atoms.log, ``Atoms.softplusNative, ``projectedSoftplus]
+  unless candidates.back!.operandHeads[0]?.any (·.name == ``HAdd.hAdd) do
+    throwError "discovery lost the fixed operation in the atom's literal coordinate"
+  discard <| checkCandidates (← `(Real.log (1 + |(2 : ℝ)|))) #[``Atoms.log]
+
+end
+
+-- Traversing equal fixed heads can exhaust the local probe allowance before a mismatch.
+run_elab do
+  withoutModifyingState do
+    let declaration := `deepOperandProbe
+    let mut operand : Registry.OperandHead :=
+      { position := 0, name := ``HAdd.hAdd, operands := #[] }
+    let mut source := Lean.mkConst ``Real.pi
+    for _ in [:2000] do
+      operand := { position := 0, name := ``Real.exp, operands := #[operand] }
+      source := mkApp (Lean.mkConst ``Real.exp) source
+    source := mkApp (Lean.mkConst ``Real.exp) source
+    Registry.extension.add {
+      declaration
+      head := ``Real.exp
+      arity? := some 1
+      operandHeads := #[operand] }
+    let complete ← Registry.candidateEntries source
+    if complete.any (·.declaration == declaration) then
+      throwError "the complete probe missed the final operation mismatch"
+    let initHeartbeats ← IO.getNumHeartbeats
+    let bounded ← withTheReader Core.Context
+      (fun ctx => { ctx with initHeartbeats, maxHeartbeats := 3200 }) <|
+        Registry.candidateEntries source
+    unless bounded.any (·.declaration == declaration) do
+      throwError "an exhausted operand probe pruned a candidate"
+
 private def repeatedCoordinateTotal :
     Atom Set.univ .affine (fun x : Fin 2 → ℝ => ∑ i, ∑ _j : Fin 2, x i) where
   sound := Curvature.Holds.sum .affine Finset.univ convex_univ (fun i _ =>
