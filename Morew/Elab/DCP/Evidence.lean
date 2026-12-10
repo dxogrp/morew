@@ -693,6 +693,14 @@ private partial def continueLinear (goal : Expr) (initial : LinearWork)
     if work.sources.isEmpty && work.pending.isEmpty then return none
 
 private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
+  if goal.isAppOfArity ``LT.lt 4 then
+    let args := goal.getAppArgs
+    if args[0]!.isConstOf ``Nat && (← getNatValue? args[2]!) == some 0 then
+      if let some proof ← attempt goal do
+          unless ← spend do return none
+          return some (← mkAppOptM ``Fin.pos' #[some args[3]!, none]) then
+        return some proof
+      if let some proof ← rule goal ``Nat.pos_of_ne_zero #[] depth then return some proof
   if goal.isAppOf ``Matrix.PosSemidef then
     let matrix := goal.getAppArgs.back!
     if matrix.isAppOf ``Neg.neg then

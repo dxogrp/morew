@@ -41,6 +41,11 @@ run_elab do
     Fn.logSumExp (fun i => (x i) ^ 2))) .convex 2
   checkNative (← `(fun (n : ℕ) (_hn : 0 < n) (x : Fin n → ℝ) =>
     Real.log (∑ i, Real.exp ((x i) ^ 2)))) .convex 2
+  assertDCP (← `(fun (n : ℕ) (x : Fin (n + 1) → ℝ) => Fn.logSumExp x)) .convex 1
+  assertDCP (← `(fun (n : ℕ) (_hn : n ≠ 0) (x : Fin n → ℝ) => Fn.logSumExp x)) .convex 2
+  assertDCP (← `(fun (n : ℕ) [NeZero n] (x : Fin n → ℝ) => Fn.logSumExp x)) .convex 2
+  checkNative (← `(fun (n : ℕ) [Nonempty (Fin n)] (x : Fin n → ℝ) =>
+    Real.log (∑ i, Real.exp (x i)))) .convex 2
   assertRejected (← `(fun (n : ℕ) (x : Fin n → ℝ) => Fn.logSumExp x)) .convex 1
   assertRejected (← `(fun (n : ℕ) (x : Fin n → ℝ) =>
     Real.log (∑ i, Real.exp (x i)))) .convex 1
