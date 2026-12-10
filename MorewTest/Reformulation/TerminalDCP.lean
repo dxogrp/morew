@@ -418,18 +418,47 @@ reformulation certifiedShiftedCoshSquare : shiftedCoshSquare := by dcp
 example : ConvexOn ℝ {p | shiftedCoshSquare.feasible p} shiftedCoshSquare.objective :=
   certifiedShiftedCoshSquare.dcpForm.obj_convexOn_feasible rfl
 
-def shiftedRootUtility :=
-  problem (x : Fin 2 → ℝ) (w t : ℝ)
-    maximize Real.log (Real.sqrt (x 0 + (1 / 2 : ℝ)) + w - 1)
+def shiftedRootUtility (n : ℕ) (i : Fin n) :=
+  problem (x : Fin n → ℝ) (w t : ℝ)
+    maximize Real.log (Real.sqrt (x i.rev + ((1 / 2 : ℚ) : ℝ)) + w - 1)
     subject to
-      nonnegative : 0 ≤ x
+      nonnegative : 0 ≤ (2 : ℝ) • x
       lower : 1 ≤ w
       upper : t ≥ ∑ i, x i
 
-reformulation certifiedShiftedRootUtility : shiftedRootUtility := by dcp
+section
+variable (n : ℕ) (i : Fin n)
 
-example : ConcaveOn (β := ℝ) ℝ {p | shiftedRootUtility.feasible p} shiftedRootUtility.objective :=
-  certifiedShiftedRootUtility.dcpForm.obj_concaveOn_feasible rfl
+reformulation certifiedShiftedRootUtility : (shiftedRootUtility n i) := by dcp
+
+example : ConcaveOn (β := ℝ) ℝ {p | (shiftedRootUtility n i).feasible p}
+    (shiftedRootUtility n i).objective :=
+  (certifiedShiftedRootUtility.dcpForm n i).obj_concaveOn_feasible rfl
+
+end
+
+def sumOfRootsUtility (offset : ℝ) :=
+  problem (x y : ℝ)
+    maximize Real.log (Real.sqrt (y - 1) + Real.sqrt (x + offset))
+    subject to
+      xBound : 0 ≤ x
+      yBound : 1 ≤ y
+
+reformulation certifiedSumOfRootsUtility : (sumOfRootsUtility (1 / 2)) := by dcp
+
+example : (certifiedSumOfRootsUtility.dcpForm).data.toProblem = sumOfRootsUtility (1 / 2) :=
+  certifiedSumOfRootsUtility.dcpForm.represents
+
+section
+variable (hpi : 0 < Real.pi)
+
+include hpi in
+reformulation certifiedSumOfRootsWithPi : (sumOfRootsUtility Real.pi) := by dcp
+
+example : (certifiedSumOfRootsWithPi.dcpForm hpi).data.toProblem = sumOfRootsUtility Real.pi :=
+  (certifiedSumOfRootsWithPi.dcpForm hpi).represents
+
+end
 
 def klSimplex {n : ℕ} (q : Fin n → ℝ) :=
   problem (x : Fin n → ℝ)

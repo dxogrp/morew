@@ -44,6 +44,28 @@ def OrderGoal.expr (goal : OrderGoal) : Expr :=
   let right : Q(ℝ) := goal.right
   if goal.strict then RealOrder.lt left right else RealOrder.le left right
 
+/-- Read the endpoints of a canonical real inequality. -/
+def OrderGoal.ofComparison? (comparison : Expr) : Option OrderGoal := do
+  let strict := comparison.isAppOfArity ``LT.lt 4
+  guard (strict || comparison.isAppOfArity ``LE.le 4)
+  let args := comparison.getAppArgs
+  guard (args[0]!.isConstOf ``Real)
+  return ⟨args[2]!, args[3]!, strict⟩
+
+/-- Compose adjoining inequalities with the requested strictness. -/
+def OrderGoal.transProof (left right : OrderGoal) (first second : Expr) (strict : Bool) :
+    MetaM (Option Expr) := do
+  if strict then
+    let rule ← match left.strict, right.strict with
+      | true, true => pure ``lt_trans
+      | true, false => pure ``lt_of_lt_of_le
+      | false, true => pure ``lt_of_le_of_lt
+      | false, false => return none
+    return some (← mkAppM rule #[first, second])
+  let first ← if left.strict then mkAppM ``le_of_lt #[first] else pure first
+  let second ← if right.strict then mkAppM ``le_of_lt #[second] else pure second
+  return some (← mkAppM ``le_trans #[first, second])
+
 /-- Select the left endpoint when `left` is true and the right endpoint otherwise. -/
 def OrderGoal.endpoint (goal : OrderGoal) (left : Bool) : Expr :=
   if left then goal.left else goal.right
@@ -51,6 +73,28 @@ def OrderGoal.endpoint (goal : OrderGoal) (left : Bool) : Expr :=
 /-- Replace the selected endpoint while retaining the comparison's strictness. -/
 def OrderGoal.replace (goal : OrderGoal) (left : Bool) (value : Expr) : OrderGoal :=
   if left then { goal with left := value } else { goal with right := value }
+
+/-- Cancel a positive real factor on the bounded term of an inequality.
+`lower` selects which endpoint supplies the threshold. `factorLeft` selects
+the position of the factor in the product. -/
+def OrderGoal.cancelPositiveFactor (bound : OrderGoal) (proof term factor positive : Expr)
+    (lower factorLeft : Bool) : MetaM (OrderGoal × Expr) := do
+  let rule := match lower, bound.strict, factorLeft with
+    | true, true, true => ``div_lt_iff₀'
+    | true, true, false => ``div_lt_iff₀
+    | true, false, true => ``div_le_iff₀'
+    | true, false, false => ``div_le_iff₀
+    | false, true, true => ``lt_div_iff₀'
+    | false, true, false => ``lt_div_iff₀
+    | false, false, true => ``le_div_iff₀'
+    | false, false, false => ``le_div_iff₀
+  let threshold : Q(ℝ) := bound.endpoint lower
+  let factor : Q(ℝ) := factor
+  let relation ← mkAppOptM rule #[some q(ℝ), none, none, none,
+    some term, some threshold, some factor, some positive]
+  let proof ← mkAppM ``Iff.mpr #[relation, proof]
+  let bound := (bound.replace lower q($threshold / $factor)).replace (!lower) term
+  return (bound, proof)
 
 /-- Express a sign condition as a comparison with zero. -/
 def OrderGoal.ofSign (sign : Sign) (value : Expr) : OrderGoal :=
@@ -64,6 +108,25 @@ def OrderGoal.ofSign (sign : Sign) (value : Expr) : OrderGoal :=
 /-- Build the proposition for a real sign condition. -/
 def signGoal (sign : Sign) (value : Expr) : Expr :=
   (OrderGoal.ofSign sign value).expr
+
+/-- Express the sign of a shifted term as a bound on the term. -/
+def OrderGoal.ofShiftedSign (sign : Sign) (term offset : Q(ℝ)) : OrderGoal :=
+  (OrderGoal.ofSign sign term).replace (sign == .nonneg || sign == .positive) q(-$offset)
+
+/-- Convert a bound on the term into the sign of its sum with the offset. -/
+def Sign.proveShifted (sign : Sign) (term offset : Expr) (offsetLeft : Bool) (proof : Expr) :
+    MetaM Expr := do
+  let (rule, a, b) := match sign, offsetLeft with
+    | .nonneg, false => (``neg_le_iff_add_nonneg, offset, term)
+    | .nonneg, true => (``neg_le_iff_add_nonneg', offset, term)
+    | .positive, false => (``neg_lt_iff_pos_add, offset, term)
+    | .positive, true => (``neg_lt_iff_pos_add', offset, term)
+    | .nonpos, false => (``le_neg_iff_add_nonpos_right, term, offset)
+    | .nonpos, true => (``le_neg_iff_add_nonpos_left, term, offset)
+    | .negative, false => (``lt_neg_iff_add_neg, term, offset)
+    | .negative, true => (``lt_neg_iff_add_neg', term, offset)
+  let relation ← mkAppOptM rule #[some q(ℝ), none, none, none, some a, some b]
+  mkAppM ``Iff.mp #[relation, proof]
 
 /-- Recognize a canonical real comparison with an endpoint definitionally equal to zero. -/
 def signView? (goal : Expr) : MetaM (Option (Sign × Expr)) := do
