@@ -283,12 +283,14 @@ private def readCurvature (expression : Expr) : MetaM Morew.DCP.Curvature := do
   if expression.isConstOf ``Morew.DCP.Curvature.concave then return .concave
   throwError "the atom curvature is unresolved"
 
+private def checkSource (body : Expr) : MetaM Unit := do
+  if (← Expr.hasUnresolvedStrict body) || (← Morew.Elab.Evidence.hasPlaceholders body) then
+    throwError "the source expression contains unresolved terms or proof placeholders"
+
 private def attempt (original point body : Expr) (prove? : Prove)
     (coordinates : Bool) (maxCoordinates : Nat) (reduceSource : Expr → MetaM Expr)
     (chargeCoordinates : Nat → MetaM Bool) :
     MetaM Application := do
-  if (← Expr.hasUnresolvedStrict body) || (← Morew.Elab.Evidence.hasPlaceholders body) then
-    throwError "the source expression contains unresolved terms or proof placeholders"
   let (parameters, _, type) ← forallMetaTelescopeReducing (← inferType original)
   let atom := mkAppN original parameters
   let (inputType, _, _, function) ← Registry.atom type
@@ -331,14 +333,22 @@ private def checked (prepare : MetaM Expr) (point body : Expr) (prove? : Prove)
     MetaM (Except Expr.Error Application) :=
   State.withIsolatedMVars do
     let saved ← saveState
+    let mut sourceCheck? : Option (Except Exception Unit) := none
     try
-      return .ok (← attempt (← prepare) point body prove? false maxCoordinates reduceSource chargeCoordinates)
+      let original ← prepare
+      let sourceCheck ← observing (checkSource body)
+      sourceCheck? := some sourceCheck
+      liftExcept sourceCheck
+      return .ok (← attempt original point body prove? false maxCoordinates reduceSource chargeCoordinates)
     catch first =>
       if first.isInterrupt || first.isMaxRecDepth || first.isMaxHeartbeat then throw first
       saved.restore
       setEnv saved.core.env
       try
-        return .ok (← attempt (← prepare) point body prove? true maxCoordinates reduceSource chargeCoordinates)
+        let original ← prepare
+        if let some sourceCheck := sourceCheck? then liftExcept sourceCheck
+        else checkSource body
+        return .ok (← attempt original point body prove? true maxCoordinates reduceSource chargeCoordinates)
       catch second =>
         if second.isInterrupt || second.isMaxRecDepth || second.isMaxHeartbeat then throw second
         let first := first.toMessageData
