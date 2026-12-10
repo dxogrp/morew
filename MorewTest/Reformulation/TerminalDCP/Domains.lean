@@ -1,0 +1,248 @@
+/-
+Copyright 2026 Hao Zhu
+SPDX-License-Identifier: Apache-2.0
+-/
+
+module
+
+public import Morew.Reformulation.DCP
+
+/-! Terminal DCP domain evidence from bounds, aliases, and scoped premises. -/
+
+@[expose] public section
+
+namespace MorewTest.Reformulation.TerminalDCP
+
+open Morew Morew.DCP
+noncomputable section
+
+abbrev margin (x : ℝ) : ℝ := x + 1
+
+def directLogMargin :=
+  problem (x : ℝ)
+    maximize Real.log (x + 1)
+    subject to
+      lower : 1 ≤ x + 1
+
+def aliasedLogMargin :=
+  problem (x : ℝ)
+    maximize Real.log (x + 1)
+    subject to
+      lower : 1 ≤ margin x
+
+reformulation certifiedDirectLogMargin : directLogMargin := by dcp
+
+reformulation certifiedAliasedLogMargin : aliasedLogMargin := by dcp
+
+example : certifiedDirectLogMargin.dcpForm.data.toProblem = directLogMargin :=
+  certifiedDirectLogMargin.dcpForm.represents
+
+example : certifiedAliasedLogMargin.dcpForm.data.toProblem = aliasedLogMargin :=
+  certifiedAliasedLogMargin.dcpForm.represents
+
+def shiftedCoshSquare :=
+  problem (x : Fin 2 → ℝ) (w t : ℝ)
+    minimize (Real.cosh (x 0) + w - 2)^2
+    subject to
+      lower : 1 ≤ w
+      upper : t ≥ ∑ i, x i
+
+reformulation certifiedShiftedCoshSquare : shiftedCoshSquare := by dcp
+
+example : ConvexOn ℝ {p | shiftedCoshSquare.feasible p} shiftedCoshSquare.objective :=
+  certifiedShiftedCoshSquare.dcpForm.obj_convexOn_feasible rfl
+
+def shiftedRootUtility (n : ℕ) (i : Fin n) :=
+  problem (x : Fin n → ℝ) (w t : ℝ)
+    maximize Real.log (Real.sqrt (x i.rev + ((1 / 2 : ℚ) : ℝ)) + w - 1)
+    subject to
+      nonnegative : 0 ≤ (2 : ℝ) • x
+      lower : 1 ≤ w
+      upper : t ≥ ∑ i, x i
+
+section
+variable (n : ℕ) (i : Fin n)
+
+reformulation certifiedShiftedRootUtility : (shiftedRootUtility n i) := by dcp
+
+example : ConcaveOn (β := ℝ) ℝ {p | (shiftedRootUtility n i).feasible p}
+    (shiftedRootUtility n i).objective :=
+  (certifiedShiftedRootUtility.dcpForm n i).obj_concaveOn_feasible rfl
+
+end
+
+def shiftedRootWithAffineBounds :=
+  problem (x w z : ℝ)
+    maximize Real.log (Real.sqrt x + w - 1)
+    subject to
+      margin : 1 ≤ z
+      bridge : z ≤ x
+      lower : 1 ≤ w
+
+reformulation certifiedShiftedRootWithAffineBounds : shiftedRootWithAffineBounds := by dcp
+
+example : certifiedShiftedRootWithAffineBounds.dcpForm.data.toProblem = shiftedRootWithAffineBounds :=
+  certifiedShiftedRootWithAffineBounds.dcpForm.represents
+
+def shiftedRootWithScaledBound :=
+  problem (x w : ℝ)
+    maximize Real.log (Real.sqrt (2 * x - 1) + w - 2)
+    subject to
+      lower : 1 ≤ x
+      margin : 2 ≤ w
+
+reformulation certifiedShiftedRootWithScaledBound : shiftedRootWithScaledBound := by dcp
+
+example : certifiedShiftedRootWithScaledBound.dcpForm.data.toProblem = shiftedRootWithScaledBound :=
+  certifiedShiftedRootWithScaledBound.dcpForm.represents
+
+def shiftedRootWithAffineBridge :=
+  problem (x y w : ℝ)
+    maximize Real.log (Real.sqrt (y + 1 - (x + 1 / 2)) + w - 2)
+    subject to
+      bridge : x ≤ y
+      lower : 2 ≤ w
+
+reformulation certifiedShiftedRootWithAffineBridge : shiftedRootWithAffineBridge := by dcp
+
+example : certifiedShiftedRootWithAffineBridge.dcpForm.data.toProblem = shiftedRootWithAffineBridge :=
+  certifiedShiftedRootWithAffineBridge.dcpForm.represents
+
+def shiftedRootWithScopedBound (i : Fin 2) :=
+  problem (x y : Fin 2 → ℝ) (w : ℝ)
+    maximize Real.log (Real.sqrt (x i + y i) + w - 2)
+    subject to
+      margin : 1 ≤ x + y
+      lower : 2 ≤ w
+
+section
+variable (i : Fin 2)
+
+reformulation certifiedShiftedRootWithScopedBound : (shiftedRootWithScopedBound i) := by dcp
+
+example : (certifiedShiftedRootWithScopedBound.dcpForm i).data.toProblem =
+    shiftedRootWithScopedBound i :=
+  (certifiedShiftedRootWithScopedBound.dcpForm i).represents
+
+end
+
+def shiftedRootWithParameter (a : ℝ) :=
+  problem (w : ℝ)
+    maximize Real.log (Real.sqrt a + w - 2)
+    subject to
+      lower : 2 ≤ w
+
+abbrev positiveParameter (a : ℝ) : Prop := a > 0
+
+section
+variable (a : ℝ) (ha : positiveParameter a)
+
+include ha in
+reformulation certifiedShiftedRootWithParameter : (shiftedRootWithParameter a) := by dcp
+
+example : (certifiedShiftedRootWithParameter.dcpForm a ha).data.toProblem =
+    shiftedRootWithParameter a :=
+  (certifiedShiftedRootWithParameter.dcpForm a ha).represents
+
+end
+
+section
+variable (a : Fin 2 → ℝ) (i : Fin 2) (ha : ∀ j, positiveParameter (a j))
+
+include ha in
+reformulation certifiedShiftedRootWithScopedParameter : (shiftedRootWithParameter (a i)) := by dcp
+
+example : (certifiedShiftedRootWithScopedParameter.dcpForm a i ha).data.toProblem =
+    shiftedRootWithParameter (a i) :=
+  (certifiedShiftedRootWithScopedParameter.dcpForm a i ha).represents
+
+end
+
+def sumOfRootsUtility (offset : ℝ) :=
+  problem (x y : ℝ)
+    maximize Real.log (Real.sqrt (y - 1) + Real.sqrt (x + offset))
+    subject to
+      xBound : 0 ≤ x
+      yBound : 1 ≤ y
+
+reformulation certifiedSumOfRootsUtility : (sumOfRootsUtility (1 / 2)) := by dcp
+
+example : (certifiedSumOfRootsUtility.dcpForm).data.toProblem = sumOfRootsUtility (1 / 2) :=
+  certifiedSumOfRootsUtility.dcpForm.represents
+
+section
+variable (hpi : 0 < Real.pi)
+
+include hpi in
+reformulation certifiedSumOfRootsWithPi : (sumOfRootsUtility Real.pi) := by dcp
+
+example : (certifiedSumOfRootsWithPi.dcpForm hpi).data.toProblem = sumOfRootsUtility Real.pi :=
+  (certifiedSumOfRootsWithPi.dcpForm hpi).represents
+
+end
+
+def squaredParameterMargin (a : ℝ) :=
+  problem (w : ℝ)
+    maximize Real.log (a ^ 2 + w - 2)
+    subject to
+      lower : 2 ≤ w
+
+section
+variable (a : ℝ) (ha : a ≠ 0 ∧ True)
+
+include ha in
+reformulation certifiedSquaredParameterMargin : (squaredParameterMargin a) := by dcp
+
+example : (certifiedSquaredParameterMargin.dcpForm a ha).data.toProblem =
+    squaredParameterMargin a :=
+  (certifiedSquaredParameterMargin.dcpForm a ha).represents
+
+end
+
+section
+variable (a : Fin 2 → ℝ) (ha : ¬ a 0 = 0)
+
+include ha in
+reformulation certifiedFixedSquaredParameterMargin : (squaredParameterMargin (a 0)) := by dcp
+
+example : (certifiedFixedSquaredParameterMargin.dcpForm a ha).data.toProblem =
+    squaredParameterMargin (a 0) :=
+  (certifiedFixedSquaredParameterMargin.dcpForm a ha).represents
+
+end
+
+section
+variable (a : Fin 2 → ℝ) (i : Fin 2) (ha : ∀ j, (![a j, 0] : Fin 2 → ℝ) 0 ≠ 0)
+
+include ha in
+reformulation certifiedLiteralSquaredParameterMargin : (squaredParameterMargin (a i)) := by dcp
+
+example : (certifiedLiteralSquaredParameterMargin.dcpForm a i ha).data.toProblem =
+    squaredParameterMargin (a i) :=
+  (certifiedLiteralSquaredParameterMargin.dcpForm a i ha).represents
+
+end
+
+def scopedSquaredParameterMargin {n : ℕ} (a : Fin n → ℝ) (s : Finset (Fin n)) :=
+  problem (w : Fin n → ℝ)
+    maximize ∑ i ∈ s, Real.log (a i ^ 2 + w i - 2)
+    subject to
+      lower : 2 ≤ w
+
+abbrev scopedMember {n : ℕ} (i : Fin n) (s : Finset (Fin n)) : Prop := i ∈ s
+
+section
+variable {n : ℕ} (a : Fin n → ℝ) (s : Finset (Fin n))
+  (ha : ∀ i, scopedMember i s → (a i = 0 → False))
+
+include ha in
+reformulation certifiedScopedSquaredMargin : (scopedSquaredParameterMargin a s) := by dcp
+
+example : (certifiedScopedSquaredMargin.dcpForm a s ha).data.toProblem =
+    scopedSquaredParameterMargin a s :=
+  (certifiedScopedSquaredMargin.dcpForm a s ha).represents
+
+end
+
+end
+end MorewTest.Reformulation.TerminalDCP
