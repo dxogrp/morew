@@ -115,7 +115,7 @@ private meta def rangeFacts (ctx : Context) (sources : Array Expr)
       if expression.isLambda || expression.isForall then continue
       let type ← inferType expression
       if (← isProp type) || (← isType expression) || (← isClass? type).isSome then continue
-      for entry in ← Registry.candidateEntries expression do
+      for entry in ← Registry.candidateEntries expression (cacheReductions := true) do
         unless entry.mayHaveRanges do continue
         tick ctx expression .atom
         let candidate : CheckM (Option Expr) := do
