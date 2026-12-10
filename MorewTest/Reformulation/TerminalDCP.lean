@@ -348,6 +348,44 @@ example : (certifiedEntropyLossBounds.dcpForm n).data.toProblem = entropyLossBou
 
 end
 
+def chainedEntropyLossBounds (n : ℕ) :=
+  problem (x y z : Fin n → ℝ) (t : ℝ)
+    minimize t
+    subject to
+      nonnegative : 0 ≤ x
+      lower : 0 ≤ z - 1
+      link : z ≤ 2 * y - 1
+      klBound : t ≥ ∑ i, (Fn.klDiv (x i) (y i)) ^ 2
+      relativeBound : t ≥ ∑ i, Fn.relEntr (x i) (Real.sqrt (y i))
+
+section
+variable (n : ℕ)
+
+reformulation certifiedChainedEntropyLossBounds : (chainedEntropyLossBounds n) := by
+  dcp
+
+example : (certifiedChainedEntropyLossBounds.dcpForm n).data.toProblem = chainedEntropyLossBounds n :=
+  (certifiedChainedEntropyLossBounds.dcpForm n).represents
+
+end
+
+def shiftedLogUtility (n : ℕ) :=
+  problem (x : Fin n → ℝ) (t : ℝ)
+    maximize ∑ i, Real.log (Real.sqrt (x i + 1))
+    subject to
+      nonnegative : 0 ≤ x
+      upper : t ≥ ∑ i, Real.log (1 + Real.exp (x i))
+
+section
+variable (n : ℕ)
+
+reformulation certifiedShiftedLogUtility : (shiftedLogUtility n) := by dcp
+
+example : (certifiedShiftedLogUtility.dcpForm n).data.toProblem = shiftedLogUtility n :=
+  (certifiedShiftedLogUtility.dcpForm n).represents
+
+end
+
 def klSimplex {n : ℕ} (q : Fin n → ℝ) :=
   problem (x : Fin n → ℝ)
     minimize ∑ i, Fn.klDiv (x i) (q i)

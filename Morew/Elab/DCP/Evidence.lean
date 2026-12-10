@@ -90,6 +90,10 @@ private structure LinearFacts where
   suppliedCursor : Nat := 0
   suppliedPending : Array SuppliedRequest := #[]
 
+private structure IntrinsicEvidence where
+  linear : LinearFacts
+  connectedArithmetic : IO.Ref Bool
+
 private structure Context where
   facts : Array Expr
   extra : Expr → MetaM (Option Expr)
@@ -100,7 +104,7 @@ private structure Context where
   checkedRanges : Option CheckedRanges
   evaluation? : Option (Expr × Expr) := none
   comparisonSearch : ComparisonSearch := .full
-  intrinsicLinear? : Option LinearFacts := none
+  intrinsic? : Option IntrinsicEvidence := none
   active : ExprSet := {}
 
 private abbrev SearchM := ReaderT Context (StateRefT SearchState MetaM)
@@ -346,6 +350,19 @@ private def comparisonTerms (comparison : Expr) (seen : ExprSet := {})
 private def comparisonKeys (comparison : Expr) : MetaM (Array Expr) := do
   return (← comparisonTerms comparison (opaqueNonlinear := true)).map comparisonTermKey
 
+private def comparisonTargets (comparison : Expr) : MetaM (Array Expr) := do
+  let args := comparison.getAppArgs
+  let endpoints := #[args[args.size - 2]!, args[args.size - 1]!].filter (·.hasFVar)
+  let terms ← comparisonTerms comparison (opaqueNonlinear := true)
+  let mut targets := #[]
+  for term in endpoints ++ terms do
+    unless targets.contains term do targets := targets.push term
+  return targets
+
+private def hasLocalHead (term : Expr) : Bool :=
+  let head := term.getAppFn
+  head.isFVar || head.isProj
+
 -- Comparisons can establish a bound through intermediate terms. Follow shared
 -- terms without entering the arguments of opaque nonlinear expressions.
 private def focusedComparisons (goal : Expr) (proofs : Array Expr) :
@@ -475,22 +492,28 @@ private partial def tryIntrinsic (goal : Expr) (depth : Nat) (linear : LinearFac
     | none => pure 32
   let core ← readThe Core.Context
   let elapsed := (← IO.getNumHeartbeats) - core.initHeartbeats
-  let heartbeats := (core.maxHeartbeats - elapsed) / 8
-  if allowance == 0 || heartbeats == 0 then return none
+  let heartbeats := core.maxHeartbeats - elapsed
+  let structuralLimit := elapsed + heartbeats / 8
+  let arithmeticLimit := elapsed + heartbeats / 4
+  if allowance == 0 || structuralLimit == elapsed then return none
   let remaining ← IO.mkRef allowance
+  let connectedArithmetic ← IO.mkRef false
   let charge : MetaM Bool := do
+    -- Reserve the extra time for a selected comparison and its proof.
+    unless ← connectedArithmetic.get do
+      if (← IO.getNumHeartbeats) - core.initHeartbeats ≥ structuralLimit then return false
     let steps ← remaining.get
     if steps == 0 then return false
     remaining.set (steps - 1)
     context.charge
   let action : MetaM (Option Expr) :=
     ((proveStructural goal depth).run { context with
-      intrinsicLinear? := some linear
+      intrinsic? := some { linear, connectedArithmetic }
       facts := linear.proofs
       charge := charge
       remaining? := some remaining.get }).run' {}
   attempt goal <| tryCatchRuntimeEx
-    (withTheReader Core.Context (fun core => { core with maxHeartbeats := elapsed + heartbeats })
+    (withTheReader Core.Context (fun core => { core with maxHeartbeats := arithmeticLimit })
       (liftM (m := MetaM) action))
     fun exception => do
       if exception.isMaxRecDepth then return none
@@ -504,8 +527,8 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
   let goal ← instantiateMVars goal
   if goal.hasMVar || (← read).active.contains goal then return none
   withReader (fun context => { context with active := context.active.insert goal }) do
-    if let some linear := (← read).intrinsicLinear? then
-      let mut linear := { linear with arithmeticAt := 0 }
+    if let some intrinsic := (← read).intrinsic? then
+      let mut linear := { intrinsic.linear with arithmeticAt := 0 }
       let mut comparison? := none
       unless linear.proofs.isEmpty do
         if let some comparison ← realComparison? goal then
@@ -514,13 +537,24 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
           let (proof, focused) ← tryFocusedLinearFacts comparison linear
           if proof.isSome then return proof
           linear := focused
-      if let some proof ← attempt goal <| proveStructural goal depth then return some proof
-      if linear.families.isEmpty then return none
+      if linear.families.isEmpty then return ← attempt goal <| proveStructural goal depth
       let specializedComparison? ← match comparison? with
         | some comparison => pure (some comparison)
         | none => (← realComparison? goal).mapM (reduceComparisonCoordinates · spend)
-      let some comparison := specializedComparison? | return none
-      return (← specializeLocalComparisons comparison linear depth).1
+      let some comparison := specializedComparison?
+        | return ← attempt goal <| proveStructural goal depth
+      let targets ← comparisonTargets comparison
+      -- A whole affine inequality can follow from a pointwise guard even when
+      -- its first operand does not have the strict sign needed by a sign rule.
+      if targets.any (fun term => term.isApp && hasLocalHead term) then
+        let (proof, specialized) ← specializeLocalComparisons comparison targets linear depth
+        if proof.isSome then return proof
+        return ← attempt goal <| withReader
+          (fun context => { context with
+            intrinsic? := some { intrinsic with linear := specialized }
+            facts := specialized.proofs }) (proveStructural goal depth)
+      if let some proof ← attempt goal <| proveStructural goal depth then return some proof
+      return (← specializeLocalComparisons comparison targets linear depth).1
     let (facts, byType) ← availableFacts
     if let some proof := byType[goal]? then return some proof
     for fact in facts do
@@ -735,35 +769,52 @@ private partial def tryFocusedLinearFacts (goal : Expr) (linear : LinearFacts) :
   if linear.proofs.isEmpty then return (none, linear)
   let (exact, relevant) ← focusedComparisons goal linear.proofs
   if exact.isSome then return (exact, linear)
-  if relevant.size == linear.proofs.size then return ← tryLinearFacts goal linear
-  return (← tryLinearArithmetic goal relevant, linear)
+  let compare := if relevant.size == linear.proofs.size then tryLinearFacts goal linear
+    else do return (← tryLinearArithmetic goal relevant, linear)
+  if relevant.isEmpty then return (none, linear)
+  let some intrinsic := (← read).intrinsic? | return ← compare
+  let wasConnected ← intrinsic.connectedArithmetic.get
+  intrinsic.connectedArithmetic.set true
+  let result ← compare
+  if result.1.isNone then intrinsic.connectedArithmetic.set wasConnected
+  return result
 
 -- Specialize scoped bounds at typed terms of the goal, then try their connected
 -- comparisons before extending the search to other expressions.
-private partial def specializeLocalComparisons (goal : Expr) (linear : LinearFacts) (depth : Nat) :
-    SearchM (Option Expr × LinearFacts) := do
-  if linear.families.isEmpty then return (none, linear)
-  let args := goal.getAppArgs
-  let mut targets := #[args[args.size - 2]!, args[args.size - 1]!].filter (·.hasFVar)
-  for term in ← comparisonTerms goal (opaqueNonlinear := true) do
-    unless targets.contains term do targets := targets.push term
-  if targets.isEmpty then return (none, linear)
-  let specialized ← withComparisonSearch .direct do
-    let mut linear := linear
-    let mut targets := targets
-    for family in linear.families do
-      for template in family do
+private partial def specializeLocalComparisons (goal : Expr) (initialTargets : Array Expr)
+    (initial : LinearFacts) (depth : Nat) : SearchM (Option Expr × LinearFacts) := do
+  if initial.families.isEmpty then return (none, initial)
+  withComparisonSearch .direct do
+    let templates := initial.families.foldl (· ++ ·) #[]
+    let mut linear := initial
+    let mut targets := initialTargets
+    let mut scheduled : ExprSet := targets.foldl (·.insert ·) {}
+    let mut cursor := 0
+    let mut compared := 0
+    let mut nextBatch := 2
+    while let some target := targets[cursor]? do
+      cursor := cursor + 1
+      for template in templates do
+        if (← get).exhausted then break
         if let some comparison ← attemptProof none do
-            matchLinearFact targets (← template.openFact) linear.types depth then
+            matchLinearFact #[target] (← template.openFact) linear.types depth then
           linear ← linear.add comparison
-          -- An indexed term can select the next family without enumerating indices.
+          -- Follow newly discovered local terms through every family once.
           for endpoint in ← comparisonTerms (← inferType comparison) (opaqueNonlinear := true) do
-            let head := endpoint.getAppFn
-            if (head.isFVar || head.isProj) && !targets.contains endpoint then
+            if hasLocalHead endpoint && !scheduled.contains endpoint then
+              scheduled := scheduled.insert endpoint
               targets := targets.push endpoint
-    return linear
-  if specialized.proofs.size == linear.proofs.size then return (none, linear)
-  tryFocusedLinearFacts goal specialized
+      let count := linear.proofs.size - initial.proofs.size
+      -- A link can expose its own bound. Try the connected pool when the
+      -- queue drains, or in wider batches when additional targets keep arriving.
+      if compared < count && (cursor == targets.size || nextBatch ≤ count) then
+        let (proof, focused) ← tryFocusedLinearFacts goal linear
+        if proof.isSome then return (proof, focused)
+        linear := focused
+        compared := count
+        nextBatch := 2 * count
+      if (← get).exhausted then break
+    return (none, linear)
 
 -- A MapsTo obligation has already opened its evaluation point and domain hypothesis.
 -- Specialize checked ranges there and add each relevant comparison once.
@@ -890,7 +941,8 @@ private partial def prepareLinear (goal : Expr) (facts : Array Expr) (depth : Na
     earlySign && (!inEvaluationScope || !linear.proofs.isEmpty || !linear.families.isEmpty)
   if tryIntrinsicEarly then
     if let some proof ← tryIntrinsic goal depth linear then return (some proof, linear)
-  let (result, specialized) ← specializeLocalComparisons goal linear depth
+  let targets ← if linear.families.isEmpty then pure #[] else comparisonTargets goal
+  let (result, specialized) ← specializeLocalComparisons goal targets linear depth
   if result.isSome then return (result, specialized)
   let (result, prepared) ← proveLinearFacts goal specialized depth
   if result.isSome then return (result, prepared)
