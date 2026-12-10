@@ -1655,11 +1655,18 @@ def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[
         let limit := if context.maxHeartbeats == 0 then localLimit
           else min context.maxHeartbeats localLimit
         withTheReader Core.Context (fun context => { context with maxHeartbeats := limit }) do
+          -- Speculative passes have local limits but share the caller's authority.
+          let denied ← IO.mkRef false
+          let charge : MetaM Bool := do
+            if ← spend then return true
+            denied.set true
+            return false
           let (proof?, state) ← ((proveCore goal 0).run
-            { facts, indexFacts := facts, extra, charge := spend, remaining?, rules, ranges,
+            { facts, indexFacts := facts, extra, charge, remaining?, rules, ranges,
               checkedRanges }).run {}
           let some proof := proof? | return .error <|
-            if state.exhausted then .steps else if state.depthLimited then .depth else .unavailable
+            if state.exhausted || (← denied.get) then .steps
+            else if state.depthLimited then .depth else .unavailable
           let proof ← instantiateMVars proof
           unless (← Morew.Elab.Evidence.complete proof) &&
               (← isDefEq (← inferType proof) goal) do return .error .unavailable

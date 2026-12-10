@@ -819,11 +819,20 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 -- The shared-budget entry distinguishes failed proof search from resource limits.
 run_cmd Lean.Elab.Command.liftTermElabM do
   let goal ← MorewTest.Affine.elaborate (← `((0 : ℝ) < 0))
+  let structural ← MorewTest.Affine.elaborate (← `(fun x : ℝ => 2 < x ^ 2 + x))
   let before ← getMCtx
   let .error .steps ← Evidence.proveWithBudget goal (pure false)
     | throwError "shared evidence step refusal was not reported"
   let .error .unavailable ← Evidence.proveWithBudget goal (pure true)
     | throwError "unsupported evidence was reported as a resource failure"
+  lambdaTelescope structural fun _ goal => do
+    let remaining ← IO.mkRef (1 : Nat)
+    let charge : MetaM Bool := do
+      if (← remaining.get) == 0 then return false
+      remaining.set 0
+      return true
+    let .error .steps ← Evidence.proveWithBudget goal charge
+      | throwError "a speculative pass lost the caller's step refusal"
   let mut deep := Lean.mkConst ``True
   for _ in [:65] do
     deep ← mkArrow (mkConst ``Real) deep
