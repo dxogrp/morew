@@ -332,34 +332,40 @@ private def checked (prepare : MetaM Expr) (point body : Expr) (prove? : Prove)
     (chargeCoordinates : Nat → MetaM Bool) :
     MetaM (Except Expr.Error Application) :=
   State.withIsolatedMVars do
-    let saved ← saveState
-    let mut sourceCheck? : Option (Except Exception Unit) := none
-    try
+    let recoverable := fun (exception : Exception) => do
+      if exception.isInterrupt || exception.isMaxRecDepth || exception.isMaxHeartbeat then
+        throw exception
+    let failure := fun (reason : MessageData) => do
+      return .error { expression := body, reason := ← addMessageContext reason }
+    let prepared ← observing do
       let original ← prepare
-      let sourceCheck ← observing (checkSource body)
-      sourceCheck? := some sourceCheck
-      liftExcept sourceCheck
-      return .ok (← attempt original point body prove? false maxCoordinates reduceSource chargeCoordinates)
-    catch first =>
-      if first.isInterrupt || first.isMaxRecDepth || first.isMaxHeartbeat then throw first
-      saved.restore
-      setEnv saved.core.env
+      checkSource body
+      pure original
+    match prepared with
+    | .error exception =>
+      recoverable exception
+      failure exception.toMessageData
+    | .ok original =>
+      let run := fun coordinates =>
+        attempt original point body prove? coordinates maxCoordinates reduceSource chargeCoordinates
+      let saved ← saveState
       try
-        let original ← prepare
-        if let some sourceCheck := sourceCheck? then liftExcept sourceCheck
-        else checkSource body
-        return .ok (← attempt original point body prove? true maxCoordinates reduceSource chargeCoordinates)
-      catch second =>
-        if second.isInterrupt || second.isMaxRecDepth || second.isMaxHeartbeat then throw second
-        let first := first.toMessageData
-        let second := second.toMessageData
-        let reason :=
-          if isMissingPremise first then first
-          else if isMissingPremise second then second
-          else m!"{first}\n{second}"
-        return .error {
-          expression := body
-          reason := ← addMessageContext reason }
+        return .ok (← run false)
+      catch first =>
+        recoverable first
+        saved.restore
+        setEnv saved.core.env
+        try
+          return .ok (← run true)
+        catch second =>
+          recoverable second
+          let first := first.toMessageData
+          let second := second.toMessageData
+          let reason :=
+            if isMissingPremise first then first
+            else if isMissingPremise second then second
+            else m!"{first}\n{second}"
+          failure reason
 
 /-- Match a complete atom certificate, without registry fallback. Coordinate
 templates allocate at most `maxCoordinates` input holes. Source normalization uses
