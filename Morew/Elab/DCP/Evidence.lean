@@ -808,7 +808,7 @@ private partial def linearWithRanges (goal : Expr) (linear : LinearFacts)
   if !(← withinDepth depth) || !(← spend) then return none
   let connected ← focusedComparisons goal linear.proofs
   let sources := #[goal] ++ (← connected.mapM fun proof => do inferType proof)
-  let targets ← comparisonTargets sources
+  let anchors := (← comparisonTargets sources).map fun target => #[target]
   let caller ← getLCtx
   let environment ← getEnv
   let collected ← IO.mkRef linear
@@ -823,15 +823,21 @@ private partial def linearWithRanges (goal : Expr) (linear : LinearFacts)
         let mut retained ← collected.get
         let mut prepared := retained
         for template in templates do
-          let fact ← template.openFact
-          let proof? ← if template.arity == 0 then
-              completeLinearFact fact #[] prepared.byType depth
-            else matchLinearFact targets fact prepared.byType depth (some linear.indexInScope)
-          if let some proof := proof? then
+          for targets in (if template.arity == 0 then #[#[]] else anchors) do
+            if (← get).exhausted then break
+            -- Open the template independently at each original target.
+            let fact ← template.openFact
+            let proof? ← if template.arity == 0 then
+                completeLinearFact fact #[] prepared.byType depth
+              else matchLinearFact targets fact prepared.byType depth (some linear.indexInScope)
+            let some proof := proof? | continue
             unless (collectFVars {} proof).fvarIds.all caller.contains do continue
             prepared ← prepared.add proof
             if proof.getUsedConstants.all environment.contains then
               retained ← retained.add proof
+            if let some proof := prepared.byType[goal]? then
+              collected.set retained
+              return some proof
         let (result, checked) ← tryFocusedLinearFacts goal prepared
         collected.set (if retained.proofs == checked.proofs then checked else retained)
         return result)

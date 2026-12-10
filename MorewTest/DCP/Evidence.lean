@@ -550,6 +550,19 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     let range ← mkProjection parameters[2]! `down
     checkRangeEvidence goal (fun _ _ use => use range)
 
+-- One quantified range can supply bounds at both indices in an affine goal.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (x : Fin 2 → ℝ) (i j : Fin 2) (_ : PLift (∀ k, 1 ≤ x k)) => 0 < x i + x j))
+  lambdaTelescope statement fun parameters goal => do
+    let range ← mkProjection parameters[3]! `down
+    let calls ← IO.mkRef (0 : Nat)
+    checkRangeEvidence goal fun _ _ use => do
+      calls.modify (· + 1)
+      use range
+    unless (← calls.get) == 1 do
+      throwError "the quantified range provider was not called exactly once"
+
 -- A range can discharge the goal without another comparison, but cannot export
 -- a proof depending on a hypothesis introduced only inside its callback.
 run_cmd Lean.Elab.Command.liftTermElabM do
