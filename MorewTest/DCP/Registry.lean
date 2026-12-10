@@ -409,18 +409,24 @@ private def reconstructedCoordinateTotal : Atom Set.univ .affine
     (fun x : Fin 2 → CoordinateScalar => uniformCoordinateTotal (fun i _ => x ⟨i.val, i.isLt⟩)) :=
   repeatedCoordinateTotal
 
-section
-attribute [local morew_dcp] reconstructedCoordinateTotal
+private def castCoordinateTotal : Atom Set.univ .affine
+    (fun x : Fin 2 → CoordinateScalar => uniformCoordinateTotal (fun i _ => x (Fin.cast rfl i))) :=
+  repeatedCoordinateTotal
 
--- Whole-input capture uses the opened index after projection or reconstruction.
+section
+attribute [local morew_dcp] castCoordinateTotal
+
+-- Whole-input capture uses the opened index after projection, reconstruction, or casting.
 run_elab do
   let term ← `(fun x : Fin 2 → ℝ => uniformCoordinateTotal (fun i _ => x i + 1))
   let argument ← `(fun (x : Fin 2 → ℝ) (i : Fin 2) => x i + 1)
   checkMatch term argument ``aliasedCoordinateTotal
   checkMatch term argument ``projectedCoordinateTotal
   checkMatch term argument ``reconstructedCoordinateTotal
-  checkMatch (← `(fun x : Fin 2 → ℝ => uniformCoordinateTotal (fun _ j => x j + 1)))
-    argument ``reconstructedCoordinateTotal false
+  checkMatch term argument ``castCoordinateTotal
+  let wrongBinder ← `(fun x : Fin 2 → ℝ => uniformCoordinateTotal (fun _ j => x j + 1))
+  checkMatch wrongBinder argument ``reconstructedCoordinateTotal false
+  checkMatch wrongBinder argument ``castCoordinateTotal false
   let source ← elaborateUnchecked term
   MorewTest.DCP.Check.check source (← MorewTest.DCP.Check.univDomain source) .affine true
     (some { maxExpansionDepth := 0 })
