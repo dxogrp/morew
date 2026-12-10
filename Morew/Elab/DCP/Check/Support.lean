@@ -123,6 +123,20 @@ private meta def rangeFacts (ctx : Context) (sources : Array Expr)
   | .ok proof => return proof
   | .error error => throwError error.reason
 
+-- Direct range matching can compare unrelated functions at default transparency.
+private meta def directRange? (action : MetaM (Option Expr)) : MetaM (Option Expr) := do
+  let context ← readThe Core.Context
+  let elapsed := (← IO.getNumHeartbeats) - context.initHeartbeats
+  let allowance := (context.maxHeartbeats - elapsed) / 32
+  if allowance == 0 then return none
+  tryCatchRuntimeEx
+    (withTheReader Core.Context (fun context => { context with maxHeartbeats := elapsed + allowance }) action)
+    fun exception => do
+      if exception.isMaxRecDepth then return none
+      unless exception.isMaxHeartbeat do throw exception
+      Core.checkMaxHeartbeats "DCP direct range evidence"
+      return none
+
 /-- Search for evidence while preserving shared budget diagnostics. -/
 meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr := #[])
     (ranges : OutputRanges := none) : MetaM (Except Evidence.Failure Expr) := do
@@ -130,8 +144,11 @@ meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr := #[])
   let discover := fun sources prove use => do
     if let some proof ← ranges.prove use then return some proof
     rangeFacts ctx sources prove use
+  let direct := fun goal prove use => do
+    if let some proof ← rangeFacts ctx #[goal] prove use then return some proof
+    if ranges.isSome then directRange? (ranges.prove use) else pure none
   let result ← Evidence.proveWithBudget goal (charge ctx.session .evidence) facts
-    ctx.session.evidence.prove? (fun goal => discover #[goal]) (some discover)
+    ctx.session.evidence.prove? direct (some discover)
     (remaining? := some ctx.session.remaining)
   match result with
   | .ok proof => return .ok proof
@@ -258,9 +275,16 @@ meta def outputRanges (ctx : Context) (source : Expr) (app : Match.Application)
   let proveRange (fact : Expr) : MetaM Expr := do
     let sound ← mkProjection fact `sound
     let target ← mkProjection fact `target
-    mkAppOptM ``Set.MapsTo.comp
+    let proof ← mkAppOptM ``Set.MapsTo.comp
       #[none, none, none, some ctx.domain.domain, some app.domain, some target,
         some source, some app.function, some sound, some range]
+    -- Keep the application visible to comparison search and linear arithmetic.
+    let .forallE _ pointType _ _ ← whnf (← inferType source)
+      | throwError "expected a function when composing a DCP range"
+    let composed ← withLocalDeclD `point pointType fun point =>
+      mkLambdaFVars #[point] (app.function.beta #[source.beta #[point]])
+    let type ← mkAppM ``Set.MapsTo #[composed, ctx.domain.domain, target]
+    mkAppOptM ``id #[some type, some proof]
   return some {
     mayHaveFact := return (← entries).isSome
     first? := do
