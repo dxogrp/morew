@@ -7,6 +7,9 @@ module
 
 public import Morew.Conic.Power.Basic
 public import Morew.Rewrite.Basic
+public import Mathlib.Analysis.Convex.Function
+
+import Morew.Rewrite.Curvature
 
 /-!
 # Exact scalar-power representations
@@ -68,6 +71,37 @@ def weightedGeoMeanHypograph (α : ℝ) (hα : 0 < α ∧ α < 1) :
   Auxiliary := ℝ
   target x t u := 0 ≤ u ∧ t ≤ u ∧ (x.1.1, x.2.1, u) ∈ (Cone.power α hα).carrier
   source_iff_exists x t := le_weightedGeomMean_iff x.1.1 x.2.1 t α x.1.2 x.2.2 hα
+
+/-- For `0 < α < 1`, the weighted geometric mean of two nonnegative inputs is concave.
+The constraints in `weightedGeoMeanHypograph`, together with the domain
+conditions, define a convex set whose projection is the hypograph. -/
+theorem concaveOn_weightedGeoMean (α : ℝ) (hα : 0 < α ∧ α < 1) :
+    ConcaveOn ℝ (Set.Ici 0 ×ˢ Set.Ici 0) (fun x : ℝ × ℝ => x.1 ^ α * x.2 ^ (1 - α)) := by
+  let domain : Set (ℝ × ℝ) := Set.Ici 0 ×ˢ Set.Ici 0
+  let Lift := ((ℝ × ℝ) × ℝ) × ℝ
+  let lifted : Set Lift := {p | p.1.1 ∈ domain ∧ 0 ≤ p.2 ∧ p.1.2 ≤ p.2 ∧
+    (p.1.1.1, p.1.1.2, p.2) ∈ (Cone.power α hα).carrier}
+  apply Rewrite.concaveOn_of_lifted_hypograph (domain := domain) (lifted := lifted)
+  · intro x t
+    change (_ ∧ _) ↔ ∃ u : ℝ, x ∈ domain ∧ 0 ≤ u ∧ t ≤ u ∧
+      (x.1, x.2, u) ∈ (Cone.power α hα).carrier
+    by_cases hx : x ∈ domain
+    · simp only [hx, true_and]
+      exact (weightedGeoMeanHypograph α hα).source_iff_exists (⟨x.1, hx.1⟩, ⟨x.2, hx.2⟩) t
+    · simp only [hx, false_and, exists_false]
+  · let input : Lift →ᵃ[ℝ] (ℝ × ℝ) := AffineMap.fst.comp AffineMap.fst
+    let bound : Lift →ᵃ[ℝ] ℝ := AffineMap.snd.comp AffineMap.fst
+    let auxiliary : Lift →ᵃ[ℝ] ℝ := AffineMap.snd
+    let coneMap : Lift →ᵃ[ℝ] (ℝ × ℝ × ℝ) :=
+      (AffineMap.fst.comp input).prod ((AffineMap.snd.comp input).prod auxiliary)
+    have hDomain : Convex ℝ domain := (convex_Ici 0).prod (convex_Ici 0)
+    have hBound : Convex ℝ {p : Lift | p.1.2 ≤ p.2} := by
+      convert Convex.affine_preimage (auxiliary - bound) (convex_Ici 0) using 1
+      ext p
+      exact sub_nonneg.symm
+    exact (hDomain.affine_preimage input).inter
+      (((convex_Ici 0).affine_preimage auxiliary).inter
+        (hBound.inter ((Cone.power α hα).carrier.convex.affine_preimage coneMap)))
 
 /-- Weighted geometric mean with notation for both powers. -/
 def weightedGeoMeanNotationHypograph (α : ℝ) (hα : 0 < α ∧ α < 1) :
