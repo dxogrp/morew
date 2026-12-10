@@ -212,6 +212,13 @@ private meta def exactRange? (goal : Expr) (ranges : OutputRanges) : MetaM (Opti
       return .error ()
   return result.toOption
 
+private def domainEvidenceTag : Name := `morew.dcp.domainEvidence
+
+/-- Preserve a domain obligation when a later recognition path supplies a generic failure. -/
+meta def preferDomainEvidenceFailure (preferred other : Expr.Error) : Expr.Error :=
+  let hasObligation (error : Expr.Error) := error.reason.hasTag (· == domainEvidenceTag)
+  if hasObligation other && !hasObligation preferred then other else preferred
+
 private meta def mapsTo (ctx : Context) (source argument target : Expr)
     (ranges : OutputRanges := none) : CheckM Expr := do
   if target.isAppOf ``Set.univ then
@@ -228,8 +235,11 @@ private meta def mapsTo (ctx : Context) (source argument target : Expr)
       return proof
   match ← proveEvidence ctx goal (ranges := ranges) with
   | .ok proof => return proof
-  | .error .unavailable => reject argument m!"missing domain evidence: {goal}"
-  | .error failure => reject argument m!"{ctx.session.evidenceFailure failure} while proving {goal}"
+  | .error failure =>
+    let reason := match failure with
+      | .unavailable => m!"missing domain evidence: {goal}"
+      | failure => m!"{ctx.session.evidenceFailure failure} while proving {goal}"
+    reject argument (.tagged domainEvidenceTag reason)
 
 -- A different composition rule can bring new input ranges. Repeating the same
 -- goal without any such ranges cannot help within this fixed domain and scope.

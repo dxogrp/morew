@@ -42,6 +42,12 @@ private def minimum :=
 
 private def maximum := problem (x : ℝ) maximize x
 
+private def logarithmOfRoot := problem (x : ℝ) maximize Real.log (Real.sqrt x + 1)
+
+#guard_error_fragments ["objective", "missing domain evidence", "MapsTo", "Ici"] in
+assert_dcp_atomic%
+reformulation missingRootDomain : logarithmOfRoot := by dcp
+
 private def lower : CertifiedConstraint (fun x : ℝ => 0 ≤ x) :=
   ⟨Set.univ, convex_univ, .convexSet (by
     change Convex ℝ (Set.univ ∩ Set.Ici (0 : ℝ))

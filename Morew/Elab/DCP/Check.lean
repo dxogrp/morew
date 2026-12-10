@@ -79,7 +79,8 @@ where
               compose (ctx.withConstantInputs allowConstantInputs) point body required depth matched.application
             match candidate with
             | .ok result => return result
-            | .error error => failure? := some error
+            | .error error =>
+              failure? := some (preferDomainEvidenceFailure error (failure?.getD error))
         -- Field selection retains the explicitly chosen atom through charged container unfolding.
         let head := body.getAppFn
         if head.isConstOf ``Morew.Problem.objective || head.isConstOf ``Morew.Problem.feasible ||
@@ -120,7 +121,7 @@ where
           match candidate with
           | .ok result => return result
           | .error error =>
-            if phaseFailure?.isNone then phaseFailure? := some error
+            phaseFailure? := some (preferDomainEvidenceFailure (phaseFailure?.getD error) error)
             if !allowConstantInputs && (← ctx.constantMarker) != marker then
               deferred := deferred.push { entry, matched? := matched.toOption }
         if retryNative then
@@ -128,10 +129,11 @@ where
           match ← attempt ctx body (arithmetic phaseCtx point body required depth) with
           | .ok result => return result
           | .error error =>
-            if phaseFailure?.isNone then phaseFailure? := some error
+            phaseFailure? := some (preferDomainEvidenceFailure (phaseFailure?.getD error) error)
           retryNative := (← ctx.constantMarker) != marker
         pending := deferred
-        if phaseFailure?.isSome then failure? := phaseFailure?
+        if let some error := phaseFailure? then
+          failure? := some (preferDomainEvidenceFailure error (failure?.getD error))
       if let some result ← expand none then return result
       -- Nested helpers in native affine operations become available only after ordinary DCP rules.
       -- Earlier affine shortcuts remain non-expanding so failed nonlinear alternatives consume no helpers.
@@ -144,7 +146,7 @@ where
             #[certificate, ctx.domain.convexity]
           return { derivation := ← finish ctx point original certificate required }
         | .error error =>
-          failure? := some error
+          failure? := some (preferDomainEvidenceFailure error (failure?.getD error))
       if let some error := failure? then throwThe Expr.Error error
       reject body "no applicable registered atom or arithmetic rule"
 
@@ -209,15 +211,19 @@ where
       return {
         derivation := ← finish ctx point body certificate required
         ranges := ← outputRanges ctx source app range : Result }
-    if let .ok result := direct then return result
-    -- A supported monotone direction already admits affine children. Try it
-    -- first so a chain of nonlinear atoms is not probed for affineness at every node.
-    match ← attempt ctx body (composeMonotone ctx point body source required depth app domainProof) with
+    match direct with
     | .ok result => return result
-    | .error error =>
-      if let .ok result ← attempt ctx body (composeArguments (constantInputs := false)) then
-        return result
-      throwThe Expr.Error error
+    | .error directError =>
+      -- A supported monotone direction already admits affine children. Trying
+      -- it first avoids repeated affine probes in a chain of nonlinear atoms.
+      match ← attempt ctx body (composeMonotone ctx point body source required depth app domainProof) with
+      | .ok result => return result
+      | .error error =>
+        match ← attempt ctx body (composeArguments (constantInputs := false)) with
+        | .ok result => return result
+        | .error affineError =>
+          throwThe Expr.Error
+            (preferDomainEvidenceFailure (preferDomainEvidenceFailure error directError) affineError)
 
   composeMonotone (ctx : Check.Context) (point body source : Expr) (required : Curvature)
       (depth : Nat) (app : Match.Application) (domainProof : OutputRanges → CheckM Expr) :
