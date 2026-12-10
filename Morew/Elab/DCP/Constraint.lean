@@ -196,29 +196,27 @@ private def interval? (session : AnalysisSession) (point body : Expr) : MetaM (O
   let right ← compare (name == ``Set.Ico || name == ``Set.Ioo) value values[3]!
   return some (mkApp2 (mkConst ``And) left right)
 
--- Expose real numerals so pointwise bounds can provide arithmetic evidence.
--- In nested guards the numeral may already be applied to an outer coordinate.
-private def pointwiseCoordinate (value index target : Expr) : MetaM Expr := do
-  let coordinate := mkApp value index
-  let value := value.consumeMData
-  let numeral? ← if value.isAppOf ``Zero.zero then pure (some 0)
-    else if value.isAppOf ``OfNat.ofNat then
-      match value.getAppArgs[1]? with
-      | some numeral => getNatValue? numeral
-      | none => pure none
-    else pure none
-  if let some numeral := numeral? then
-    if ← isDefEq target q(ℝ) then
-      let ⟨canonical, _⟩ ← Mathlib.Meta.NormNum.mkOfNat (u := .zero)
-        q(ℝ) q(inferInstance) (mkRawNatLit numeral)
-      if ← isDefEq coordinate canonical then return canonical
-  return coordinate
+-- Expose scalar arithmetic under the coordinate applications introduced by pointwise guards.
+private def pointwiseCoordinates (lhs rhs index target : Expr) : MetaM (Expr × Expr) := do
+  let left := mkApp lhs index
+  let right := mkApp rhs index
+  unless ← isDefEq target q(ℝ) do return (left, right)
+  let mut theorems : SimpTheorems := {}
+  for name in #[``Pi.zero_apply, ``Pi.one_apply, ``Pi.ofNat_apply, ``Pi.natCast_apply, ``Pi.intCast_apply,
+      ``Pi.neg_apply, ``Pi.inv_apply, ``Pi.add_apply, ``Pi.sub_apply, ``Pi.mul_apply, ``Pi.div_apply,
+      ``Pi.pow_apply, ``Pi.smul_apply, ``Pi.smul_apply'] do
+    theorems ← theorems.addConst name
+  let context ← Simp.mkContext (config := { zeta := false }) (simpTheorems := #[theorems])
+  let expose (coordinate : Expr) : MetaM Expr := do
+    let (scalar, _) ← dsimp coordinate context
+    if ← isDefEq coordinate scalar then return scalar
+    return coordinate
+  return (← expose left, ← expose right)
 
 private def expandPointwise (body : Expr) (relation : Relation)
     (lhs rhs index target : Expr) : MetaM (Expr × Expr) :=
   withLocalDeclD `i index fun i => do
-    let left ← pointwiseCoordinate lhs i target
-    let right ← pointwiseCoordinate rhs i target
+    let (left, right) ← pointwiseCoordinates lhs rhs i target
     let term ← match relation with
       | .eq => mkEq left right
       | .le | .ge => do

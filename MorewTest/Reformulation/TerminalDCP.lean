@@ -301,6 +301,21 @@ example : (certifiedVectorEntropy.dcpForm n).data.toProblem = vectorEntropy n :=
 example : ConcaveOn (β := ℝ) ℝ {x | (vectorEntropy n).feasible x} (vectorEntropy n).objective :=
   (certifiedVectorEntropy.dcpForm n).obj_concaveOn_feasible rfl
 
+def entropyUpperBound :=
+  problem (x : Fin n → ℝ)
+    maximize ∑ i, Fn.entr (-(x i))
+    subject to
+      upper : x ≤ -(1 / 2)
+
+reformulation certifiedEntropyUpperBound : (entropyUpperBound n) := by dcp
+
+example : (certifiedEntropyUpperBound.dcpForm n).data.toProblem = entropyUpperBound n :=
+  (certifiedEntropyUpperBound.dcpForm n).represents
+
+example : ConcaveOn (β := ℝ) ℝ {x | (entropyUpperBound n).feasible x}
+    (entropyUpperBound n).objective :=
+  (certifiedEntropyUpperBound.dcpForm n).obj_concaveOn_feasible rfl
+
 end
 
 end
