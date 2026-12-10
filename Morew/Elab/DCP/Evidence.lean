@@ -580,6 +580,10 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
       if simplified.expr != goal then
         let some proof ← proveCore simplified.expr (depth + 1) | return none
         return some (← simplified.mkEqMPR proof)
+    if matrix.isAppOfArity ``Matrix.diagonal 5 then
+      let args := matrix.getAppArgs
+      if let some proof ← rule goal ``posSemidefDiagonal #[args[2]!, args[4]!] depth then
+        return some proof
     if let some proof ← rule goal ``posSemidefZero #[] depth then return some proof
     return ← rule goal ``posSemidefEmpty #[matrix] depth
   if goal.isAppOf ``Membership.mem then

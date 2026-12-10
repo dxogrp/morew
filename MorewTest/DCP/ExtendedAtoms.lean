@@ -130,6 +130,10 @@ run_elab do
   checkNative (← `(fun (n : ℕ) (Q : Matrix (Fin n) (Fin n) ℝ) (_hQ : Q.PosSemidef)
     (x : Fin n → ℝ) => x ⬝ᵥ ((-Q) *ᵥ x))) .concave 3
   assertDCP (← `(fun (n : ℕ) (x : Fin n → ℝ) => Fn.quadForm x 0)) .convex 1
+  checkNative (← `(fun x : Fin 3 → ℝ => Fn.quadForm x (Matrix.diagonal ![1, 0, 3]))) .convex
+  checkNative (← `(fun x : Fin 3 → ℝ => Fn.quadForm x (-Matrix.diagonal ![1, 0, 3]))) .concave
+  checkNative (← `(fun (n : ℕ) (d : Fin n → ℝ) (_h : ∀ i, 0 ≤ d i)
+    (x : Fin n → ℝ) => Fn.quadForm x (Matrix.diagonal d))) .convex 3
   assertDCP (← `(fun (Q : Matrix (Fin 0) (Fin 0) ℝ) (x : Fin 0 → ℝ) =>
     Fn.quadForm x Q)) .concave 1
   assertRejected (← `(fun (Q : Matrix (Fin 2) (Fin 2) ℝ) (x : Fin 2 → ℝ) =>

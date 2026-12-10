@@ -11,6 +11,8 @@ public import Mathlib.Analysis.SpecialFunctions.Log.Basic
 public import Mathlib.Data.Fin.VecNotation
 public import Mathlib.LinearAlgebra.Matrix.PosDef
 
+import Mathlib.Algebra.Order.Star.Real
+
 /-! Elementary sign rules with fixed real operations for DCP evidence search. -/
 
 public section
@@ -141,6 +143,11 @@ theorem vecConsProperty {α : Type*} {n : ℕ} (p : α → Prop) (a : α) (v : F
     (head : p a) (tail : ∀ i, p (v i)) (i : Fin (n + 1)) :
     p (Matrix.vecCons a v i) :=
   Fin.cases head (fun j => (Matrix.cons_val_succ a v j).symm ▸ tail j) i
+
+/-- A real diagonal matrix is positive semidefinite when its entries are nonnegative. -/
+theorem posSemidefDiagonal {ι : Type*} (eq : DecidableEq ι) (d : ι → ℝ)
+    (h : ∀ i, 0 ≤ d i) : (@Matrix.diagonal ι ℝ eq _ d).PosSemidef :=
+  @Matrix.PosSemidef.diagonal ι ℝ _ _ _ _ eq d h
 
 /-- The zero coefficient matrix is positive semidefinite in every dimension. -/
 theorem posSemidefZero {n : Nat} : (0 : Matrix (Fin n) (Fin n) ℝ).PosSemidef :=
