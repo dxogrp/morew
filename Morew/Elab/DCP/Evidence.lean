@@ -33,8 +33,8 @@ abbrev RuleProvider := (goal : Expr) → (prove : Expr → MetaM (Option Expr)) 
   (useFact : Expr → MetaM (Option Expr)) → MetaM (Option Expr)
 
 /-- Supply proved ranges of expressions occurring in the requested sources.
-Premises use the current search. A comparison can be combined with other
-ranges when its proof belongs to the caller's scope. -/
+Premises use the current search. To combine comparisons across calls to `useFact`,
+their proofs must use only the caller's local variables and declarations. -/
 abbrev RangeProvider := (sources : Array Expr) → (prove : Expr → MetaM (Option Expr)) →
   (useFact : Expr → MetaM (Option Expr)) → MetaM (Option Expr)
 
@@ -248,16 +248,6 @@ private def comparisonEndpoints (comparison : Expr) : Array Expr :=
   let args := comparison.getAppArgs
   #[args[args.size - 2]!, args[args.size - 1]!]
 
-private def LinearFacts.targets (facts : LinearFacts) (goal : Expr) : MetaM (Array Expr) := do
-  let mut seen : ExprSet := {}
-  let mut targets := #[]
-  for comparison in #[goal] ++ (← facts.proofs.mapM inferType) do
-    for endpoint in comparisonEndpoints comparison do
-      unless !endpoint.hasFVar || seen.contains endpoint do
-        seen := seen.insert endpoint
-        targets := targets.push endpoint
-  return targets
-
 -- Relevant source indices and indices already in scope may instantiate quantified
 -- evidence. Arbitrary real expressions are never enumerated as quantified arguments.
 private def linearArguments (sources : Array Expr) : SearchM (Array Expr) := do
@@ -330,12 +320,16 @@ private def comparisonTerms (comparison : Expr) (seen : ExprSet := {})
     terms := terms.push term
   return terms
 
-private def comparisonTargets (comparison : Expr) : MetaM (Array Expr) := do
-  let endpoints := (comparisonEndpoints comparison).filter (·.hasFVar)
-  let terms ← comparisonTerms comparison (opaqueNonlinear := true)
+private def comparisonTargets (comparisons : Array Expr) : MetaM (Array Expr) := do
+  let mut seen : ExprSet := {}
   let mut targets := #[]
-  for term in endpoints ++ terms do
-    unless targets.contains term do targets := targets.push term
+  for comparison in comparisons do
+    let endpoints := (comparisonEndpoints comparison).filter (·.hasFVar)
+    let terms ← comparisonTerms comparison (opaqueNonlinear := true)
+    for term in endpoints ++ terms do
+      unless seen.contains term do
+        seen := seen.insert term
+        targets := targets.push term
   return targets
 
 private def hasLocalHead (term : Expr) : Bool :=
@@ -658,7 +652,7 @@ private partial def proveIntrinsicPremise (goal : Expr) (depth : Nat)
     if let some proof ← structural then return some proof
     let some (_, specialized) := matched | return none
     return (← tryFocusedLinearFacts comparison specialized (checkThresholds := false)).1
-  let targets ← comparisonTargets comparison
+  let targets ← comparisonTargets #[comparison]
   -- Try known bounds at these indices before decomposing the expression.
   if targets.any (fun term => term.isApp && hasLocalHead term) then
     let (proof, specialized) ← specializeLocalComparisons comparison targets linear depth
@@ -761,15 +755,16 @@ private partial def specializeLinearFamily (templates : Array LinearTemplate)
       return some proof
   return none
 
--- Consume the offered ranges in one traversal. Proofs may use auxiliary declarations
--- introduced by the callback, provided their free variables belong to the caller.
+-- Consume the offered ranges in one traversal. A comparison can prove the goal
+-- while its auxiliary declarations are available. Retained comparisons stay in
+-- the caller's environment and local context.
 private partial def linearWithRanges (goal : Expr) (linear : LinearFacts)
     (depth : Nat) : SearchM (Option Expr) := do
   let some ranges := (← read).ranges | return none
   if !(← withinDepth depth) || !(← spend) then return none
   let connected ← focusedComparisons goal linear.proofs
   let sources := #[goal] ++ (← connected.mapM fun proof => do inferType proof)
-  let targets ← linear.targets goal
+  let targets ← comparisonTargets sources
   let caller ← getLCtx
   let environment ← getEnv
   let collected ← IO.mkRef linear
@@ -1094,7 +1089,7 @@ private partial def localLinearFacts (goal originalGoal : Expr) (facts : Array E
 private partial def groundLinearFacts (goal : Expr) (initial : LinearFacts) (depth : Nat) :
     SearchM (Option Expr × LinearFacts) := do
   if initial.families.isEmpty then return (none, initial)
-  let targets ← comparisonTargets goal
+  let targets ← comparisonTargets #[goal]
   let (result, scopedFacts) ← specializeLocalComparisons goal targets initial depth
   if result.isSome then return (result, scopedFacts)
   let arguments ← linearArguments (initial.localValues ++ initial.indexSources)

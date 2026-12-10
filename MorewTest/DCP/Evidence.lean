@@ -536,6 +536,14 @@ run_cmd Lean.Elab.Command.liftTermElabM do
       mkLambdaFVars #[i] proof
     checkRangeEvidence goal (fun _ _ use => use range) (maxSteps := 512)
 
+-- A quantified range can specialize at an index in an affine operand.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (x : Fin 2 → ℝ) (i : Fin 2) (_ : PLift (∀ j, 1 ≤ x j)) => 0 < x i + 1))
+  lambdaTelescope statement fun parameters goal => do
+    let range ← mkProjection parameters[2]! `down
+    checkRangeEvidence goal (fun _ _ use => use range)
+
 -- A range can discharge the goal without another comparison, but cannot export
 -- a proof depending on a hypothesis introduced only inside its callback.
 run_cmd Lean.Elab.Command.liftTermElabM do
