@@ -337,20 +337,32 @@ private def comparisonWidth (goal : Expr) (proofs : Array Expr) : MetaM Nat := d
   return width
 
 -- A sum's membership proof can determine an index absent from its summand.
-private def completeRangeArguments (parameters facts : Array Expr) :
+private partial def completeRangeArguments (parameters facts : Array Expr) :
     SearchM (Option (Array Expr)) := do
-  for parameter in parameters do
-    let parameter ← instantiateMVars parameter
-    unless parameter.isMVar do continue
-    let type ← inferType parameter
-    unless ← isProp type do continue
-    for fact in facts do
-      unless ← spend do return none
-      if ← liftM (m := MetaM) (commitWhen (withReducible (isDefEq type (← inferType fact)))) then
-        parameter.mvarId!.assign fact
-        break
   let arguments ← parameters.mapM instantiateMVars
-  return if arguments.any (·.hasMVar) then none else some arguments
+  unless arguments.any (·.hasMVar) do return some arguments
+  let pending := arguments.filter (·.isMVar)
+  let some first := pending[0]? | return none
+  let premise? ← pending.findM? fun parameter => do isProp (← inferType parameter)
+  let parameter := premise?.getD first
+  let type ← inferType parameter
+  let candidates ← if premise?.isSome then pure facts else do
+    -- A uniform coordinate can omit its index without a matching membership premise.
+    let mut locals := #[]
+    for declaration in ← getLCtx do
+      unless declaration.isImplementationDetail do
+        locals := locals.push declaration.toExpr
+    pure locals.reverse
+  -- Later premises can depend on this choice. Keep it only if it leads to a
+  -- complete specialization.
+  for candidate in candidates do
+    unless ← spend do return none
+    let completed ← controlAt MetaM fun run => withoutModifyingState <| run do
+      unless ← withReducible (isDefEq type (← inferType candidate)) do return none
+      parameter.mvarId!.assign candidate
+      completeRangeArguments parameters facts
+    if completed.isSome then return completed
+  return none
 
 -- Match a closed range family at the current decision point. Candidate indices
 -- come from occurrences of this function in the goal and its local premises.
@@ -374,6 +386,7 @@ private def checkedSpecializations (goal function point pointType : Expr) (facts
     let mut pending := [goal]
     let mut seen : ExprSet := {}
     let mut result := #[]
+    let facts := facts.reverse
     while let term :: rest := pending do
       pending := rest
       if term.hasLooseBVars || seen.contains term then continue

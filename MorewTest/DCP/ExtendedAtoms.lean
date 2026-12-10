@@ -56,6 +56,13 @@ run_elab do
   assertRejected (← `(fun (n : ℕ) (x : Fin n → ℝ) =>
     (∑ i, (Real.cosh (x i) - 2)) ^ 2)) .convex 1
 
+-- The live memberships of nested sums can determine indices absent from the summand.
+run_elab do
+  checkNative (← `(fun (s : Finset ℕ) (t : ℕ → Finset ℕ) (a : ℕ) (_ha : a ∈ s) (x : ℝ) =>
+    (∑ i ∈ s, ∑ _j ∈ t i, (Real.cosh x + Real.cosh (x + 1) - 2)) ^ 2)) .convex 4
+  checkNative (← `(fun (s : Finset ℕ) (t : ℕ → Finset ℕ) (a : ℕ) (_ha : a ∈ s) (x : ℝ) =>
+    (∑ i ∈ s, ∑ _k ∈ s, ∑ _j ∈ t i, (Real.cosh x + Real.cosh (x + 1) - 2)) ^ 2)) .convex 4
+
 run_elab do
   assertDCP (← `(fun x : Fin 2 → ℝ => Fn.logSumExp x)) .convex
   assertDCP (← `(fun (n : ℕ) (_hn : 0 < n) (x : Fin n → ℝ) =>

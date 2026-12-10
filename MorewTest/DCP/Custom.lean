@@ -433,7 +433,9 @@ run_elab do
       ← `(fun (n : Nat) (x : Fin n → ℝ) => (uniformSum (fun i => rise (x i))) ^ 2),
       ← `(fun (n : Nat) (x : Fin n → ℝ) => uniformSum (fun i =>
         Real.cosh (x i) + Real.cosh (x i + 1) + Real.cosh (x i + 2) +
-          Real.cosh (x i + 3) - 4))] do
+          Real.cosh (x i + 3) - 4)),
+      ← `(fun (n : Nat) (x : ℝ) => uniformSum (n := n) (fun _i =>
+        Real.cosh x + Real.cosh (x + 1) + Real.cosh (x + 2) + Real.cosh (x + 3) - 4))] do
     let family ← MorewTest.Affine.elaborate term
     lambdaBoundedTelescope family 1 fun _ source => do
       check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
