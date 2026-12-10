@@ -806,18 +806,20 @@ private partial def tryFocusedLinearFacts (goal : Expr) (linear : LinearFacts)
     if let some proof ← tryClosedThreshold goal linear then return (some proof, linear)
   let relevant ← focusedComparisons goal linear.proofs
   if relevant.isEmpty || relevant == linear.focusedArithmetic then return (none, linear)
-  -- An isolated threshold is handled above. A comparison between two variable
-  -- terms can also transport an affine offset when both terms occur in the goal.
+  -- An isolated bound on the same term is handled above. Use arithmetic when
+  -- a bound constrains the variable terms of an affine endpoint in the goal.
   if structural && relevant.size == 1 then
     let comparison ← inferType relevant[0]!
     let hasArithmetic := fun comparison =>
       (comparisonEndpoints comparison).any (fun term => (arithmeticApplication? term).isSome)
     unless comparison.isAppOf ``Eq || hasArithmetic comparison do
-      unless hasArithmetic goal do return (none, linear)
+      let some order ← signSearchOrder goal | return (none, linear)
+      unless #[order.left, order.right].any
+          (fun term => term.hasFVar && (arithmeticApplication? term).isSome) do
+        return (none, linear)
       let terms ← comparisonTerms comparison (opaqueNonlinear := true)
-      unless terms.size == 2 do return (none, linear)
       let goalTerms := (← comparisonTerms goal (opaqueNonlinear := true)).map comparisonTermKey
-      unless terms.all (fun term => goalTerms.contains (comparisonTermKey term)) do
+      unless !terms.isEmpty && terms.all (fun term => goalTerms.contains (comparisonTermKey term)) do
         return (none, linear)
   let compare : SearchM (Option Expr × LinearFacts) := do
     unless ← spend do return (none, linear)

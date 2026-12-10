@@ -468,6 +468,18 @@ reformulation certifiedShiftedRootWithAffineBounds : shiftedRootWithAffineBounds
 example : certifiedShiftedRootWithAffineBounds.dcpForm.data.toProblem = shiftedRootWithAffineBounds :=
   certifiedShiftedRootWithAffineBounds.dcpForm.represents
 
+def shiftedRootWithScaledBound :=
+  problem (x w : ℝ)
+    maximize Real.log (Real.sqrt (2 * x - 1) + w - 2)
+    subject to
+      lower : 1 ≤ x
+      margin : 2 ≤ w
+
+reformulation certifiedShiftedRootWithScaledBound : shiftedRootWithScaledBound := by dcp
+
+example : certifiedShiftedRootWithScaledBound.dcpForm.data.toProblem = shiftedRootWithScaledBound :=
+  certifiedShiftedRootWithScaledBound.dcpForm.represents
+
 def shiftedRootWithAffineBridge :=
   problem (x y w : ℝ)
     maximize Real.log (Real.sqrt (y + 1 - (x + 1 / 2)) + w - 2)
