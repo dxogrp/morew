@@ -514,13 +514,6 @@ private partial def proveLiteralEntries (predicate vector : Expr)
     #[some args[0]!, some args[1]!, some predicate, some args[2]!, some args[3]!,
       some head, some tail])
 
--- Matrix literal notation wraps the rows with Matrix.of.
-private def matrixOfLookup? (value : Expr) : Option Expr := do
-  guard (value.isAppOf ``DFunLike.coe)
-  let args := value.getAppArgs
-  guard (args.size ≥ 7 && args[4]!.isAppOfArity ``Matrix.of 3)
-  return mkAppN args[5]! (args.extract 6 args.size)
-
 -- Subsequent indices, as in a matrix lookup, are handled in each selected row.
 private partial def proveLiteralSign (sign : Sign) (value : Expr) : SearchM (Option Expr) := do
   let value ← Expr.reduceStructure value

@@ -24,9 +24,11 @@ def klProjection (q : Fin 4 → ℝ) :=
       nonnegative : 0 ≤ x
       mass : ∑ i, x i = 1
 
-reformulation certifiedLiteralKlProjection : (klProjection ![1, 2, 3, 4]) := by dcp
+abbrev klReference : Fin 4 → ℝ := ![1, 2, 3, 4]
 
-example : certifiedLiteralKlProjection.dcpForm.data.toProblem = klProjection ![1, 2, 3, 4] :=
+reformulation certifiedLiteralKlProjection : (klProjection klReference) := by dcp
+
+example : certifiedLiteralKlProjection.dcpForm.data.toProblem = klProjection klReference :=
   certifiedLiteralKlProjection.dcpForm.represents
 
 def klTransport (q : Matrix (Fin 2) (Fin 3) ℝ) :=

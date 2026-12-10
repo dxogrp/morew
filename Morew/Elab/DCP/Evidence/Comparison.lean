@@ -142,6 +142,13 @@ def signView? (goal : Expr) : MetaM (Option (Sign × Expr)) := do
     if ← isDefEq goal (signGoal sign args[2]!) then return some (sign, args[2]!)
   return none
 
+/-- Expose the vector lookup wrapped by matrix literal notation. -/
+def matrixOfLookup? (value : Expr) : Option Expr := do
+  guard (value.isAppOf ``DFunLike.coe)
+  let args := value.getAppArgs
+  guard (args.size ≥ 7 && args[4]!.isAppOfArity ``Matrix.of 3)
+  return mkAppN args[5]! (args.extract 6 args.size)
+
 /-- Reduce a literal coordinate of an explicitly constructed vector, preserving
 named mathematical operations in the selected coordinate. Symbolic indices and
 arbitrary vector functions remain unchanged. -/
@@ -290,14 +297,16 @@ private def realScalarProduct (term : Expr) : MetaM Expr := do
     if ← isDefEq term product then return product
     return term
 
--- Only expose aliases that lead to an arithmetic expression or a scalar leaf.
+-- Only expose aliases that lead to arithmetic, scalar leaves, or vector lookups.
 -- Native operations and class projections retain their original applications.
 private def exposeOperandAlias [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
     (env : Environment) (original : Expr) (charge : m Bool) : m Expr := do
   let mut term := original
   repeat
     if (scalarOperands? term).isSome || term.isFVar || term.isProj ||
-        term.isAppOfArity ``OfNat.ofNat 3 || isNumeralCast term then
+        term.isAppOfArity ``OfNat.ofNat 3 || isNumeralCast term ||
+        term.isAppOf ``Matrix.vecCons || term.isAppOf ``Matrix.vecEmpty ||
+        (matrixOfLookup? term).isSome then
       return term
     let some name := term.getAppFn.constName? | return original
     unless getReducibilityStatusCore env name == .reducible do return original
