@@ -7,6 +7,8 @@ module
 
 import Morew.DCP.Basic
 import Morew.DCP.Rules
+import Morew.Rewrite.Basic
+import Morew.Rewrite.Curvature
 
 /-! Semantic regressions for DCP arithmetic, constraint rules, and existing evidence. -/
 
@@ -254,6 +256,25 @@ private theorem negativeSquareNotConvex :
 example : ¬ Nonempty (Derivation Set.univ .convex (fun x : ℝ => -(x ^ 2))) := by
   rintro ⟨derivation⟩
   exact negativeSquareNotConvex derivation.sound
+
+private def negativeSquareEpigraph : EpigraphRepr (fun x : ℝ => -(x ^ 2)) where
+  Auxiliary := ℝ
+  target x t u := u = 0 ∧ -(x ^ 2) ≤ t
+  source_iff_exists _ _ := ⟨fun h => ⟨0, rfl, h⟩, fun ⟨_, _, h⟩ => h⟩
+
+-- An exact epigraph representation can define a nonconvex set.
+example :
+    ¬ Convex ℝ {p : (ℝ × ℝ) × ℝ | negativeSquareEpigraph.target p.1.1 p.1.2 p.2} := by
+  intro hLifted
+  apply negativeSquareNotConvex
+  refine Rewrite.convexOn_of_lifted_epigraph ?_ hLifted
+  intro x t
+  constructor
+  · intro hx
+    obtain ⟨a, ha⟩ := (negativeSquareEpigraph.source_iff_exists x t).mp hx.2
+    exact ⟨a, ha⟩
+  · rintro ⟨a, ha⟩
+    exact ⟨Set.mem_univ x, (negativeSquareEpigraph.source_iff_exists x t).mpr ⟨a, ha⟩⟩
 
 private theorem squareEqualityNotConvex : ¬ Convex ℝ {x : ℝ | x ^ 2 = 1} := by
   intro h

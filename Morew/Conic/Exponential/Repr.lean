@@ -8,6 +8,8 @@ module
 public import Morew.Conic.Exponential
 public import Morew.Rewrite.Sum
 
+import Morew.Rewrite.Curvature
+
 /-!
 # Exact exponential-cone representations
 
@@ -44,6 +46,36 @@ def logSumExpEpigraph {n : Nat} (hn : 0 < n) :
 def logSumExpNativeEpigraph {n : Nat} (hn : 0 < n) :
     EpigraphRepr (fun v : Fin n → ℝ => Real.log (∑ i, Real.exp (v i))) :=
   logSumExpEpigraph hn
+
+/-- For `0 < n`, log-sum-exp is convex on the space of real vectors of length `n`.
+The exponential cone constraints and auxiliary sum bound define a convex set
+that projects onto the epigraph. -/
+theorem convexOn_logSumExp {n : Nat} (hn : 0 < n) :
+    ConvexOn ℝ Set.univ (Fn.logSumExp (n := n)) := by
+  let Lifted := ((Fin n → ℝ) × ℝ) × (Fin n → ℝ)
+  refine Rewrite.convexOn_of_lifted_epigraph
+    (lifted := {p : Lifted | (logSumExpEpigraph hn).target p.1.1 p.1.2 p.2}) ?_ ?_
+  · intro v t
+    change (v ∈ Set.univ ∧ Fn.logSumExp v ≤ t) ↔
+      ∃ u, (logSumExpEpigraph hn).target v t u
+    simpa only [Set.mem_univ, true_and] using (logSumExpEpigraph hn).source_iff_exists v t
+  · let input : Lifted →ᵃ[ℝ] (Fin n → ℝ) := AffineMap.fst.comp AffineMap.fst
+    let bound : Lifted →ᵃ[ℝ] ℝ := AffineMap.snd.comp AffineMap.fst
+    let auxiliary : Lifted →ᵃ[ℝ] (Fin n → ℝ) := AffineMap.snd
+    let row (i : Fin n) : Lifted →ᵃ[ℝ] (ℝ × ℝ × ℝ) :=
+      ((AffineMap.proj i).comp input - bound).prod
+        ((AffineMap.const ℝ Lifted 1).prod ((AffineMap.proj i).comp auxiliary))
+    let auxiliarySum : Lifted →ₗ[ℝ] ℝ :=
+      ∑ i : Fin n, (LinearMap.proj i).comp (LinearMap.snd ℝ _ _)
+    have sumAuxiliary (p : Lifted) : auxiliarySum p = ∑ i, p.2 i := by
+      dsimp only [auxiliarySum]
+      rw [LinearMap.sum_apply]
+      rfl
+    change Convex ℝ {p : Lifted | (∀ i, row i p ∈ EXP) ∧ (∑ i, p.2 i) ≤ 1}
+    rw [Set.ofPred_and, ← Set.iInter_ofPred]
+    refine (convex_iInter fun i => ?_).inter ?_
+    · exact Cone.exponential.carrier.convex.affine_preimage (row i)
+    · simpa only [sumAuxiliary] using convex_halfSpace_le auxiliarySum.isLinear (1 : ℝ)
 
 /-- The epigraph of `Fn.softplus` using two auxiliary variables. -/
 def softplusEpigraph : EpigraphRepr Fn.softplus where

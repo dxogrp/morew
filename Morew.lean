@@ -164,6 +164,7 @@ public import Morew.Reformulation.DCP
 public import Morew.Reformulation.NLP
 public import Morew.Rewrite
 public import Morew.Rewrite.Basic
+public import Morew.Rewrite.Curvature
 public import Morew.Rewrite.Euclidean
 public import Morew.Rewrite.Polyhedral
 public import Morew.Rewrite.Polyhedral.Lemmas
