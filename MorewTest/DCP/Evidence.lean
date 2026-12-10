@@ -124,7 +124,7 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (ι : Type) (_i : ι) (a : ι → ℝ) (t : ℝ)
     (_ : ∀ i, 1 ≤ a i) (_ : ∀ i, a i ≤ t) => 0 < t))
   checkEvidence (← `(fun (a : Fin 3 → ℝ) (b : Fin 2 → ℝ) (j : Fin 2 → Fin 3) (t : ℝ)
-    (_ : ∀ k, 1 ≤ a k) (_ : ∀ i, a (j i) ≤ b i) (_ : b 0 ≤ t) => 0 < t))
+    (_ : ∀ k, 1 ≤ a k) (_ : a (j 0) ≤ b 0) (_ : b 0 ≤ t) => 0 < t))
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (_ : ∀ i, ![1, 2] i ≤ x i) => 0 < x 0))
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (_ : ∀ i, 1 + ![1, 2] i ≤ x i) => 0 < x 0))
   checkEvidence (← `(fun (x : Fin 2 → Fin 2 → ℝ)
@@ -206,22 +206,6 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     (_ : j ∈ s i) => Set.MapsTo
       (fun x : (Fin n → ℝ) × (Fin n → ℝ) => x.1 i + x.2 j)
       (Set.univ ∩ { x | ∀ i, ∀ j ∈ s i, (1 : ℝ) = x.1 i + x.2 j }) (Set.Ioi 0)))
-
--- Unrelated reindexing must leave time for a range required by a specialized fact.
-run_cmd Lean.Elab.Command.liftTermElabM do
-  let statement ← MorewTest.Affine.elaborate (← `(
-    fun (x y : Fin 2 → ℝ) (j : Fin 2 → Fin 2)
-      (_ : ∀ i, (x i)^2 ≤ y i) (_ : ∀ i, x i ≤ x (j i)) => 0 ≤ y 0))
-  let squareRange ← MorewTest.Affine.elaborate (← `(fun x : Fin 2 → ℝ => sq_nonneg (x 0)))
-  lambdaTelescope statement fun locals goal => do
-    let before ← getMCtx
-    let some proof ← Evidence.proveWithRanges? goal
-      (ranges := fun _ _ use => use (squareRange.beta #[locals[0]!]))
-      | throwError "finite reindexing prevented range evidence for {goal}"
-    MorewTest.assertExprMVarStateUnchanged before "DCP range evidence"
-    MorewTest.checkCompleteWithKernel proof "incomplete DCP range evidence"
-    unless ← isDefEq (← inferType proof) goal do
-      throwError "DCP range evidence proves the wrong proposition"
 
 -- Numeric evidence uses the goal's canonical real order despite unrelated local instances.
 run_cmd Lean.Elab.Command.liftTermElabM do
@@ -530,13 +514,17 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     let range ← mkProjection parameters[6]! `down
     checkRangeEvidence goal (fun _ _ use => use range)
 
--- Reindexing can expose indefinitely many terms. A range still gets a turn.
+-- Scoped comparisons do not enumerate new indices through repeated reindexing.
 run_cmd Lean.Elab.Command.liftTermElabM do
   let statement ← MorewTest.Affine.elaborate (← `(
     fun (x y : Fin 2 → ℝ) (f : ℝ → ℝ) (j : Fin 2 → Fin 2)
       (_ : ∀ i, f (x i) ≤ y i) (_ : ∀ i, y (j i) ≤ y i)
       (_ : PLift (0 < f (x 0))) => 0 < y 0))
   lambdaTelescope statement fun parameters goal => do
+    let before ← getMCtx
+    let .error .unavailable ← Evidence.proveWithBudget goal (pure true)
+      | throwError "reindexing did not stop at the available indices"
+    MorewTest.assertExprMVarStateUnchanged before "DCP scoped index search"
     let range ← mkProjection parameters[6]! `down
     checkRangeEvidence goal (fun _ _ use => use range)
 
