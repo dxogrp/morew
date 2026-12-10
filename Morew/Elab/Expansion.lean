@@ -308,38 +308,11 @@ partial def reduceChecked (source : Expr) (reduce : Expr → Bool → MetaM Expr
     if let .letE name type value body nondep := function then
       return .letE name type value
         (mkAppN body (arguments.map (·.liftLooseBVars 0 1))) nondep
-    if function.isLambda then
-      chargeBeta function arguments bounds helper?
-      return ← again (function.beta arguments)
-    if (function.isConstOf ``Prod.casesOn || function.isConstOf ``Prod.rec) &&
-        arguments.size ≥ 5 then
-      let value := arguments[if function.isConstOf ``Prod.casesOn then 3 else 4]!
-      let branch := arguments[if function.isConstOf ``Prod.casesOn then 4 else 3]!
-      let fields := #[Expr.proj ``Prod 0 value, Expr.proj ``Prod 1 value]
-      chargeBeta branch fields bounds helper?
-      return ← again (mkAppN (branch.beta fields) (arguments.extract 5 arguments.size))
-    if let some name := function.constName? then
-      if let some matcher ← getMatcherInfo? name then
-        if matcher.numAlts == 1 && arguments.size ≥ matcher.arity then
-          let mut productsOnly := decide (matcher.numDiscrs > 0)
-          for i in [matcher.getFirstDiscrPos:matcher.getFirstAltPos] do
-            let type ← whnf (← inferType arguments[i]!)
-            productsOnly := productsOnly && type.isAppOfArity ``Prod 2
-          if productsOnly then
-            let declaration ← getConstInfo name
-            if let some value := declaration.value? then
-              chargeBeta value arguments bounds helper?
-              let value := value.instantiateLevelParams
-                declaration.levelParams function.constLevels!
-              return ← again (value.beta arguments)
-    if (function.isConstOf ``Prod.fst || function.isConstOf ``Prod.snd) &&
-        arguments.size ≥ 3 then
-      let projection := Expr.proj ``Prod
-        (if function.isConstOf ``Prod.fst then 0 else 1) arguments[2]!
-      return ← again (mkAppN projection (arguments.extract 3 arguments.size))
-    if reduceSubtypes && function.isConstOf ``Subtype.val && arguments.size ≥ 3 then
-      return ← again (mkAppN (.proj ``Subtype 0 arguments[2]!)
-        (arguments.extract 3 arguments.size))
+    if let some reduced ← Expr.reduceStructuralBeta? function arguments
+        (fun value arguments => chargeBeta value arguments bounds helper?) then
+      return ← again reduced
+    if let some projection := Expr.structuralProjection? function arguments reduceSubtypes then
+      return ← again projection
     if (function.isConstOf ``Morew.Problem.objective ||
         function.isConstOf ``Morew.Problem.feasible) && arguments.size ≥ 3 then
       -- Select fields of constructors; unfold named structures within the helper expansion limits.

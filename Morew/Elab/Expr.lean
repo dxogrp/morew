@@ -124,6 +124,46 @@ def literalVectorCoordinate? (expression : Expr) : MetaM (Option Expr) := do
     pure (mkApp args[3]! tailIndex)
   return some (mkAppN coordinate (args.extract 5 args.size))
 
+/-- Contract a lambda application or a single-alternative product elimination.
+Run the caller's accounting before constructing the beta result. -/
+def reduceStructuralBeta? {m : Type → Type} [Monad m] [MonadLiftT MetaM m]
+    (function : Expr) (arguments : Array Expr) (charge : Expr → Array Expr → m Unit) :
+    m (Option Expr) := do
+  if function.isLambda then
+    charge function arguments
+    return some (function.beta arguments)
+  if (function.isConstOf ``Prod.casesOn || function.isConstOf ``Prod.rec) &&
+      arguments.size >= 5 then
+    let value := arguments[if function.isConstOf ``Prod.casesOn then 3 else 4]!
+    let branch := arguments[if function.isConstOf ``Prod.casesOn then 4 else 3]!
+    let fields := #[Expr.proj ``Prod 0 value, Expr.proj ``Prod 1 value]
+    charge branch fields
+    return some (mkAppN (branch.beta fields) (arguments.extract 5 arguments.size))
+  let some name := function.constName? | return none
+  let some matcher ← liftM (m := MetaM) (getMatcherInfo? name) | return none
+  unless matcher.numAlts == 1 && arguments.size >= matcher.arity do return none
+  let mut productsOnly := decide (matcher.numDiscrs > 0)
+  for index in [matcher.getFirstDiscrPos:matcher.getFirstAltPos] do
+    let type ← liftM (m := MetaM) do whnf (← inferType arguments[index]!)
+    productsOnly := productsOnly && type.isAppOfArity ``Prod 2
+  unless productsOnly do return none
+  let declaration ← liftM (m := MetaM) (getConstInfo name)
+  let some value := declaration.value? | return none
+  charge value arguments
+  let value := value.instantiateLevelParams declaration.levelParams function.constLevels!
+  return some (value.beta arguments)
+
+/-- Expose a product projection or an enabled subtype value projection. -/
+def structuralProjection? (function : Expr) (arguments : Array Expr) (reduceSubtypes : Bool) :
+    Option Expr := do
+  guard (arguments.size >= 3)
+  let (name, index) ← match function.constName? with
+    | some ``Prod.fst => some (``Prod, 0)
+    | some ``Prod.snd => some (``Prod, 1)
+    | some ``Subtype.val => if reduceSubtypes then some (``Subtype, 0) else none
+    | _ => none
+  return mkAppN (.proj name index arguments[2]!) (arguments.extract 3 arguments.size)
+
 /-- Reduce local lets, applications, projections, and tuple matches.
 Named unfolding is limited to fields of problem definitions and single-alternative
 product matchers. `preserveLets` stops at outer lets. `opaqueProblemDependencies?`
@@ -164,35 +204,10 @@ partial def reduceStructure (expression : Expr) (preserveLets : Bool := false)
     if let .letE name type value body nondep := function then
       return ← reduce (.letE name type value
         (mkAppN body (arguments.map (·.liftLooseBVars 0 1))) nondep)
-    if function.isLambda then
-      return ← reduce (function.beta arguments)
-    if (function.isConstOf ``Prod.casesOn || function.isConstOf ``Prod.rec) &&
-        arguments.size >= 5 then
-      let value := arguments[if function.isConstOf ``Prod.casesOn then 3 else 4]!
-      let branch := arguments[if function.isConstOf ``Prod.casesOn then 4 else 3]!
-      let fields := #[Expr.proj ``Prod 0 value, Expr.proj ``Prod 1 value]
-      return ← reduce (mkAppN (branch.beta fields) (arguments.extract 5 arguments.size))
-    if let some name := function.constName? then
-      if let some matcher ← getMatcherInfo? name then
-        if matcher.numAlts == 1 && arguments.size >= matcher.arity then
-          let mut productsOnly := decide (matcher.numDiscrs > 0)
-          for i in [matcher.getFirstDiscrPos:matcher.getFirstAltPos] do
-            let type ← whnf (← inferType arguments[i]!)
-            productsOnly := productsOnly && type.isAppOfArity ``Prod 2
-          if productsOnly then
-            let declaration ← getConstInfo name
-            if let some value := declaration.value? then
-              let value := value.instantiateLevelParams
-                declaration.levelParams function.constLevels!
-              return ← reduce (value.beta arguments)
-    if (function.isConstOf ``Prod.fst || function.isConstOf ``Prod.snd) &&
-        arguments.size >= 3 then
-      let projection := .proj ``Prod
-        (if function.isConstOf ``Prod.fst then 0 else 1) arguments[2]!
-      return ← reduce (mkAppN projection (arguments.extract 3 arguments.size))
-    if reduceSubtypes && function.isConstOf ``Subtype.val && arguments.size ≥ 3 then
-      return ← reduce (mkAppN (.proj ``Subtype 0 arguments[2]!)
-        (arguments.extract 3 arguments.size))
+    if let some reduced ← reduceStructuralBeta? function arguments (fun _ _ => pure ()) then
+      return ← reduce reduced
+    if let some projection := structuralProjection? function arguments reduceSubtypes then
+      return ← reduce projection
     if (function.isConstOf ``Morew.Problem.objective ||
         function.isConstOf ``Morew.Problem.feasible) && arguments.size >= 3 then
       -- Select model fields while preserving objective and constraint function heads.
