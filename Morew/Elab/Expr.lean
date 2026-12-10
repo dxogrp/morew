@@ -116,7 +116,11 @@ def literalVectorCoordinate? (expression : Expr) : MetaM (Option Expr) := do
   let some index ← getNatValue? (← whnf (← mkAppM ``Fin.val #[args[4]!]))
     | return none
   let coordinate ← if index == 0 then pure args[2]! else do
-    let tailIndex ← mkAppM ``Fin.ofNat #[args[1]!, mkNatLit (index - 1)]
+    let tailSize := args[1]!
+    let predecessor := mkNatLit (index - 1)
+    let bound ← mkAppM ``Fin.isLt #[args[4]!]
+    let tailBound ← mkAppOptM ``Nat.lt_of_succ_lt_succ #[some predecessor, some tailSize, some bound]
+    let tailIndex ← mkAppOptM ``Fin.mk #[some tailSize, some predecessor, some tailBound]
     pure (mkApp args[3]! tailIndex)
   return some (mkAppN coordinate (args.extract 5 args.size))
 

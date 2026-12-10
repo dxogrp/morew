@@ -353,6 +353,15 @@ run_elab do
   MorewTest.DCP.Check.check helper (← MorewTest.DCP.Check.univDomain helper) .convex true
     (some { maxExpansionDepth := 1 })
 
+-- A literal coordinate uses its own bound when the vector tail has symbolic length.
+run_elab do
+  let family ← elaborateUnchecked (← `(fun (n : ℕ) (hn : 1 < n) (x : Fin n → ℝ) =>
+    Real.log ((Matrix.vecCons ((0, 0) : ℝ × ℝ)
+      (fun i => (1 + Real.exp (x i), 0)) ⟨2, Nat.succ_lt_succ hn⟩).1)))
+  lambdaBoundedTelescope family 2 fun _ source => do
+    MorewTest.DCP.Check.check source (← MorewTest.DCP.Check.univDomain source) .convex true
+      (some { maxExpansionDepth := 0 })
+
 -- Traversing equal fixed heads can exhaust the local probe allowance before a mismatch.
 run_elab do
   withoutModifyingState do
