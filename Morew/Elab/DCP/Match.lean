@@ -39,15 +39,31 @@ structure Application where
 abbrev Prove := Expr → MetaM (Option Expr)
 
 -- Local placeholders keep their identities when structural reduction instantiates parameters.
+private structure WholeInput where
+  placeholder : Expr
+  argument : Expr
+  deferred : IO.Ref (Array (Expr × Expr))
+
 private structure Captures where
   values : FVarIdMap Expr
-  wholeInput? : Option Expr := none
+  wholeInput? : Option WholeInput := none
 
 private def Captures.resolve (captures : Captures) (expression : Expr) : Expr :=
   expression.replace fun subterm =>
     match subterm with
     | .fvar id => captures.values.get? id
     | _ => none
+
+private partial def inputRoot (expression : Expr) : Expr :=
+  match expression.getAppFn with
+  | .proj _ _ value => inputRoot value
+  | head => head
+
+-- A vector input applied to an opened Fin index can determine the complete coordinate function.
+private def indexedCapture (input expected type : Expr) (indices : Array Expr) : MetaM Bool := do
+  let .app function index := expected | return false
+  unless function == input && indices.contains index && type.isConstOf ``Real do return false
+  return (← whnf (← inferType index)).isAppOfArity ``Fin 1
 
 -- Definitional equality is used beneath equal operation heads, never to replace
 -- a source operation by an unrelated implementation before matching its instances.
@@ -69,19 +85,24 @@ private partial def matchValue (reduceSource : Expr → MetaM Expr) (captures : 
     return
   let value := captures.resolve expected
   let type ← inferType value
-  -- A vector input applied to an opened index can capture the complete coordinate function.
-  if let .app input index := expected then
-    if some input == captures.wholeInput? && indices.contains index && type.isConstOf ``Real then
-      let indexType ← whnf (← inferType index)
-      if indexType.isAppOfArity ``Fin 1 then
-        unless ← isDefEq value actual do
-          throwError "indexed atom argument does not match {actual}"
-        return
   if (← isProp type) || ((← isType value) && !(← isProp value)) ||
       (← isClass? type).isSome then
     unless ← isDefEq value actual do
       throwError "atom type or operation instance does not match {actual}"
     return
+  if let some input := captures.wholeInput? then
+    if inputRoot expected == input.placeholder then
+      if !(← instantiateMVars input.argument).isMVar ||
+          (← indexedCapture input.placeholder expected type indices) then
+        unless ← isDefEq value actual do
+          throwError "atom input does not match {actual}"
+      else
+        -- A single projection or literal coordinate cannot determine the input.
+        -- Check it after another occurrence captures the input.
+        let expected ← mkLambdaFVars indices value
+        let actual ← mkLambdaFVars indices actual
+        input.deferred.modify fun deferred => deferred.push (expected, actual)
+      return
   let actual ← reduceSource actual
   match expected, actual with
   | .lam _ domain body _, .lam _ otherDomain otherBody _ =>
@@ -205,8 +226,16 @@ private def attempt (original point body : Expr) (prove? : Prove)
       let argument ← mkFreshExprMVar inputType
       withLocalDeclD `input inputType fun placeholder => do
         let values := ({} : FVarIdMap Expr).insert placeholder.fvarId! argument
-        matchValue reduceSource { values, wholeInput? := some placeholder }
+        let deferred ← IO.mkRef #[]
+        matchValue reduceSource { values, wholeInput? := some { placeholder, argument, deferred } }
           (mkApp function placeholder) body
+        let checks ← deferred.get
+        unless checks.isEmpty do
+          if (← instantiateMVars argument).isMVar then
+            throwError "the atom template does not determine the whole input"
+          for (expected, actual) in checks do
+            unless ← isDefEq expected actual do
+              throwError "atom input does not match {actual}"
       pure argument
   for parameter in parameters do solveParameter point parameter prove?
   let atom ← instantiateMVars atom

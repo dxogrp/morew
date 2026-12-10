@@ -370,6 +370,13 @@ private def repeatedCoordinateTotal :
     Curvature.Holds.sum .affine Finset.univ convex_univ (fun _ _ =>
       Curvature.Holds.affineMap (AffineMap.proj i : (Fin 2 → ℝ) →ᵃ[ℝ] ℝ) convex_univ))
 
+private def mixedCoordinate (_ : ℝ) (_ : (Fin 2 → ℝ) × ℝ) (coordinate : ℝ) : ℝ :=
+  coordinate
+
+private def mixedCoordinateAtom : Atom Set.univ .affine
+    (fun x : (Fin 2 → ℝ) × ℝ => mixedCoordinate (x.1 0) x x.2) where
+  sound := Curvature.Holds.affineMap (AffineMap.snd : ((Fin 2 → ℝ) × ℝ) →ᵃ[ℝ] ℝ) convex_univ
+
 run_elab do
   checkMatch (← `(fun x : ℝ => shiftedExp 2 (x + 1)))
     (← `(fun x : ℝ => x + 1)) ``shifted
@@ -404,6 +411,11 @@ run_elab do
   -- The captured coordinate expression cannot refer to the other bound index.
   checkMatch (← `(fun x : Fin 2 → ℝ => ∑ _i : Fin 2, ∑ j : Fin 2, (x j) ^ 2))
     (← `(fun (x : Fin 2 → ℝ) (i : Fin 2) => (x i) ^ 2)) ``repeatedCoordinateTotal false
+  -- Coordinate uses on both sides of the whole input must agree with the captured input.
+  checkMatch (← `(fun x : (Fin 2 → ℝ) × ℝ => mixedCoordinate (x.1 0) x x.2))
+    (← `(fun x : (Fin 2 → ℝ) × ℝ => x)) ``mixedCoordinateAtom
+  checkMatch (← `(fun x : (Fin 2 → ℝ) × ℝ => mixedCoordinate (x.1 1) x x.2))
+    (← `(fun x : (Fin 2 → ℝ) × ℝ => x)) ``mixedCoordinateAtom false
   checkMatch (← `(fun x : ℝ =>
     letI : HPow ℝ ℕ ℝ := ⟨fun _ _ => 0⟩
     x ^ (2 : ℕ))) (← `(fun x : ℝ => x)) ``Morew.DCP.Atoms.square false
