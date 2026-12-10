@@ -197,15 +197,12 @@ private def interval? (session : AnalysisSession) (point body : Expr) : MetaM (O
   return some (mkApp2 (mkConst ``And) left right)
 
 -- Expose scalar arithmetic under the coordinate applications introduced by pointwise guards.
-private def pointwiseCoordinates (lhs rhs index target : Expr) : MetaM (Expr × Expr) := do
+private def pointwiseCoordinates (session : AnalysisSession) (lhs rhs index target : Expr) :
+    MetaM (Expr × Expr) := do
   let left := mkApp lhs index
   let right := mkApp rhs index
   unless ← isDefEq target q(ℝ) do return (left, right)
-  let mut theorems : SimpTheorems := {}
-  for name in #[``Pi.zero_apply, ``Pi.one_apply, ``Pi.ofNat_apply, ``Pi.natCast_apply, ``Pi.intCast_apply,
-      ``Pi.neg_apply, ``Pi.inv_apply, ``Pi.add_apply, ``Pi.sub_apply, ``Pi.mul_apply, ``Pi.div_apply,
-      ``Pi.pow_apply, ``Pi.smul_apply, ``Pi.smul_apply'] do
-    theorems ← theorems.addConst name
+  let theorems ← session.pointwiseTheorems
   let context ← Simp.mkContext (config := { zeta := false }) (simpTheorems := #[theorems])
   let expose (coordinate : Expr) : MetaM Expr := do
     let (scalar, _) ← dsimp coordinate context
@@ -213,10 +210,10 @@ private def pointwiseCoordinates (lhs rhs index target : Expr) : MetaM (Expr × 
     return coordinate
   return (← expose left, ← expose right)
 
-private def expandPointwise (body : Expr) (relation : Relation)
+private def expandPointwise (session : AnalysisSession) (body : Expr) (relation : Relation)
     (lhs rhs index target : Expr) : MetaM (Expr × Expr) :=
   withLocalDeclD `i index fun i => do
-    let (left, right) ← pointwiseCoordinates lhs rhs i target
+    let (left, right) ← pointwiseCoordinates session lhs rhs i target
     let term ← match relation with
       | .eq => mkEq left right
       | .le | .ge => do
@@ -283,7 +280,7 @@ private partial def certify (session : AnalysisSession) (prepared : PreparedDoma
     unless !target.hasLooseBVars do reject body "dependent pointwise comparisons are unsupported"
     let some finite ← finiteInstance? index
       | reject body "pointwise comparisons require a finite index type"
-    let (expanded, equivalence) ← expandPointwise body relation lhs rhs index target
+    let (expanded, equivalence) ← expandPointwise session body relation lhs rhs index target
     let result ← withInstances [finite] (certify session prepared point expanded)
     transport point original result (← mkAppM ``Iff.symm #[equivalence])
   else if let .forallE name index rest info := body then
@@ -364,7 +361,7 @@ private partial def split (session : AnalysisSession) (point original : Expr) :
       let supported ← if let .eq := relation then Option.isSome <$> canonicalLE? type
         else canonicalRelation body relation type
       if supported && !target.hasLooseBVars then
-        let (expanded, equivalence) ← expandPointwise body relation lhs rhs index target
+        let (expanded, equivalence) ← expandPointwise session body relation lhs rhs index target
         let (rows, proof) ← split session point expanded
         return (rows, ← mkAppM ``Iff.trans #[equivalence, proof])
   if body.isConstOf ``True then return ([], mkApp (mkConst ``Iff.rfl) body)
