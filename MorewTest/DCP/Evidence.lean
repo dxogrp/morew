@@ -5,6 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.Elab.DCP.Evidence
+import Morew.Core
 import MorewTest.ElabSupport
 import Lean.Meta.Tactic.AuxLemma
 
@@ -593,6 +594,19 @@ private meta def checkRangeEvidence (goal : Expr) (ranges : Evidence.RangeProvid
   MorewTest.assertExprMVarStateUnchanged before "DCP range search"
   MorewTest.checkCompleteWithKernel proof "incomplete DCP range proof"
   unless ← isDefEq (← inferType proof) goal do throwError "range evidence proves the wrong goal"
+
+private def comparisonRangeProblem (u : ℕ → ℝ) : Morew.Problem ℕ ℝ :=
+  ⟨u, fun _ => True⟩
+
+-- A retained comparison uses the caller's reduction settings when finding related facts.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let statement ← MorewTest.Affine.elaborate (← `(
+    fun (u : ℕ → ℝ) (i : ℕ) (t : ℝ) (_ : (comparisonRangeProblem u).objective i < t)
+      (_ : PLift (0 < 2 * (comparisonRangeProblem u).objective i)) => 0 < t))
+  lambdaTelescope statement fun parameters goal => do
+    let range ← mkProjection parameters[4]! `down
+    withReducible <| checkRangeEvidence goal fun _ _ use =>
+      withTransparency .default (use range)
 
 -- A quantified range gets a turn before enumerating every unrelated index.
 run_cmd Lean.Elab.Command.liftTermElabM do

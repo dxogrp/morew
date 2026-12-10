@@ -86,6 +86,7 @@ private structure ComparisonTerm where
   key : Expr
 
 private structure ComparisonGraph where
+  view? : Option (UInt64 × Bool) := none
   terms : Array (Array ComparisonTerm) := #[]
   occurrences : ExprMap (Array Nat) := {}
 
@@ -492,20 +493,39 @@ private def hasLocalHead (term : Expr) : Bool :=
   let head := term.getAppFn
   head.isFVar || head.isProj
 
-private def ComparisonGraph.add (graph : ComparisonGraph) (terms : Array ComparisonTerm) :
-    ComparisonGraph := Id.run do
+private def ComparisonGraph.add (graph : ComparisonGraph) (comparison : Expr) :
+    MetaM ComparisonGraph := do
+  let terms : Array ComparisonTerm :=
+    (← comparisonTerms comparison (opaqueNonlinear := true)).map fun term =>
+      ⟨term, comparisonTermKey term⟩
   let index := graph.terms.size
   let mut occurrences := graph.occurrences
   for term in terms do
     let key := term.key
     occurrences := occurrences.insert key ((occurrences[key]?.getD #[]).push index)
-  return { terms := graph.terms.push terms, occurrences }
+  return { graph with terms := graph.terms.push terms, occurrences }
+
+-- A range callback can change how structural projections and matchers reduce.
+private def comparisonGraphView? : MetaM (Option (UInt64 × Bool)) := do
+  let context ← readThe Meta.Context
+  -- Custom unfolding predicates and selected local lets have no configuration key.
+  if context.customCanUnfoldPredicate?.isSome || !context.zetaDeltaSet.isEmpty then return none
+  return some (context.configKey, (← getEnv).isExporting)
+
+private def LinearFacts.comparisonGraph (facts : LinearFacts) (view? : Option (UInt64 × Bool)) :
+    MetaM ComparisonGraph := do
+  if view?.isSome && view? == facts.graph.view? then return facts.graph
+  let mut graph : ComparisonGraph := { view? }
+  for proof in facts.proofs do
+    graph ← graph.add (← inferType proof)
+  return graph
 
 private def LinearFacts.add (facts : LinearFacts) (proof : Expr) : MetaM LinearFacts := do
   let type ← inferType proof
   if facts.byType.contains type then return facts
-  let terms ← comparisonTerms type (opaqueNonlinear := true)
-  let graph := facts.graph.add (terms.map fun term => ⟨term, comparisonTermKey term⟩)
+  let view? ← comparisonGraphView?
+  let graph ← if view?.isSome then (← facts.comparisonGraph view?).add type
+    else pure {}
   return { facts with
     proofs := facts.proofs.push proof, byType := facts.byType.insert type proof, graph }
 
@@ -522,7 +542,7 @@ private def LinearFacts.addGroundComparison (facts : LinearFacts) (proof type co
 -- terms without entering the arguments of opaque nonlinear expressions.
 private def LinearFacts.focusedComparisons (facts : LinearFacts) (goal : Expr) :
     MetaM (Array Expr) := do
-  let graph := facts.graph
+  let graph ← facts.comparisonGraph (← comparisonGraphView?)
   let mut relevant : Std.HashSet Nat := {}
   for index in [:facts.proofs.size] do
     if graph.terms[index]!.isEmpty then relevant := relevant.insert index
@@ -1010,7 +1030,7 @@ private partial def specializeLocalComparisons (goal : Expr) (initialTargets : A
   withComparisonSearch .direct do
     let structural := (← read).intrinsic?.any (·.pass == .structural)
     let templates := initial.families.foldl (· ++ ·) #[]
-    let graph := if followLinks then initial.graph else {}
+    let graph ← if followLinks then initial.comparisonGraph (← comparisonGraphView?) else pure {}
     -- Follow links at known indices. A new bound can connect another term at
     -- an existing index, but repeatedly generating indices can starve ranges.
     let mut linear := initial
@@ -1044,8 +1064,12 @@ private partial def specializeLocalComparisons (goal : Expr) (initialTargets : A
               if let some proof ← tryClosedThreshold goal #[comparison] then
                 return (some proof, linear)
             if followLinks then
-              for term in linear.graph.terms.back! do
-                neighbors := neighbors.push term.expr
+              if linear.graph.view?.isSome then
+                for term in linear.graph.terms.back! do
+                  neighbors := neighbors.push term.expr
+              else
+                neighbors := neighbors ++
+                  (← comparisonTerms (← inferType comparison) (opaqueNonlinear := true))
       for endpoint in neighbors do
         if !scheduled.contains endpoint then
           scheduled := scheduled.insert endpoint
