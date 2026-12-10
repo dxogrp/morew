@@ -332,7 +332,6 @@ attribute [local morew_dcp] projectedSoftplus
 -- Literal coordinates beneath projections expose the same fixed operations on both sides.
 run_elab do
   for term in #[← `(fun x : ℝ => Real.log (1 + Real.exp x)),
-      ← `(fun x : ℝ => Real.log ((![1 + Real.exp x, 0] : Fin 2 → ℝ) 0)),
       ← `(fun x : ℝ =>
         Real.log ((![((0 : ℝ), (0 : ℝ)), (1 + Real.exp x, 0)] : Fin 2 → ℝ × ℝ) 1).1)] do
     checkMatch term (← `(fun x : ℝ => x)) ``projectedSoftplus

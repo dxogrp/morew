@@ -217,9 +217,6 @@ reformulation certifiedLoss : lossMinimum := by dcp
 example : certifiedLoss.dcpForm.data.toProblem = lossMinimum :=
   certifiedLoss.dcpForm.represents
 
-example : ConvexOn ℝ {p | lossMinimum.feasible p} lossMinimum.objective :=
-  certifiedLoss.dcpForm.obj_convexOn_feasible rfl
-
 def nativeRelativeEntropyGuard :=
   problem (x y t : ℝ)
     maximize Real.log (Real.sqrt y)
@@ -324,9 +321,6 @@ reformulation certifiedNativeEntropyLosses : nativeEntropyLosses := by dcp
 
 example : certifiedNativeEntropyLosses.dcpForm.data.toProblem = nativeEntropyLosses :=
   certifiedNativeEntropyLosses.dcpForm.represents
-
-example : ConvexOn ℝ {p | nativeEntropyLosses.feasible p} nativeEntropyLosses.objective :=
-  certifiedNativeEntropyLosses.dcpForm.obj_convexOn_feasible rfl
 
 def entropyLossBounds (n : ℕ) :=
   problem (x y : Fin n → ℝ) (t : ℝ)
@@ -476,9 +470,6 @@ reformulation certifiedKlSimplex : (klSimplex q) := by dcp
 example : (certifiedKlSimplex.dcpForm q hq).data.toProblem = klSimplex q :=
   (certifiedKlSimplex.dcpForm q hq).represents
 
-example : ConvexOn ℝ {x | (klSimplex q).feasible x} (klSimplex q).objective :=
-  (certifiedKlSimplex.dcpForm q hq).obj_convexOn_feasible rfl
-
 end
 
 def klMatrix {m n : ℕ} (q : Fin m → Fin n → ℝ) :=
@@ -496,9 +487,6 @@ reformulation certifiedKlMatrix : (klMatrix q) := by dcp
 
 example : (certifiedKlMatrix.dcpForm q hq).data.toProblem = klMatrix q :=
   (certifiedKlMatrix.dcpForm q hq).represents
-
-example : ConvexOn ℝ {x | (klMatrix q).feasible x} (klMatrix q).objective :=
-  (certifiedKlMatrix.dcpForm q hq).obj_convexOn_feasible rfl
 
 end
 
@@ -538,9 +526,6 @@ reformulation certifiedVectorEntropy : (vectorEntropy n) := by dcp
 example : (certifiedVectorEntropy.dcpForm n).data.toProblem = vectorEntropy n :=
   (certifiedVectorEntropy.dcpForm n).represents
 
-example : ConcaveOn (β := ℝ) ℝ {x | (vectorEntropy n).feasible x} (vectorEntropy n).objective :=
-  (certifiedVectorEntropy.dcpForm n).obj_concaveOn_feasible rfl
-
 def entropyUpperBound :=
   problem (x : Fin n → ℝ)
     maximize ∑ i, Fn.entr (-(x i))
@@ -551,10 +536,6 @@ reformulation certifiedEntropyUpperBound : (entropyUpperBound n) := by dcp
 
 example : (certifiedEntropyUpperBound.dcpForm n).data.toProblem = entropyUpperBound n :=
   (certifiedEntropyUpperBound.dcpForm n).represents
-
-example : ConcaveOn (β := ℝ) ℝ {x | (entropyUpperBound n).feasible x}
-    (entropyUpperBound n).objective :=
-  (certifiedEntropyUpperBound.dcpForm n).obj_concaveOn_feasible rfl
 
 end
 

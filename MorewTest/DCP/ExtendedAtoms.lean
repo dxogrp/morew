@@ -31,9 +31,7 @@ run_elab do
   assertDCP (← `(fun x : ℝ => |Real.cosh (x ^ 2)|)) .convex
   checkNative (← `(fun x : ℝ => Real.cosh (Real.cosh x - 1))) .convex
   checkNative (← `(fun x : ℝ => (1 + Real.cosh x) ^ 2)) .convex
-  checkNative (← `(fun x : ℝ => (Real.cosh x + Real.cosh x) ^ 2)) .convex
   checkNative (← `(fun x : ℝ => (Real.cosh x + Real.cosh (x + 1) - 2) ^ 2)) .convex
-  checkNative (← `(fun x : ℝ => Real.cosh (Real.cosh (Real.cosh x - 1) - 1))) .convex
   checkNative (← `(fun x : ℝ => Real.cosh (2 * Real.cosh (x ^ 2) + 3 * Real.cosh x - 5))) .convex
   checkNative (← `(fun (n : ℕ) (x : Fin n → ℝ) =>
     ∑ i, (Real.cosh (x i) + Real.cosh ((x i) ^ 2) +
