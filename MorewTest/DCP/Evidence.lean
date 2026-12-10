@@ -71,6 +71,15 @@ run_cmd Lean.Elab.Command.liftTermElabM do
       (`bound, bound.beta #[locals[0]!, mkNatLit k])
     withLocalDeclsDND bounds fun _ => checkEvidenceExpr goal (maxSteps := 256)
 
+-- Structural signs can combine with a local bound on the other summand.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (a x y : ℝ) (_ : 0 < a) (_ : 0 < x) (_ : 1 ≤ y) =>
+    0 < a * x + y - 1))
+  checkEvidence (← `(fun (x y w : ℝ) (_ : 0 < x) (_ : 0 < y) (_ : 1 ≤ w) =>
+    0 < min x y + w - 1))
+  checkEvidence (← `(fun (x y w : ℝ) (_ : x < 0) (_ : y < 0) (_ : w ≤ 1) =>
+    0 < 1 - (max x y + w)))
+
 -- A failed intrinsic pass leaves capacity for a bound on the whole expression.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x : ℕ → ℝ) (i : ℕ)

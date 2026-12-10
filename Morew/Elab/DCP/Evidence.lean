@@ -542,6 +542,10 @@ private def hasNonnegativeSignRule (value : Expr) : Bool :=
   #[``Real.exp, ``Real.sqrt, ``abs, ``PosPart.posPart, ``HPow.hPow].any
     (value.getAppFn.isConstOf ·)
 
+private def hasGeneralSignRule (value : Expr) : Bool :=
+  #[``HMul.hMul, ``HSMul.hSMul, ``HDiv.hDiv, ``Inv.inv, ``Min.min, ``Max.max,
+    ``Finset.sum].any (value.getAppFn.isConstOf ·)
+
 private def proveNumeric (goal : Expr) : SearchM (Option Expr) := do
   -- Numeric evaluation requires a closed proposition after resolving local lets.
   let numericGoal ← zetaReduce goal (beta := false)
@@ -557,6 +561,22 @@ private def proveNumeric (goal : Expr) : SearchM (Option Expr) := do
 
 private def isClosedExpression (value : Expr) : Bool :=
   !value.hasFVar && !value.hasMVar && !value.hasLooseBVars
+
+private def differenceOrder (sign : Sign) (a b : Expr) : OrderGoal :=
+  match sign with
+  | .nonneg => ⟨b, a, false⟩
+  | .positive => ⟨b, a, true⟩
+  | .nonpos => ⟨a, b, false⟩
+  | .negative => ⟨a, b, true⟩
+
+-- Determine which side of a comparison needs a sign, including signs of differences.
+private def signSearchOrder (goal : Expr) : MetaM (Option OrderGoal) := do
+  if let some (sign, value) ← signView? goal then
+    if let some (``HSub.hSub, operands) := arithmeticApplication? value then
+      let a : Q(ℝ) := operands[0]!
+      let b : Q(ℝ) := operands[1]!
+      if ← canonical value q($a - $b) 2 then return some (differenceOrder sign a b)
+  return OrderGoal.ofComparison? goal
 
 -- Match the coefficient-free operand in the same structural view as local
 -- comparison discovery. Its proof is checked separately.
@@ -804,11 +824,8 @@ private partial def collectStructuralFacts (linear : LinearFacts) (depth : Nat) 
     unless ← spend do return linear
     linear := { linear with structuralSeen := linear.structuralSeen.insert value }
     pending := value.getAppArgs.toList ++ pending
-    let head := value.getAppFn.constName?
-    let other := #[``HMul.hMul, ``HSMul.hSMul, ``HDiv.hDiv, ``Inv.inv, ``Min.min,
-      ``Max.max, ``Finset.sum]
     let intrinsicallyNonnegative := hasNonnegativeSignRule value
-    unless intrinsicallyNonnegative || other.any (some · == head) do continue
+    unless intrinsicallyNonnegative || hasGeneralSignRule value do continue
     unless ← isDefEq (← inferType value) q(ℝ) do continue
     let signs := if intrinsicallyNonnegative then #[Sign.positive, .nonneg]
       else #[Sign.positive, .nonneg, .negative, .nonpos]
@@ -1063,19 +1080,26 @@ private partial def collectCheckedLinear (goal : Expr) (initial : LinearFacts) :
 -- the shared reservation on individual arithmetic obligations.
 private partial def collectGoalSigns (goal : Expr) (initial : LinearFacts) (depth : Nat) :
     SearchM (Option Expr × LinearFacts) := do
-  let terms := (← comparisonTerms goal (opaqueNonlinear := true)).filter hasNonnegativeSignRule
+  let terms := (← comparisonTerms goal (opaqueNonlinear := true)).filter
+    (fun term => hasNonnegativeSignRule term || hasGeneralSignRule term)
   let terms ← terms.filterM fun term => do isDefEq (← inferType term) q(ℝ)
   if terms.isEmpty then return (none, initial)
+  let upperBound := (← signSearchOrder goal).any fun bound =>
+    isClosedExpression bound.right && !isClosedExpression bound.left
+  let signs := if upperBound then #[Sign.nonpos, .negative, .nonneg, .positive]
+    else #[Sign.nonneg, .positive, .nonpos, .negative]
   let checkpoint ← IO.mkRef (initial, ← (saveState : MetaM SavedState))
   let collected? ← withIntrinsicBudget initial do
     let collect (initial : LinearFacts) (pass : IntrinsicPass) : SearchM (LinearFacts × Bool) := do
       let mut linear := initial
       let mut strict := false
-      for sign in #[Sign.nonneg, .positive] do
+      for sign in signs do
         for term in terms do
           if (← get).exhausted then break
+          if (sign == .nonpos || sign == .negative) && !hasGeneralSignRule term then continue
           let premise := signGoal sign term
-          if linear.byType.contains premise || linear.byType.contains (signGoal .positive term) then continue
+          if linear.byType.contains premise || linear.byType.contains (signGoal .positive term) ||
+              linear.byType.contains (signGoal .negative term) then continue
           if premise == goal then continue
           let proof? ← attempt premise <| withReader (fun context => {
             context with
@@ -1086,7 +1110,7 @@ private partial def collectGoalSigns (goal : Expr) (initial : LinearFacts) (dept
             let proof ← if (← inferType proof) == premise then pure proof
               else mkAppOptM ``id #[some premise, some proof]
             linear ← linear.add proof
-            strict := strict || sign == .positive
+            strict := strict || sign == .positive || sign == .negative
             checkpoint.set (linear, ← (saveState : MetaM SavedState))
       return (linear, strict)
     let (cheap, strict) ← collect initial .structural
@@ -1427,12 +1451,7 @@ private partial def matchLinearFact (targets : Array Expr) (fact : ScopedFact)
 
 private partial def proveDifferenceSign (sign : Sign) (a b : Q(ℝ))
     (depth : Nat) : SearchM (Option Expr) := do
-  let comparison := match sign with
-    | .nonneg => RealOrder.le b a
-    | .positive => RealOrder.lt b a
-    | .nonpos => RealOrder.le a b
-    | .negative => RealOrder.lt a b
-  let some proof ← proveCore comparison (depth + 1) | return none
+  let some proof ← proveCore (differenceOrder sign a b).expr (depth + 1) | return none
   match sign with
   | .nonneg =>
     let proof : Q($b ≤ $a) := proof
