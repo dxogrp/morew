@@ -240,7 +240,7 @@ def nativeRelativeEntropyTransitiveGuard :=
     subject to
       nonnegative : 0 ≤ x
       margin : 1 ≤ z
-      bridge : z ≤ y
+      bridge : z ≤ 2 * y - 1
       upper : t ≥ x * Real.log (x / y)
 
 reformulation certifiedNativeRelativeEntropyTransitiveGuard : nativeRelativeEntropyTransitiveGuard := by
@@ -323,6 +323,26 @@ example : certifiedNativeEntropyLosses.dcpForm.data.toProblem = nativeEntropyLos
 
 example : ConvexOn ℝ {p | nativeEntropyLosses.feasible p} nativeEntropyLosses.objective :=
   certifiedNativeEntropyLosses.dcpForm.obj_convexOn_feasible rfl
+
+def entropyLossBounds (n : ℕ) :=
+  problem (x y : Fin n → ℝ) (t : ℝ)
+    minimize t
+    subject to
+      nonnegative : 0 ≤ x
+      positive : 0 ≤ y - 1
+      klBound : t ≥ ∑ i, (Fn.klDiv (x i) (y i)) ^ 2
+      relativeBound : t ≥ ∑ i, Fn.relEntr (x i) (Real.sqrt (y i))
+
+section
+variable (n : ℕ)
+
+reformulation certifiedEntropyLossBounds : (entropyLossBounds n) := by
+  dcp
+
+example : (certifiedEntropyLossBounds.dcpForm n).data.toProblem = entropyLossBounds n :=
+  (certifiedEntropyLossBounds.dcpForm n).represents
+
+end
 
 def klSimplex {n : ℕ} (q : Fin n → ℝ) :=
   problem (x : Fin n → ℝ)

@@ -61,6 +61,35 @@ private inductive ComparisonSearch where
   | disabled | direct | full
   deriving BEq
 
+-- Close a comparison leaf over its scope before retaining it for specialization.
+private structure LinearTemplate where
+  proof : Expr
+  arity : Nat
+
+-- Failed requests are retried only after the pool contains another proved fact.
+private structure SignRequest where
+  sign : Sign
+  value : Expr
+  attemptedAt : Option (Nat × Nat) := none
+
+private structure SuppliedRequest where
+  goal : Expr
+  attemptedAt : Option (Nat × Nat) := none
+
+-- These complete proofs and suspended requests belong to this goal's local scope.
+private structure LinearFacts where
+  proofs : Array Expr := #[]
+  types : ExprSet := {}
+  sourceTypes : ExprSet := {}
+  families : Array (Array LinearTemplate) := #[]
+  arithmeticAt : Nat := 0
+  structuralSeen : ExprSet := {}
+  structuralCursor : Nat := 0
+  structuralPending : Array SignRequest := #[]
+  suppliedSeen : ExprSet := {}
+  suppliedCursor : Nat := 0
+  suppliedPending : Array SuppliedRequest := #[]
+
 private structure Context where
   facts : Array Expr
   extra : Expr → MetaM (Option Expr)
@@ -71,7 +100,7 @@ private structure Context where
   checkedRanges : Option CheckedRanges
   evaluation? : Option (Expr × Expr) := none
   comparisonSearch : ComparisonSearch := .full
-  intrinsicOnly : Bool := false
+  intrinsicLinear? : Option LinearFacts := none
   active : ExprSet := {}
 
 private abbrev SearchM := ReaderT Context (StateRefT SearchState MetaM)
@@ -173,12 +202,6 @@ private inductive FactMode where
   | complete
   deriving BEq
 
--- Open comparison templates use local binders while discovering the leaves.
--- Close each leaf before retaining it for reuse across specialization rounds.
-private structure LinearTemplate where
-  proof : Expr
-  arity : Nat
-
 private partial def linearTemplates (proof : Expr) (parameters : Array Expr := #[]) :
     SearchM (Array LinearTemplate) := do
   unless ← spend do return #[]
@@ -202,30 +225,6 @@ private partial def linearTemplates (proof : Expr) (parameters : Array Expr := #
 private def LinearTemplate.openFact (template : LinearTemplate) : MetaM ScopedFact := do
   let (pending, _, _) ← lambdaMetaTelescope template.proof (some template.arity)
   return { proof := template.proof.beta pending, pending }
-
--- Failed requests are retried only after the pool contains another proved fact.
-private structure SignRequest where
-  sign : Sign
-  value : Expr
-  attemptedAt : Option (Nat × Nat) := none
-
-private structure SuppliedRequest where
-  goal : Expr
-  attemptedAt : Option (Nat × Nat) := none
-
--- These complete proofs and suspended requests belong to this goal's local scope.
-private structure LinearFacts where
-  proofs : Array Expr := #[]
-  types : ExprSet := {}
-  sourceTypes : ExprSet := {}
-  families : Array (Array LinearTemplate) := #[]
-  arithmeticAt : Nat := 0
-  structuralSeen : ExprSet := {}
-  structuralCursor : Nat := 0
-  structuralPending : Array SignRequest := #[]
-  suppliedSeen : ExprSet := {}
-  suppliedCursor : Nat := 0
-  suppliedPending : Array SuppliedRequest := #[]
 
 private def LinearFacts.add (facts : LinearFacts) (proof : Expr) : MetaM LinearFacts := do
   let type ← inferType proof
@@ -321,24 +320,31 @@ private def comparisonTerms (comparison : Expr) (seen : ExprSet := {})
   let mut terms := #[]
   while let value :: rest := pending do
     pending := rest
-    if !value.hasFVar || visited.contains value then continue
+    if !(value.hasFVar || value.hasMVar) || visited.contains value then continue
     visited := visited.insert value
     Core.checkSystem "DCP comparison terms"
     let args := value.getAppArgs
     if args.size == 6 then
       let a := args[4]!
       let b := args[5]!
+      let aVaries := a.hasFVar || a.hasMVar
+      let bVaries := b.hasFVar || b.hasMVar
       if value.isAppOf ``HAdd.hAdd || value.isAppOf ``HSub.hSub ||
           ((value.isAppOf ``HMul.hMul || value.isAppOf ``HSMul.hSMul) &&
-            (!opaqueNonlinear || !a.hasFVar || !b.hasFVar)) ||
-          (value.isAppOf ``HDiv.hDiv && (!opaqueNonlinear || !b.hasFVar)) then
+            (!opaqueNonlinear || !aVaries || !bVaries)) ||
+          (value.isAppOf ``HDiv.hDiv && (!opaqueNonlinear || !bVaries)) then
         pending := a :: b :: pending
         continue
     if value.isAppOfArity ``Neg.neg 3 then
       pending := args[2]! :: pending
     else
-      terms := terms.push (if opaqueNonlinear then comparisonTermKey value else value)
+      let term ← if opaqueNonlinear then Expr.reduceStructure value (preserveLets := true)
+        else pure value
+      terms := terms.push term
   return terms
+
+private def comparisonKeys (comparison : Expr) : MetaM (Array Expr) := do
+  return (← comparisonTerms comparison (opaqueNonlinear := true)).map comparisonTermKey
 
 -- Comparisons can establish a bound through intermediate terms. Follow shared
 -- terms without entering the arguments of opaque nonlinear expressions.
@@ -351,12 +357,12 @@ private def focusedComparisons (goal : Expr) (proofs : Array Expr) :
   let mut relevant : Std.HashSet Nat := {}
   for index in [:comparisons.size] do
     let comparison := comparisons[index]!
-    let terms ← comparisonTerms comparison (opaqueNonlinear := true)
+    let terms ← comparisonKeys comparison
     termsByProof := termsByProof.push terms
     if terms.isEmpty then relevant := relevant.insert index
     for term in terms do
       occurrences := occurrences.insert term ((occurrences[term]?.getD #[]).push index)
-  let mut pending := (← comparisonTerms goal (opaqueNonlinear := true)).toList
+  let mut pending := (← comparisonKeys goal).toList
   let mut seen : ExprSet := {}
   while let term :: rest := pending do
     pending := rest
@@ -461,7 +467,7 @@ private partial def fromRules (goal : Expr) (depth : Nat) : SearchM (Option Expr
 -- Intrinsic rules are speculative: reserve most of the caller's allowance for
 -- whole-expression bounds. Every attempted step still charges the shared budget.
 -- Local slice exhaustion is not a failure of the overall evidence search.
-private partial def tryIntrinsic (goal : Expr) (depth : Nat) (facts : Array Expr) :
+private partial def tryIntrinsic (goal : Expr) (depth : Nat) (linear : LinearFacts) :
     SearchM (Option Expr) := do
   let context ← read
   let allowance ← match context.remaining? with
@@ -479,8 +485,8 @@ private partial def tryIntrinsic (goal : Expr) (depth : Nat) (facts : Array Expr
     context.charge
   let action : MetaM (Option Expr) :=
     ((proveStructural goal depth).run { context with
-      intrinsicOnly := true
-      facts := facts
+      intrinsicLinear? := some linear
+      facts := linear.proofs
       charge := charge
       remaining? := some remaining.get }).run' {}
   attempt goal <| tryCatchRuntimeEx
@@ -498,15 +504,23 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
   let goal ← instantiateMVars goal
   if goal.hasMVar || (← read).active.contains goal then return none
   withReader (fun context => { context with active := context.active.insert goal }) do
-    if (← read).intrinsicOnly then
-      let facts := (← read).facts
-      unless facts.isEmpty do
+    if let some linear := (← read).intrinsicLinear? then
+      let mut linear := { linear with arithmeticAt := 0 }
+      let mut comparison? := none
+      unless linear.proofs.isEmpty do
         if let some comparison ← realComparison? goal then
           let comparison ← reduceComparisonCoordinates comparison spend
-          let (exact, relevant) ← focusedComparisons comparison facts
-          if exact.isSome then return exact
-          if let some proof ← tryLinearArithmetic comparison relevant then return some proof
-      return ← attempt goal <| proveStructural goal depth
+          comparison? := some comparison
+          let (proof, focused) ← tryFocusedLinearFacts comparison linear
+          if proof.isSome then return proof
+          linear := focused
+      if let some proof ← attempt goal <| proveStructural goal depth then return some proof
+      if linear.families.isEmpty then return none
+      let specializedComparison? ← match comparison? with
+        | some comparison => pure (some comparison)
+        | none => (← realComparison? goal).mapM (reduceComparisonCoordinates · spend)
+      let some comparison := specializedComparison? | return none
+      return (← specializeLocalComparisons comparison linear depth).1
     let (facts, byType) ← availableFacts
     if let some proof := byType[goal]? then return some proof
     for fact in facts do
@@ -724,6 +738,33 @@ private partial def tryFocusedLinearFacts (goal : Expr) (linear : LinearFacts) :
   if relevant.size == linear.proofs.size then return ← tryLinearFacts goal linear
   return (← tryLinearArithmetic goal relevant, linear)
 
+-- Specialize scoped bounds at typed terms of the goal, then try their connected
+-- comparisons before extending the search to other expressions.
+private partial def specializeLocalComparisons (goal : Expr) (linear : LinearFacts) (depth : Nat) :
+    SearchM (Option Expr × LinearFacts) := do
+  if linear.families.isEmpty then return (none, linear)
+  let args := goal.getAppArgs
+  let mut targets := #[args[args.size - 2]!, args[args.size - 1]!].filter (·.hasFVar)
+  for term in ← comparisonTerms goal (opaqueNonlinear := true) do
+    unless targets.contains term do targets := targets.push term
+  if targets.isEmpty then return (none, linear)
+  let specialized ← withComparisonSearch .direct do
+    let mut linear := linear
+    let mut targets := targets
+    for family in linear.families do
+      for template in family do
+        if let some comparison ← attemptProof none do
+            matchLinearFact targets (← template.openFact) linear.types depth then
+          linear ← linear.add comparison
+          -- An indexed term can select the next family without enumerating indices.
+          for endpoint in ← comparisonTerms (← inferType comparison) (opaqueNonlinear := true) do
+            let head := endpoint.getAppFn
+            if (head.isFVar || head.isProj) && !targets.contains endpoint then
+              targets := targets.push endpoint
+    return linear
+  if specialized.proofs.size == linear.proofs.size then return (none, linear)
+  tryFocusedLinearFacts goal specialized
+
 -- A MapsTo obligation has already opened its evaluation point and domain hypothesis.
 -- Specialize checked ranges there and add each relevant comparison once.
 private partial def collectCheckedLinear (goal : Expr) (initial : LinearFacts) :
@@ -845,34 +886,18 @@ private partial def prepareLinear (goal : Expr) (facts : Array Expr) (depth : Na
   let earlySign ← tryLinearBeforeSignRules goal
   let inEvaluationScope := (← read).evaluation?.isSome
   -- Try exact local sign premises before exploring unrelated comparison endpoints.
-  let tryIntrinsicEarly := earlySign && (!inEvaluationScope || !linear.proofs.isEmpty)
+  let tryIntrinsicEarly :=
+    earlySign && (!inEvaluationScope || !linear.proofs.isEmpty || !linear.families.isEmpty)
   if tryIntrinsicEarly then
-    if let some proof ← tryIntrinsic goal depth linear.proofs then return (some proof, linear)
-  let args := goal.getAppArgs
-  let targets := #[args[args.size - 2]!, args[args.size - 1]!].filter (·.hasFVar)
-  unless targets.isEmpty do
-    linear ← withComparisonSearch .direct do
-      let mut linear := linear
-      let mut targets := targets
-      for family in linear.families do
-        for template in family do
-          if let some comparison ← attemptProof none do
-              matchLinearFact targets (← template.openFact) linear.types depth then
-            linear ← linear.add comparison
-            -- An indexed endpoint can select the next family without enumerating
-            -- indices. Leave compound arithmetic endpoints to the regular search.
-            let args := (← inferType comparison).getAppArgs
-            for endpoint in #[args[args.size - 2]!, args[args.size - 1]!] do
-              let head := endpoint.getAppFn
-              if (head.isFVar || head.isProj) && !targets.contains endpoint then
-                targets := targets.push endpoint
-      return linear
-  let (result, prepared) ← proveLinearFacts goal linear depth
+    if let some proof ← tryIntrinsic goal depth linear then return (some proof, linear)
+  let (result, specialized) ← specializeLocalComparisons goal linear depth
+  if result.isSome then return (result, specialized)
+  let (result, prepared) ← proveLinearFacts goal specialized depth
   if result.isSome then return (result, prepared)
   let (result, checked) ← collectCheckedLinear goal prepared
   if result.isSome then return (result, checked)
   if earlySign && !tryIntrinsicEarly then
-    if let some proof ← tryIntrinsic goal depth checked.proofs then return (some proof, checked)
+    if let some proof ← tryIntrinsic goal depth checked then return (some proof, checked)
   return (none, checked)
 
 private partial def proveLinear (goal : Expr) (facts : Array Expr)
@@ -1128,14 +1153,19 @@ private partial def matchLinearFact (targets : Array Expr) (fact : ScopedFact)
   let comparison ← inferType fact.proof
   if known.contains comparison then return none
   let args := comparison.getAppArgs
-  for target in targets do
-    for endpoint in #[args[args.size - 2]!, args[args.size - 1]!] do
-      unless ← spend do return none
-      if let some proof ← attemptProof none do
-          unless ← withReducible (isDefEq target endpoint) do return none
-          completeLinearFact fact #[] known depth then
-        return some proof
-  return none
+  let endpoints := #[args[args.size - 2]!, args[args.size - 1]!]
+  let matchTerms (terms : Array Expr) : SearchM (Option Expr) := do
+    for target in targets do
+      for term in terms do
+        unless ← spend do return none
+        if let some proof ← attemptProof none do
+            unless ← withReducible (isDefEq target term) do return none
+            completeLinearFact fact #[] known depth then
+          return some proof
+    return none
+  if let some proof ← matchTerms endpoints then return some proof
+  let terms ← comparisonTerms comparison (opaqueNonlinear := true)
+  matchTerms (terms.filter (!endpoints.contains ·))
 
 private partial def proveDifferenceSign (sign : Sign) (a b : Q(ℝ))
     (depth : Nat) : SearchM (Option Expr) := do
