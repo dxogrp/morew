@@ -84,14 +84,10 @@ arbitrary vector functions remain unchanged. -/
 partial def reduceCoordinates [Monad m] [MonadLiftT MetaM m]
     (expression : Expr) (charge : m Bool := pure true) : m Expr := do
   let expression ← Expr.reduceStructure expression (preserveLets := true)
-  let args := expression.getAppArgs
   if expression.isAppOfArity ``Matrix.vecCons 5 then
     unless ← charge do return expression
-    let some index ← getNatValue? (← whnf (← mkAppM ``Fin.val #[args[4]!]))
-      | return expression
-    if index == 0 then return ← reduceCoordinates args[2]! charge
-    let tailIndex ← mkAppM ``Fin.ofNat #[args[1]!, mkNatLit (index - 1)]
-    return ← reduceCoordinates (mkApp args[3]! tailIndex) charge
+    if let some coordinate ← Expr.literalVectorCoordinate? expression then
+      return ← reduceCoordinates coordinate charge
   return expression
 
 /-- Recognize real equality or canonical real order, orienting inequalities as `≤` or `<`. -/

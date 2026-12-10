@@ -12,7 +12,7 @@ import MorewTest.DCP.CheckSupport
 
 namespace MorewTest.DCP.ExtendedAtoms
 
-open Lean Lean.Meta Lean.Elab.Term
+open Lean Lean.Meta Lean.Elab.Term Qq
 open Matrix Morew Morew.DCP MorewTest.DCP.Check
 
 private meta def checkNative (term : TSyntax `term) (curvature : Curvature)
@@ -99,6 +99,21 @@ run_elab do
     let source ← MorewTest.Affine.elaborate term
     check source { domain, convexity } .convex false config
   assertRejected (← `(fun x : ℝ => Fn.entr x)) .concave
+
+-- The entropy domain uses the index proof when a vector tail has symbolic length.
+run_elab do
+  withLocalDeclDQ `n q(ℕ) fun n => do
+    withLocalDeclDQ `hn q(1 < $n) fun hn => do
+      withLocalDeclDQ `y q(Fin $n → ℝ) fun y => do
+        let entry : Q(ℝ) := q($y ⟨1, $hn⟩)
+        let tail : Q(ℝ) := q(Matrix.vecCons 0 $y ⟨2, Nat.succ_lt_succ $hn⟩)
+        let source : Q(ℝ → ℝ) := q(fun x : ℝ => Fn.entr (x + $entry))
+        let projected : Q(ℝ → ℝ) := q(fun x : ℝ =>
+          Fn.entr (Matrix.vecCons 0 (fun i => x + $y i) ⟨2, Nat.succ_lt_succ $hn⟩))
+        for (objective, lower) in #[(source, tail), (projected, entry)] do
+          let domain := q(Set.Ici (-$lower))
+          let convexity := q(convex_Ici (𝕜 := ℝ) (-$lower))
+          check objective { domain, convexity } .concave true (some { maxExpansionDepth := 0 })
 
 run_elab do
   assertDCP (← `(fun (n : ℕ) (Q : Matrix (Fin n) (Fin n) ℝ) (_hQ : Q.PosSemidef)
