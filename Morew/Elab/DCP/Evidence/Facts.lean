@@ -490,16 +490,9 @@ def proveNumeric (goal : Expr) : SearchM (Option Expr) := do
   if !numericGoal.hasFVar then
     if let some proof ← attempt goal do
         let proof ← RealOrder.withInstances do
-          let mut normalized : Simp.Result := { expr := numericGoal }
-          if numericGoal.isAppOfArity ``LT.lt 4 then
-            let args := numericGoal.getAppArgs
-            let exponent : Q(ℝ) := args[3]!
-            if exponent.isAppOfArity ``ENNReal.toReal 1 &&
-                (← isDefEq numericGoal (RealOrder.lt q(1) exponent)) then
-              normalized ← Morew.Elab.Evidence.normalizeToReal numericGoal
-          let ⟨true, proof⟩ ← Mathlib.Meta.NormNum.deriveBool normalized.expr
+          let ⟨true, proof⟩ ← Mathlib.Meta.NormNum.deriveBool numericGoal
             | throwError "closed numerical evidence was not established"
-          normalized.mkEqMPR proof
+          return proof
         pure (some proof) then
       return some proof
   return none

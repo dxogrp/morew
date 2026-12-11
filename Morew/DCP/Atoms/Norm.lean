@@ -84,16 +84,16 @@ def withLpNormTop {n : Nat} : Atom Set.univ .convex (fun x : Fin n → ℝ => �
         (piNorm (n := n)).monotonicity.sound (Set.mem_univ x) (Set.mem_univ y) hxy }
   ranges := [{ target := Set.Ici 0, sound := fun x _ => norm_nonneg (WithLp.toLp ∞ x) }]
 
-/-- The finite `p`-norm for a fixed exponent strictly greater than one. -/
-def withLpNorm {n : Nat} (p : ℝ≥0∞) (hp : 1 < p.toReal) :
+/-- The finite `p`-norm for a fixed exponent at least one. -/
+def withLpNorm {n : Nat} (p : ℝ≥0∞) (hp : 1 ≤ p.toReal) :
     Atom Set.univ .convex (fun x : Fin n → ℝ => ‖WithLp.toLp p x‖) := by
   have hFinite : p ≠ ∞ := by
     rintro rfl
-    exact (not_lt_of_ge (zero_le_one : (0 : ℝ) ≤ 1))
+    exact (not_le_of_gt (zero_lt_one : (0 : ℝ) < 1))
       (by simpa only [ENNReal.toReal_top] using hp)
   let _ : Fact (1 ≤ p) :=
-    ⟨(ENNReal.toReal_le_toReal (by simp) hFinite).mp (by simpa using hp.le)⟩
-  exact finiteWithLpNorm p (zero_lt_one.trans hp)
+    ⟨(ENNReal.toReal_le_toReal ENNReal.one_ne_top hFinite).mp (by simpa using hp)⟩
+  exact finiteWithLpNorm p (zero_lt_one.trans_le hp)
 
 /-- The named one-norm. -/
 def norm1 {n : Nat} : Atom Set.univ .convex (Fn.norm1 (n := n)) :=

@@ -61,9 +61,20 @@ run_elab do
 run_elab do
   assertDCP (← `(fun (n : ℕ) (p : ℝ≥0∞) (_hp : 1 < p.toReal) (x : Fin n → ℝ) =>
     ‖WithLp.toLp p (fun i => (x i) ^ 2)‖)) .convex 3
+  assertDCP (← `(fun (p : ℝ≥0∞) (_hp : 1 < p) (_finite : p < ∞) (x : Fin 3 → ℝ) =>
+    ‖WithLp.toLp p x‖)) .convex 3
+  assertDCP (← `(fun (p : ℝ≥0∞) (_hp : 1 ≤ p) (_finite : p ≠ ∞) (x : Fin 3 → ℝ) =>
+    ‖WithLp.toLp p x‖)) .convex 3
+  assertDCP (← `(fun (p : ℝ) (_hp : 1 < p) (x : Fin 3 → ℝ) =>
+    ‖WithLp.toLp (ENNReal.ofReal p) x‖)) .convex 2
+  assertDCP (← `(fun x : Fin 3 → ℝ => ‖WithLp.toLp (ENNReal.ofReal (3 / 2)) x‖)) .convex
+  assertDCP (← `(fun x : Fin 3 → ℝ => ‖WithLp.toLp 1.5 x‖)) .convex
+  assertDCP (← `(fun x : Fin 3 → ℝ => ‖WithLp.toLp 1.0 x‖)) .convex
   assertDCP (← `(fun (n : ℕ) (x : Fin n → ℝ) =>
     ‖WithLp.toLp (3 / 2) (fun i => (x i) ^ 2)‖)) .convex 1
   assertRejected (← `(fun (p : ℝ≥0∞) (x : Fin 2 → ℝ) => ‖WithLp.toLp p x‖)) .convex 1
+  assertRejected (← `(fun (p : ℝ≥0∞) (_hp : 1 < p) (x : Fin 3 → ℝ) =>
+    ‖WithLp.toLp p x‖)) .convex 2
   assertRejected (← `(fun x : Fin 2 → ℝ => ‖WithLp.toLp (1 / 2) x‖)) .convex
 
 run_elab do
