@@ -201,10 +201,11 @@ def infer (session : AnalysisSession) (input feasible : Expr)
   for index in [:manuals.size] do
     if admitted[index]!.isNone then
       let manual := manuals[index]!
+      let obligation := m!"could not prove original feasibility implies membership in " ++
+        m!"the supplied domain {manual.domain.domain}"
       let reason := match (manualErrors[index]!.map (·.2)).getD .unavailable with
-        | .unavailable => m!"could not prove original feasibility implies membership in " ++
-            m!"the supplied domain {manual.domain.domain}"
-        | failure => m!"{session.evidenceFailure failure} while proving domain inclusion"
+        | .unavailable => obligation
+        | failure => m!"{obligation}\nDCP analysis {session.evidenceFailure failure}."
       return .error {
         expression := manual.source
         reason := ← addMessageContext m!"{manual.label}: {reason}" }
@@ -214,7 +215,8 @@ def infer (session : AnalysisSession) (input feasible : Expr)
       let reason := (errors[index]!.map (·.2.reason)).getD m!"no constraint derivation was found"
       return .error {
         expression := guard.source
-        reason := ← addMessageContext m!"constraint `{guard.label}` ({guard.source}): {reason}" }
+        reason := ← addMessageContext m!"constraint `{guard.label}` ({guard.source}): {reason}\n\
+          Supply a constraint certificate with `dcp at {guard.label} using ...`." }
   let finalSubsets ← finalSubsets domains
   let restrict ← mkAppOptM ``Morew.DCP.ConstraintDerivation.restrict
     #[some input, some group, some module]

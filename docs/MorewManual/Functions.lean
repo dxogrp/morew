@@ -183,8 +183,9 @@ or `^`, with exponents `α` and `1 - α` in that order.
 # Vector functions
 
 In this table $`x\in\mathbf{R}^n` with $`n>0`.
-The three named norms, `Fn.sumLargest`, and vector quadratic-over-linear forms
+The vector norms, `Fn.sumLargest`, and vector quadratic-over-linear forms
 also accept empty vectors, with value zero on their stated domains.
+`Fn.geoMean` and `Fn.invProd` take the value one on empty vectors.
 
 :::table (tag := "functions-vector") +header
 *
@@ -273,14 +274,16 @@ also accept empty vectors, with value zero on their stated domains.
   * {functionSymbol decreasing}[]
 :::
 
-The native norm of `Fin n → ℝ` is the infinity norm; `EuclideanSpace` uses
-the Euclidean norm. Squared Euclidean norms may also be written `‖x‖ ^ 2`.
+The native norm of `Fin n → ℝ` is the infinity norm. `EuclideanSpace` uses
+the Euclidean norm, with squared norm `‖x‖ ^ 2`.
 
-For `WithLp`, `p : ℝ≥0∞`; the formula uses `p.toReal`.
+For `WithLp.toLp p` with `p : ℝ≥0∞`, the finite formula uses `p.toReal`.
+The exponents `1`, `2`, and `∞` give the three named norms.
+
 For finite extrema, `s` is a `Finset` and `hs : s.Nonempty`.
-For `Fn.sumLargest`, $`x_{[1]}\geq\cdots\geq x_{[n]}` are the sorted coordinates;
-$`k=0` gives zero and $`k\geq n` gives the full sum. Its linear epigraph
-representation requires $`k\leq n`.
+For `Fn.sumLargest`, $`x_{[1]}\geq\cdots\geq x_{[n]}` are the sorted coordinates.
+The value is zero for $`k=0` and the full sum for $`k\geq n`.
+Its linear epigraph representation requires $`k\leq n`.
 
 # Matrix functions
 

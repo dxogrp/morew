@@ -196,16 +196,16 @@ run_elab do
   let domain ← MorewTest.Affine.elaborate (← `(fun n : ℕ => {p : (Fin n → ℝ) × ℝ | 0 ≤ p.2}))
   let convexity ← MorewTest.Affine.elaborate (← `(fun n : ℕ =>
     (convex_Ici (𝕜 := ℝ) (0 : ℝ)).affine_preimage (AffineMap.snd : ((Fin n → ℝ) × ℝ) →ᵃ[ℝ] ℝ)))
-  for (term, success) in #[
-      (← `(fun (n : ℕ) (p : (Fin n → ℝ) × ℝ) =>
-        (Fn.norm2 (p.1 + 1) ^ 2 / (1 + Real.sqrt p.2)) ^ 2), true),
-      (← `(fun (n : ℕ) (p : (Fin n → ℝ) × ℝ) =>
-        ‖WithLp.toLp 2 (p.1 + 1)‖ ^ 2 / (1 + Real.sqrt p.2)), true),
-      (← `(fun (n : ℕ) (p : (Fin n → ℝ) × ℝ) =>
-        Fn.norm2 (fun i => (p.1 i) ^ 2) ^ 2 / (1 + Real.sqrt p.2)), false)] do
+  for term in #[
+      ← `(fun (n : ℕ) (p : (Fin n → ℝ) × ℝ) =>
+        (Fn.norm2 (p.1 + 1) ^ 2 / (1 + Real.sqrt p.2)) ^ 2),
+      ← `(fun (n : ℕ) (p : (Fin n → ℝ) × ℝ) =>
+        ‖WithLp.toLp 2 (p.1 + 1)‖ ^ 2 / (1 + Real.sqrt p.2)),
+      ← `(fun (n : ℕ) (p : (Fin n → ℝ) × ℝ) =>
+        Fn.norm2 (fun i => (p.1 i) ^ 2) ^ 2 / (1 + Real.sqrt p.2))] do
     let expression ← MorewTest.Affine.elaborate term
     lambdaBoundedTelescope expression 1 fun args source =>
-      check source { domain := domain.beta args, convexity := convexity.beta args } .convex success
+      check source { domain := domain.beta args, convexity := convexity.beta args } .convex true
         (some { maxExpansionDepth := 0 })
 
 end MorewTest.DCP.ExtendedAtoms

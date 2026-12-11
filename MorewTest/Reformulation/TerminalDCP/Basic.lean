@@ -6,6 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.Reformulation.DCP
+import MorewTest.DiagnosticsSupport
 
 /-! Terminal DCP certificates, complete named constraints, and explicit evidence. -/
 
@@ -195,9 +196,16 @@ def parameterized (predicate : ℝ → Prop) (offset : ℝ) :=
 section
 variable (predicate : ℝ → Prop) (offset : ℝ) (h : Convex ℝ {x | predicate x})
 
+#guard_error_fragments ["constraint `allowed`", "dcp at allowed using"] in
+reformulation automaticParameterized : (parameterized predicate offset) := by dcp
+
 reformulation certifiedParameterized : (parameterized predicate offset) := by
   dcp at allowed using ⟨Set.univ, convex_univ,
     .convexSet (by simpa only [Set.univ_inter] using h)⟩
+
+example : (certifiedParameterized.dcpForm predicate offset h).data.toProblem =
+    parameterized predicate offset :=
+  (certifiedParameterized.dcpForm predicate offset h).represents
 
 end
 

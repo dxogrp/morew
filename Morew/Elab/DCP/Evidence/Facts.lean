@@ -6,6 +6,7 @@ module
 
 public import Morew.Elab.DCP.Evidence.Rules
 public import Morew.Elab.Evidence
+public import Morew.Fn.Cvar
 public import Mathlib.Data.Fin.VecNotation
 public import Mathlib.Tactic.Linarith
 
@@ -14,7 +15,7 @@ public meta import Morew.Elab.Finite
 public meta import Morew.Elab.RealOrder
 public meta import Morew.Elab.DCP.Evidence.SearchContext
 
-/-! Prepare scoped facts, typed comparison indexes, and checked ranges for DCP evidence search. -/
+/-! Prepare scoped facts and typed comparison indexes for DCP evidence search. -/
 
 public meta section
 
@@ -42,7 +43,8 @@ def membershipContext : MetaM Simp.Context := do
       let mut theorems : SimpTheorems := {}
       for name in #[``Set.mem_univ, ``Set.mem_setOf_eq, ``Set.mem_inter_iff,
           ``Set.mem_Ioi, ``Set.mem_Iio, ``Set.mem_Ici, ``Set.mem_Iic,
-          ``Set.mem_Icc, ``Set.mem_Ico, ``Set.mem_Ioc, ``Set.mem_Ioo, ``Set.mem_pi] do
+          ``Set.mem_Icc, ``Set.mem_Ico, ``Set.mem_Ioc, ``Set.mem_Ioo, ``Set.mem_pi,
+          ``true_implies] do
         theorems ← theorems.addConst name
       let updated := if exporting then (internal, some theorems) else (some theorems, exported)
       modifyEnv fun env => membershipExtension.setState env updated
@@ -75,13 +77,27 @@ def availableFacts : SearchM (Array Expr × ExprMap Expr) := do
       byType := byType.insert type proof
       facts := facts.push proof
   for declaration in ← getLCtx do
-    if !declaration.isImplementationDetail && !byType.contains declaration.type &&
-        (← isProp declaration.type) &&
-        (← Morew.Elab.Evidence.complete declaration.toExpr) then
-      byType := byType.insert declaration.type declaration.toExpr
-      facts := facts.push declaration.toExpr
+    if declaration.isImplementationDetail || byType.contains declaration.type then continue
+    let proof ←
+      if declaration.type.isAppOfArity ``Fact 1 then
+        mkAppOptM ``Fact.out #[some declaration.type.appArg!, some declaration.toExpr]
+      else if ← isProp declaration.type then pure declaration.toExpr
+      else continue
+    let type ← inferType proof
+    if !byType.contains type && (← Morew.Elab.Evidence.complete proof) then
+      byType := byType.insert type proof
+      facts := facts.push proof
   return (facts, byType)
 
+/-- Reveal the head of a premise alias without unfolding the operands of comparisons. -/
+def premiseShape (type : Expr) (stop : Expr → Bool := fun _ => false) : SearchM Expr :=
+  controlAt MetaM fun run =>
+    withTransparency .default <| whnfHeadPred type fun type => run do
+      if stop type || !type.getAppFn.isConst ||
+          #[``Membership.mem, ``Set.MapsTo, ``Fact, ``LE.le, ``LT.lt, ``Eq, ``Ne,
+            ``Not, ``And, ``Or, ``Iff, ``True, ``False].any type.isAppOf then
+        return false
+      spend
 
 private def scopedProofHead? (type : Expr) : MetaM (Option ScopedProofHead) := do
   let type ← withReducible (whnf type)
@@ -403,84 +419,16 @@ def comparisonWidth (goal : Expr) (proofs : Array Expr) : MetaM Nat := do
     bounded := (bounded.insert args[args.size - 2]!).insert args[args.size - 1]!
   return (← comparisonTerms goal bounded).size
 
--- A sum's membership proof can determine an index absent from its summand.
-private partial def completeRangeArguments (parameters facts : Array Expr) :
-    SearchM (Option (Array Expr)) := do
-  let arguments ← parameters.mapM instantiateMVars
-  unless arguments.any (·.hasMVar) do return some arguments
-  let pending := arguments.filter (·.isMVar)
-  let some first := pending[0]? | return none
-  let premise? ← pending.findM? fun parameter => do isProp (← inferType parameter)
-  let parameter := premise?.getD first
-  let type ← inferType parameter
-  let candidates ← if premise?.isSome then pure facts else do
-    -- A uniform coordinate can omit its index without a matching membership premise.
-    let mut locals := #[]
-    for declaration in ← getLCtx do
-      unless declaration.isImplementationDetail do
-        locals := locals.push declaration.toExpr
-    pure locals.reverse
-  -- Later premises can depend on this choice. Keep it only if it leads to a
-  -- complete specialization.
-  for candidate in candidates do
-    unless ← spend do return none
-    let completed ← controlAt MetaM fun run => withoutModifyingState <| run do
-      unless ← withReducible (isDefEq type (← inferType candidate)) do return none
-      parameter.mvarId!.assign candidate
-      completeRangeArguments parameters facts
-    if completed.isSome then return completed
-  return none
-
-/-- Match a closed range family at the current decision point. Candidate indices
-come from occurrences of this function in the goal and its local premises. -/
-def checkedSpecializations (goal function point pointType : Expr) (facts : Array Expr) :
-    SearchM (Array (Array Expr)) := do
-  unless ← spend do return #[]
-  let type ← whnf (← inferType function)
-  let .forallE _ input output _ := type | return #[]
-  if output.isConstOf ``Real then
-    unless ← withReducible (isDefEq input pointType) do return #[]
-    let application ← Expr.reduceStructure (mkApp function point)
-    let value ← normalizeComparisonOperand application spend
-    return if (goal.find? (· == value)).isSome then #[#[]] else #[]
-  controlAt MetaM fun run => withoutModifyingState <| run do
-    let (arguments, _, output) ← forallMetaTelescopeReducing type
-    unless output.isConstOf ``Real && arguments.size > 1 do return #[]
-    unless ← withReducible (isDefEq (← inferType arguments.back!) pointType) do return #[]
-    let parameters := arguments.extract 0 (arguments.size - 1)
-    let application ← Expr.reduceStructure (mkAppN function (parameters.push point))
-    let value ← normalizeComparisonOperand application spend
-    let mut pending := [goal]
-    let mut seen : ExprSet := {}
-    let mut result := #[]
-    let facts := facts.reverse
-    while let term :: rest := pending do
-      pending := rest
-      if term.hasLooseBVars || seen.contains term then continue
-      seen := seen.insert term
-      unless ← spend do break
-      if term.getAppFn == value.getAppFn && term.getAppNumArgs == value.getAppNumArgs then
-        let specialized ← controlAt MetaM fun run => withoutModifyingState <| run do
-          unless ← withReducible (isDefEq value term) do return none
-          completeRangeArguments parameters facts
-        if let some arguments := specialized then
-          unless result.contains arguments do result := result.push arguments
-      match term with
-      | .app .. => pending := term.getAppArgs.toList ++ pending
-      | .proj _ _ value | .mdata _ value => pending := value :: pending
-      | _ => pure ()
-    return result
-
-
 /-- Recognize expressions with a fixed nonnegativity rule. -/
 def hasNonnegativeSignRule (value : Expr) : Bool :=
-  #[``Real.exp, ``Real.sqrt, ``Real.rpow, ``abs, ``PosPart.posPart, ``HPow.hPow].any
+  #[``Real.exp, ``Real.sqrt, ``Real.rpow, ``abs, ``PosPart.posPart, ``HPow.hPow,
+    ``Morew.Fn.geoMean, ``Morew.Fn.sumLargest, ``Morew.Fn.cvar].any
     (value.getAppFn.isConstOf ·)
 
 /-- Recognize arithmetic expressions with sign-dependent structural rules. -/
 def hasGeneralSignRule (value : Expr) : Bool :=
   #[``HMul.hMul, ``HSMul.hSMul, ``HDiv.hDiv, ``Inv.inv, ``Min.min, ``Max.max,
-    ``Finset.sum].any (value.getAppFn.isConstOf ·)
+    ``Finset.sum, ``Finset.sup', ``Finset.inf'].any (value.getAppFn.isConstOf ·)
 
 /-- Prove a closed numerical proposition after resolving local lets. -/
 def proveNumeric (goal : Expr) : SearchM (Option Expr) := do
@@ -496,9 +444,8 @@ def proveNumeric (goal : Expr) : SearchM (Option Expr) := do
       return some proof
   return none
 
--- Visit only the entries present in explicit vector notation, using the
--- shared allowance. Each recursive result proves the predicate at every index.
-private partial def proveLiteralEntries (predicate vector : Expr)
+/-- Prove a predicate on explicit vector entries using the caller's proof search. -/
+partial def proveLiteralEntries (predicate vector : Expr)
     (proveEntry : Expr → SearchM (Option Expr)) : SearchM (Option Expr) := do
   unless ← spend do return none
   if vector.isAppOfArity ``Matrix.vecEmpty 1 then
@@ -624,5 +571,43 @@ def tryClosedThreshold (goal : Expr) (proofs : Array Expr) : SearchM (Option Exp
         else bound.transProof residual proof numerical target.strict then
       return some result
   return none
+
+/-- Try arithmetic on the connected comparisons and record completed trials. -/
+def tryFocusedLinearFacts (goal : Expr) (linear : LinearFacts)
+    (checkThresholds : Bool := true) :
+    SearchM (Option Expr × LinearFacts) := do
+  if let some proof := linear.byType[goal]? then return (some proof, linear)
+  if linear.proofs.isEmpty then return (none, linear)
+  let structural := (← read).intrinsic?.any (·.pass == .structural)
+  if structural && checkThresholds then
+    if let some proof ← tryClosedThreshold goal linear.proofs then return (some proof, linear)
+  let relevant ← linear.focusedComparisons goal
+  let trial := some (goal, relevant)
+  if relevant.isEmpty || trial == linear.focusedArithmetic? then return (none, linear)
+  -- An isolated bound on the same term is handled above. Use arithmetic when
+  -- a bound constrains the variable terms of an affine endpoint in the goal.
+  if structural && relevant.size == 1 then
+    let comparison ← inferType relevant[0]!
+    let hasArithmetic := fun comparison =>
+      (comparisonEndpoints comparison).any (fun term => (arithmeticApplication? term).isSome)
+    unless comparison.isAppOf ``Eq || hasArithmetic comparison do
+      let some order ← signSearchOrder goal | return (none, linear)
+      unless #[order.left, order.right].any
+          (fun term => term.hasFVar && (arithmeticApplication? term).isSome) do
+        return (none, linear)
+      let terms ← comparisonTerms comparison (opaqueNonlinear := true)
+      let goalTerms := (← comparisonTerms goal (opaqueNonlinear := true)).map comparisonTermKey
+      unless !terms.isEmpty && terms.all (fun term => goalTerms.contains (comparisonTermKey term)) do
+        return (none, linear)
+  let compare : SearchM (Option Expr × LinearFacts) := do
+    unless ← spend do return (none, linear)
+    let proof ← attemptLinearArithmetic goal relevant
+    return (proof, { linear with focusedArithmetic? := trial })
+  let some intrinsic := (← read).intrinsic? | return ← compare
+  let wasConnected ← intrinsic.connectedArithmetic.get
+  intrinsic.connectedArithmetic.set true
+  let result ← compare
+  if result.1.isNone then intrinsic.connectedArithmetic.set wasConnected
+  return result
 
 end Morew.Elab.DCP.Evidence.Search

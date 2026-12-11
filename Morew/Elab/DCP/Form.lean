@@ -232,7 +232,8 @@ private meta def buildWithAlgebra (presentation : PresentationState)
       checkAt presentation.objective m!"objective" do
         match ← session.derive presentation.objective inferred.domain curvature with
         | .ok result => pure result
-        | .error error => throwError error.reason
+        | .error error =>
+          throwError m!"{error.reason}\nSupply an objective certificate with `dcp using ...`."
   let (table, feasibleIff) ← assembleRows input inferred.domain.domain
     (presentation.constraints.map (·.predicate)) rows
   let sense := mkConst <| match presentation.sense with

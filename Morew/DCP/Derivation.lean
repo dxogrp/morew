@@ -65,6 +65,16 @@ inductive Derivation : Set X → Curvature → (X → ℝ) → Type (max u 1) wh
       (s : Finset ι) (domain_convex : Convex ℝ domain)
       (terms : ∀ i ∈ s, Derivation domain curvature (f i)) :
       Derivation domain curvature (fun x => ∑ i ∈ s, f i x)
+  /-- Take the supremum of a finite nonempty family of convex terms. -/
+  | sup' {domain : Set X} {ι : Type} {f : ι → X → ℝ}
+      (s : Finset ι) (hs : s.Nonempty) (domain_convex : Convex ℝ domain)
+      (terms : ∀ i ∈ s, Derivation domain .convex (f i)) :
+      Derivation domain .convex (fun x => s.sup' hs (fun i => f i x))
+  /-- Take the infimum of a finite nonempty family of concave terms. -/
+  | inf' {domain : Set X} {ι : Type} {f : ι → X → ℝ}
+      (s : Finset ι) (hs : s.Nonempty) (domain_convex : Convex ℝ domain)
+      (terms : ∀ i ∈ s, Derivation domain .concave (f i)) :
+      Derivation domain .concave (fun x => s.inf' hs (fun i => f i x))
   /-- Restrict to a smaller certified convex domain, keeping the total function. -/
   | restrict {domain smaller : Set X} {curvature : Curvature} {f : X → ℝ}
       (derivation : Derivation domain curvature f) (subset : smaller ⊆ domain)
@@ -152,6 +162,12 @@ inductive Derivation : Set X → Curvature → (X → ℝ) → Type (max u 1) wh
       (arguments : ∀ i, Derivation domain (directions i).concaveInput (fun x => g x i))
       (range : Set.MapsTo g domain atomDomain) (monotone : MonotoneArgsOn directions atomDomain f) :
       Derivation domain .concave (fun x => f (g x))
+  /-- Compose a convex atom increasing in coordinate magnitudes. -/
+  | compAbsArgsConvex {domain : Set X} {ι : Type} {f : (ι → ℝ) → ℝ} {g : X → ι → ℝ}
+      (atom : Atom Set.univ .convex f) (domain_convex : Convex ℝ domain)
+      (arguments : ∀ i, Derivation domain .convex (fun x => |g x i|))
+      (monotone : MonotoneAbsArgsOn f) :
+      Derivation domain .convex (fun x => f (g x))
 
 /-- Every expression derivation implies its semantic curvature statement. -/
 theorem Derivation.sound {domain : Set X} {curvature : Curvature} {f : X → ℝ}
@@ -166,6 +182,8 @@ theorem Derivation.sound {domain : Set X} {curvature : Curvature} {f : X → ℝ
   | smulNonneg derivation a nonneg ih => exact ih.smul_nonneg a nonneg
   | add left right ihLeft ihRight => exact ihLeft.add ihRight
   | sum s domain_convex terms ih => exact Curvature.Holds.sum _ s domain_convex ih
+  | sup' s hs domain_convex terms ih => exact Curvature.Holds.sup' s hs domain_convex ih
+  | inf' s hs domain_convex terms ih => exact Curvature.Holds.inf' s hs domain_convex ih
   | restrict derivation subset domain_convex ih => exact ih.restrict subset domain_convex
   | compConstantScalar atom argument range ih => exact ih.compConstantScalar
   | compConstantArgs atom domain_convex arguments range ih =>
@@ -192,6 +210,8 @@ theorem Derivation.sound {domain : Set X} {curvature : Curvature} {f : X → ℝ
     exact convexOn_comp_args domain_convex atom.sound ih range monotone
   | compArgsConcave atom directions domain_convex arguments range monotone ih =>
     exact concaveOn_comp_args domain_convex atom.sound ih range monotone
+  | compAbsArgsConvex atom domain_convex arguments monotone ih =>
+    exact convexOn_comp_abs_args domain_convex atom.sound ih monotone
 
 /-- A constraint derivation indexed by its domain and total predicate. -/
 inductive ConstraintDerivation : (domain : Set X) → (X → Prop) → Type (max u 1) where

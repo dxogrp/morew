@@ -147,11 +147,13 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 
 private noncomputable def shifted (x : ℝ) : ℝ := x + 1
 private def supported (s : Finset ℕ) (i : ℕ) : Prop := i ∈ s
+private def admitsShift (x : ℝ) : Prop := 0 ≤ shifted x
 
--- The fallback still matches facts through ordinary definitional aliases.
+-- Exact premises can come from ordinary aliases and bundled facts.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ shifted x) => 0 ≤ x + 1))
   checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ x + 1) => 0 ≤ shifted x))
+  checkEvidence (← `(fun (x : ℝ) [Fact (admitsShift x ∧ True)] => 0 ≤ x + 1))
 
 -- Infer a fact's unused index from a premise in scope, retaining alternatives and aliases.
 run_cmd Lean.Elab.Command.liftTermElabM do
@@ -163,6 +165,10 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     (_ : i ∈ s) (_ : ∀ j, supported s j → P) => P)) false (maxSteps := 1)
   checkEvidence (← `(fun (s : Finset ℕ) (P : Prop) (_ : ∀ i ∈ s, P) => P)) false
   checkEvidence (← `(fun (P : Prop) (_ : ∀ i ∈ (∅ : Finset ℕ), P) => P)) false
+  checkEvidence (← `(fun (i : ℕ) (P : ℕ → Prop) (Q : Prop)
+    (_ : P (i + 1)) (_ : ∀ j, P j → Q) => Q)) false
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (Q : Prop)
+    (_ : i ∈ s) (_ : ∀ (t : Finset ℕ), ∀ j ∈ t, Q) => Q)) false
   checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (P : Prop)
     (_ : i ∈ s ∧ True) (_ : ∀ j ∈ s, P) => P))
   checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (P : Prop)
@@ -175,6 +181,13 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     (_ : True ∧ True) (_ : ∀ j ∈ s, P) => P)) false
   checkEvidence (← `(fun (P : Prop)
     (_ : True ∧ True) (_ : ∀ j ∈ (∅ : Finset ℕ), P) => P)) false
+
+-- A comparison can specialize a family at an index from live membership evidence.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (next : ℕ → ℕ) (f g : ℕ → ℝ)
+    (_ : supported s (next i)) (_ : ∀ j, f (next j) ≤ g j) (_ : ∀ j, 1 ≤ f j) => 0 < g i))
+  checkEvidence (← `(fun (i : ℕ) (next : ℕ → ℕ) (f g : ℕ → ℝ)
+    (_ : ∀ j, f (next j) ≤ g j) (_ : ∀ j, 1 ≤ f j) => 0 < g i)) false
 
 -- Conjunctions retain quantified facts and all of their enclosing scope premises.
 run_cmd Lean.Elab.Command.liftTermElabM do

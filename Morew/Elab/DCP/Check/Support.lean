@@ -99,30 +99,12 @@ private meta def exposeRangeList? (list : MetaM Expr) : MetaM (Option Expr) := d
       Core.checkSystem "DCP range list exposure"
       return none
 
--- Leave time for arithmetic on checked ranges when direct matching tries unrelated terms.
-private meta def directRange? (action : MetaM (Option Expr)) : MetaM (Option Expr) := do
-  let context ← readThe Core.Context
-  let elapsed := (← IO.getNumHeartbeats) - context.initHeartbeats
-  let allowance := (context.maxHeartbeats - elapsed) / 32
-  if allowance == 0 then return none
-  tryCatchRuntimeEx
-    (withTheReader Core.Context (fun context => { context with maxHeartbeats := elapsed + allowance }) action)
-    fun exception => do
-      if exception.isMaxRecDepth then return none
-      unless exception.isMaxHeartbeat do throw exception
-      Core.checkMaxHeartbeats "DCP direct range evidence"
-      return none
-
 /-- Search for evidence while preserving shared budget diagnostics. -/
 meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr := #[])
     (ranges : OutputRanges := none) : MetaM (Except Evidence.Failure Expr) := do
   let denials := (← denialMarker ctx.session)
-  let direct : Evidence.RuleProvider := fun _ _ use =>
-    if let some producer := ranges then directRange? (producer.use use) else pure none
-  let offered : Option Evidence.RangeProvider := ranges.map fun producer _ _ use =>
-    producer.use use
   let result ← Evidence.proveWithBudget goal (charge ctx.session .evidence) facts
-    ctx.session.evidence.prove? direct offered
+    ctx.session.evidence.prove?
     (remaining? := some ctx.session.remaining) (checkedRanges := ranges.map (·.useRelevant))
   match result with
   | .ok proof => return .ok proof
@@ -133,30 +115,13 @@ meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr := #[])
 meta def proveEvidence? (ctx : Context) (goal : Expr) : MetaM (Option Expr) :=
   return (← proveEvidence ctx goal).toOption
 
--- Leave most of the caller's allowance for ordinary evidence search.
-private meta def exactRange? (goal : Expr) (ranges : OutputRanges) : MetaM (Option Expr) := do
-  let context ← readThe Core.Context
-  let elapsed := (← IO.getNumHeartbeats) - context.initHeartbeats
-  let allowance := if context.maxHeartbeats == 0 then 500_000
-    else min 500_000 ((context.maxHeartbeats - elapsed) / 8)
-  if allowance == 0 then return none
-  let result ← State.withIsolatedMVars <| tryCatchRuntimeEx
-    (withTheReader Core.Context (fun context => { context with maxHeartbeats := elapsed + allowance }) do
-      let some proof ← ranges.first? | return .error ()
-      unless ← isDefEq (← inferType proof) goal do return .error ()
-      let proof ← instantiateMVars proof
-      unless ← Morew.Elab.Evidence.complete proof do return .error ()
-      checkWithKernel proof
-      return .ok proof)
-    fun exception => do
-      if exception.isMaxRecDepth then return .error ()
-      unless exception.isMaxHeartbeat do throw exception
-      Core.checkMaxHeartbeats "DCP exact range evidence"
-      return .error ()
-  return result.toOption
-
 private def domainEvidenceTag : Name := `morew.dcp.domainEvidence
 private def constantInputPremiseTag : Name := `morew.dcp.constantInputPremise
+private def scalarSignTag : Name := `morew.dcp.scalarSign
+
+/-- Record a sign obligation from a scaling rule after its unsigned fallback fails. -/
+meta def scalarSignFailure (expression : Expr) (reason : MessageData) : MetaM Expr.Error :=
+  return { expression, reason := .tagged scalarSignTag (← addMessageContext reason) }
 
 /-- Record that a missing premise arose before an incompatible atom's input was
 shown to be constant. -/
@@ -165,15 +130,21 @@ meta def markConstantInputPremise (error : Expr.Error) : Expr.Error :=
     { error with reason := .tagged constantInputPremiseTag error.reason }
   else error
 
-/-- Prefer domain obligations and premises of curvature-compatible atoms across
-recognition alternatives. -/
+private def evidencePriority (error : Expr.Error) : Nat :=
+  if error.reason.hasTag (· == domainEvidenceTag) then 4
+  else if error.reason.hasTag (· == constantInputPremiseTag) then 1
+  else if Match.isMissingPremise error.reason then 3
+  else if error.reason.hasTag (· == scalarSignTag) then 2
+  else 0
+
+/-- Prefer concrete evidence obligations across recognition alternatives. -/
 meta def preferEvidenceFailure (preferred other : Expr.Error) : Expr.Error :=
-  let priority (error : Expr.Error) : Nat :=
-    if error.reason.hasTag (· == domainEvidenceTag) then 3
-    else if error.reason.hasTag (· == constantInputPremiseTag) then 1
-    else if Match.isMissingPremise error.reason then 2
-    else 0
-  if priority other > priority preferred then other else preferred
+  if evidencePriority other > evidencePriority preferred then other else preferred
+
+/-- Preserve a uniform obligation when enumeration reports the same kind of missing evidence. -/
+meta def preferUniformEvidenceFailure (uniform specialized : Expr.Error) : Expr.Error :=
+  let priority := evidencePriority uniform
+  if priority != 0 && priority == evidencePriority specialized then uniform else specialized
 
 private meta def mapsTo (ctx : Context) (source argument target : Expr)
     (ranges : OutputRanges := none) : CheckM Expr := do
@@ -183,12 +154,6 @@ private meta def mapsTo (ctx : Context) (source argument target : Expr)
     if target == ctx.domain.domain then
       return ← mkAppM ``Set.mapsTo_id #[target]
   let goal ← mkAppM ``Set.MapsTo #[source, ctx.domain.domain, target]
-  -- Try one certified range directly before analyzing the argument's arithmetic.
-  -- Charge only on success so unrelated ranges leave the ordinary search budget available.
-  if ranges.isSome && (← ctx.session.remaining) > 0 then
-    if let some proof ← exactRange? goal ranges then
-      tick ctx argument .evidence
-      return proof
   match ← proveEvidence ctx goal (ranges := ranges) with
   | .ok proof => return proof
   | .error failure =>
@@ -311,16 +276,10 @@ meta def outputRanges (ctx : Context) (point body source : Expr) (app : Match.Ap
   return some {
     mayHaveFact := do
       return !(← entries).any (·.isAppOf ``List.nil)
-    first? := do
-      let some list ← firstCell | return none
-      return some (← proveRange (← composed) list.getAppArgs[1]!)
-    use := fun use => do
-      let some initial ← firstCell | return none
-      visit (← composed) initial (pure true) use
     useRelevant := fun proceed specialize use => do
       if (← listCache.get).any (·.isAppOf ``List.nil) || !(← proceed) then return none
       let function ← composed
-      let specializations ← specialize function
+      let specializations ← specialize function ctx.domain.domain
       unless !specializations.isEmpty && (← proceed) do return none
       let some initial ← firstCell | return none
       visit function initial proceed (use specializations) }
@@ -373,6 +332,9 @@ meta def matchAtom (ctx : Context) (point body : Expr) (selection : AtomSelectio
     try
       let proofProvider := fun goal => do
         if ← Expr.depends point goal then return none
+        if let some proof ← Morew.Elab.Evidence.proveParameterBound? point goal
+            (charge ctx.session .evidence) then
+          return some proof
         let some proof ← proveEvidence? ctx goal | return none
         if ← Expr.depends point proof then return none
         return some proof

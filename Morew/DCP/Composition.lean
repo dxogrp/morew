@@ -77,6 +77,11 @@ def MonotoneArgsOn {ι : Type v} (monotonicity : ι → Monotonicity)
   ∀ ⦃x⦄, x ∈ domain → ∀ ⦃y⦄, y ∈ domain →
     (∀ i, (monotonicity i).ArgumentOrder (x i) (y i)) → f x ≤ f y
 
+/-- Monotonicity with respect to the absolute values of the coordinates. -/
+def MonotoneAbsArgsOn {ι : Type v} (f : (ι → ℝ) → ℝ) : Prop :=
+  ∀ ⦃x⦄, x ∈ (Set.univ : Set (ι → ℝ)) → ∀ ⦃y⦄, y ∈ (Set.univ : Set (ι → ℝ)) →
+    (∀ i, |x i| ≤ |y i|) → f x ≤ f y
+
 /-- Scalar increasing monotonicity as atom evidence. -/
 def MonotonicityEvidence.increasing {domain : Set ℝ} {f : ℝ → ℝ}
     (monotone : MonotoneOn f domain) : MonotonicityEvidence domain f where
@@ -281,6 +286,40 @@ theorem convexOn_comp_args {ι : Type v} {domain : Set X}
     (houter.1 (range hx) (range hy) ha hb hab)
     (fun i => Monotonicity.convexInput_order (hinner i) hx hy ha hb hab)).trans
       (houter.2 (range hx) (range hy) ha hb hab)
+
+/-- An outer function increasing in coordinate magnitudes composes with
+arguments whose absolute values are convex. -/
+theorem convexOn_comp_abs_args {ι : Type v} {domain : Set X}
+    {inner : X → ι → ℝ} {outer : (ι → ℝ) → ℝ} (hdomain : Convex ℝ domain)
+    (houter : ConvexOn ℝ Set.univ outer)
+    (hinner : ∀ i, ConvexOn ℝ domain (fun x => |inner x i|))
+    (monotone : MonotoneAbsArgsOn outer) :
+    ConvexOn ℝ domain (fun x => outer (inner x)) := by
+  let magnitude (x : X) (i : ι) := |inner x i|
+  have compare (u v : ι → ℝ) (h : ∀ i, |u i| ≤ |v i|) : outer u ≤ outer v :=
+    monotone (Set.mem_univ u) (Set.mem_univ v) h
+  have exactValue (x : X) : outer (magnitude x) = outer (inner x) := by
+    apply le_antisymm
+    · apply compare
+      intro i
+      simp [magnitude]
+    · apply compare
+      intro i
+      simp [magnitude]
+  refine ⟨hdomain, ?_⟩
+  intro x hx y hy a b ha hb hab
+  have comparison (i : ι) :
+      |inner (a • x + b • y) i| ≤ |(a • magnitude x + b • magnitude y) i| := by
+    have nonnegative : 0 ≤ a • |inner x i| + b • |inner y i| :=
+      add_nonneg (smul_nonneg ha (abs_nonneg _)) (smul_nonneg hb (abs_nonneg _))
+    simpa only [Pi.add_apply, Pi.smul_apply, magnitude, abs_of_nonneg nonnegative] using
+      (hinner i).2 hx hy ha hb hab
+  calc
+    outer (inner (a • x + b • y)) ≤ outer (a • magnitude x + b • magnitude y) :=
+      compare _ _ comparison
+    _ ≤ a • outer (magnitude x) + b • outer (magnitude y) :=
+      houter.2 (Set.mem_univ _) (Set.mem_univ _) ha hb hab
+    _ = a • outer (inner x) + b • outer (inner y) := by rw [exactValue, exactValue]
 
 /-- Concave composition with mixed argument curvatures on an explicit atom domain. -/
 theorem concaveOn_comp_args {ι : Type v} {domain : Set X}

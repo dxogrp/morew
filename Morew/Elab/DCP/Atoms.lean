@@ -35,6 +35,15 @@ attribute [morew_dcp]
   Morew.DCP.Atoms.quadFormNativeConcave
   Morew.DCP.Atoms.dotProductSelf
   Morew.DCP.Atoms.norm2Sq
+  Morew.DCP.Atoms.norm1
+  Morew.DCP.Atoms.norm2
+  Morew.DCP.Atoms.normInf
+  Morew.DCP.Atoms.piNorm
+  Morew.DCP.Atoms.euclideanNorm
+  Morew.DCP.Atoms.withLpNormOne
+  Morew.DCP.Atoms.withLpNormTwo
+  Morew.DCP.Atoms.withLpNormTop
+  Morew.DCP.Atoms.withLpNorm
   Morew.DCP.Atoms.entr
   Morew.DCP.Atoms.negMulLog
   Morew.DCP.Atoms.entrNative
@@ -75,3 +84,12 @@ attribute [morew_dcp]
   Morew.DCP.Atoms.weightedGeoMeanNotation
   Morew.DCP.Atoms.weightedGeoMeanLeftNotation
   Morew.DCP.Atoms.weightedGeoMeanRightNotation
+  Morew.DCP.Atoms.geoMean
+  Morew.DCP.Atoms.invProd
+  Morew.DCP.Atoms.sumLargest
+  Morew.DCP.Atoms.sumLargestZero
+  Morew.DCP.Atoms.sumLargestEmpty
+  Morew.DCP.Atoms.sumLargestFull
+  Morew.DCP.Atoms.cvar
+  Morew.DCP.Atoms.cvarZero
+  Morew.DCP.Atoms.cvarSingleton

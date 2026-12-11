@@ -14,6 +14,9 @@ public import Morew.Reformulation.Conic
 Minimize the convex function `|x - 2|` over `x ≥ 0`.
 The `dcp` step certifies the objective and constraint of this problem and
 preserves its formulation.
+
+Supply certificates with `dcp using proof` for the objective and
+`dcp at label using proof` for a named constraint.
 -/
 
 @[expose] public section

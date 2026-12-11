@@ -31,6 +31,11 @@ private meta structure DeferredAtom where
   matched? : Option MatchedAtom := none
   requiresConstantInputs : Bool := false
 
+private meta def retainEvidenceFailure (earlier? : Option Expr.Error)
+    (action : CheckM α) : CheckM α :=
+  tryCatchThe Expr.Error action fun error =>
+    throwThe Expr.Error (preferEvidenceFailure error (earlier?.getD error))
+
 private meta partial def reify (ctx : Check.Context) (point original : Expr) (required : Curvature)
     (depth : Nat := 0) (selection? : Option AtomSelection := none) : CheckM Result := do
   tick ctx original
@@ -86,7 +91,8 @@ where
         let head := body.getAppFn
         if head.isConstOf ``Morew.Problem.objective || head.isConstOf ``Morew.Problem.feasible ||
             (match head with | .proj ``Morew.Problem .. => true | _ => false) then
-          if let some result ← expand selection? then return result
+          if let some result ← retainEvidenceFailure failure? (expand selection?) then
+            return result
         if let some error := failure? then throwThe Expr.Error error
         reject body "the selected atom does not establish the requested curvature"
       -- Independent expressions are constant without any atom or domain premise.
@@ -111,7 +117,8 @@ where
                 continue
           let matched ← if let some matched := matched? then pure (.ok matched)
             else do
-              tick ctx body .atom
+              retainEvidenceFailure failure? <| retainEvidenceFailure phaseFailure? <|
+                tick ctx body .atom
               matchAtom ctx point body (.declaration entry.declaration)
           let marker ← ctx.constantMarker
           let candidate ← match matched with
@@ -137,13 +144,12 @@ where
         pending := deferred
         if let some error := phaseFailure? then
           failure? := some (preferEvidenceFailure error (failure?.getD error))
-      let expanded ← tryCatchThe Expr.Error (expand none) fun error =>
-        throwThe Expr.Error (preferEvidenceFailure error (failure?.getD error))
+      let expanded ← retainEvidenceFailure failure? (expand none)
       if let some result := expanded then return result
       -- Nested helpers in native affine operations become available only after ordinary DCP rules.
       -- Earlier affine shortcuts remain non-expanding so failed nonlinear alternatives consume no helpers.
       if (← weakening? .affine required).isSome then
-        tick ctx body
+        retainEvidenceFailure failure? (tick ctx body)
         let source ← mkLambdaFVars #[point] body
         match ← liftM (m := MetaM) (affine ctx source (.expanding depth)) with
         | .ok certificate =>
@@ -301,6 +307,20 @@ where
     let .forallE _ index scalar _ := input | reject app.argument "unsupported nonlinear argument space"
     unless !scalar.hasLooseBVars && (← isDefEq scalar (mkConst ``Real)) do
       reject app.argument "expected a family of real arguments"
+    if app.curvature == .convex then
+      let monotoneType ← mkAppM ``Morew.DCP.MonotoneAbsArgsOn #[app.function]
+      if ← isDefEq (← inferType monoProof) monotoneType then
+        let magnitudes ← withLocalDeclD `i index fun i => do
+          let value : Q(ℝ) := mkApp app.argument i
+          mkLambdaFVars #[i] q(|$value|)
+        let (family, ranges) ← argumentFamily ctx point magnitudes index
+          (fun _ => pure (curvatureExpr .convex)) depth
+        let range ← domainProof ranges
+        let result ← mkAppM ``Morew.DCP.Derivation.compAbsArgsConvex
+          #[app.atom, ctx.domain.convexity, family, monoProof]
+        return {
+          derivation := ← finish ctx point body result required
+          ranges := (← outputRanges ctx point body source app range).join ranges }
     let some directions ← argsDirections? relation index
       | reject body "no supported coordinate monotonicity evidence"
     let (family, ranges) ← argumentFamily ctx point app.argument index (fun i =>
@@ -317,16 +337,22 @@ where
 
   argumentFamily (ctx : Check.Context) (point argument index : Expr)
       (required : Expr → MetaM Expr) (depth : Nat) : CheckM (Expr × OutputRanges) := do
-    let familyType ← withLocalDeclD `i index fun i => do
+    let motiveAt (i : Expr) : MetaM Expr := do
       let curvature ← required i
       let function ← mkLambdaFVars #[point] (mkApp argument i)
-      mkLambdaFVars #[i] (← mkAppM ``Morew.DCP.Derivation #[ctx.domain.domain, curvature, function])
-    let uniform ← attempt ctx argument <| withLocalDeclD `i index fun i => do
+      mkAppM ``Morew.DCP.Derivation #[ctx.domain.domain, curvature, function]
+    indexedFamily ctx argument index motiveAt fun ctx i => do
       let some curvature ← readCurvature (← required i)
-        | reject argument "coordinate directions require a concrete finite index"
-      let child ← reify (← ctx.enterBinder) point (mkApp argument i) curvature depth
-      return (← mkLambdaFVars #[i] child.derivation,
-        ← child.ranges.bind (mkLambdaFVars #[i] ·))
+        | reject argument "unresolved coordinate direction"
+      let child ← reify ctx point (mkApp argument i) curvature depth
+      return (child.derivation, child.ranges)
+
+  indexedFamily (ctx : Check.Context) (argument index : Expr) (motiveAt : Expr → MetaM Expr)
+      (deriveAt : Check.Context → Expr → CheckM (Expr × OutputRanges)) :
+      CheckM (Expr × OutputRanges) := do
+    let uniform ← attempt ctx argument <| withLocalDeclD `i index fun i => do
+      let (derivation, ranges) ← deriveAt (← ctx.enterBinder) i
+      return (← mkLambdaFVars #[i] derivation, ← ranges.bind (mkLambdaFVars #[i] ·))
     match uniform with
       | .ok result => return result
       | .error error =>
@@ -339,11 +365,12 @@ where
         let mut ranges : OutputRanges := none
         for k in [:n] do
           let i ← mkAppM ``Fin.ofNat #[mkNatLit n, mkNatLit k]
-          let some curvature ← readCurvature (← required i)
-            | reject argument "unresolved coordinate direction"
-          let child ← reify ctx point (mkApp argument i) curvature depth
-          values := values.push child.derivation
-          ranges := ranges.join child.ranges
+          let (derivation, childRanges) ← tryCatchThe Expr.Error (deriveAt ctx i) fun specialized =>
+            throwThe Expr.Error (preferUniformEvidenceFailure error specialized)
+          values := values.push derivation
+          ranges := ranges.join childRanges
+        let familyType ← withLocalDeclD `i index fun i => do
+          mkLambdaFVars #[i] (← motiveAt i)
         return (← mkFiniteFamily familyType values, ranges)
 
   arithmetic (ctx : Check.Context) (point body : Expr) (required : Curvature) (depth : Nat) : CheckM Result := do
@@ -401,25 +428,39 @@ where
         else if leftIndependent then args[4]! else args[5]!
       let value := if division || !leftIndependent then args[4]! else args[5]!
       let scalar : Q(ℝ) := if division then q($coefficient⁻¹) else coefficient
+      let signGoal (nonnegative : Bool) :=
+        if nonnegative then RealOrder.le q(0) scalar else RealOrder.le scalar q(0)
       let scaled : CheckM (Result × Expr) := do
         let mut failure? : Option Expr.Error := none
+        let mut signLimit? : Option (Expr × Evidence.Failure) := none
         -- Zero has both signs; a failed child check must leave the other rule available.
         for nonnegative in #[true, false] do
+          let goal := signGoal nonnegative
           let signed ← attempt ctx body do
-            let goal := if nonnegative then RealOrder.le q(0) scalar else RealOrder.le scalar q(0)
-            let some sign ← proveEvidence? ctx goal | return none
-            let child ← reify ctx point value (if nonnegative then required else required.neg) depth
-            let result ← mkAppM (if nonnegative then ``Morew.DCP.Derivation.smulNonneg
-              else ``Morew.DCP.Derivation.smulNonpos) #[child.derivation, scalar, sign]
-            return some (child, ← instantiateMVars result)
+            match ← proveEvidence ctx goal with
+            | .error failure => return Except.error failure
+            | .ok sign =>
+              let child ← reify ctx point value (if nonnegative then required else required.neg) depth
+              let result ← mkAppM (if nonnegative then ``Morew.DCP.Derivation.smulNonneg
+                else ``Morew.DCP.Derivation.smulNonpos) #[child.derivation, scalar, sign]
+              return .ok (child, ← instantiateMVars result)
           match signed with
-          | .ok (some result) => return result
-          | .ok none => pure ()
+          | .ok (.ok result) => return result
+          | .ok (.error failure) =>
+            if failure != .unavailable && signLimit?.isNone then signLimit? := some (goal, failure)
           | .error error =>
             if failure?.isNone then failure? := some error
         if let some error := failure? then throwThe Expr.Error error
         let curvature := if required == .constant then Curvature.constant else .affine
-        let child ← reify ctx point value curvature depth
+        let child ← tryCatchThe Expr.Error (reify ctx point value curvature depth) fun error => do
+          unless required == .convex || required == .concave do throwThe Expr.Error error
+          let reason := m!"missing scalar sign evidence for {body}. \
+            Supply evidence of {signGoal true} or {signGoal false}."
+          let reason := match signLimit? with
+            | none => reason
+            | some (goal, failure) =>
+              reason ++ m!"\nDCP analysis {ctx.session.evidenceFailure failure} while proving {goal}."
+          throwThe Expr.Error (preferEvidenceFailure error (← scalarSignFailure body reason))
         let result ← mkAppM (if required == .constant then ``Morew.DCP.Derivation.smulConstant
           else ``Morew.DCP.Derivation.smulAffine) #[child.derivation, scalar]
         pure (child, result)
@@ -445,16 +486,48 @@ where
         directlyAffine := false }
     if head == some ``Finset.sum && args.size == 5 then
       let set := args[3]!
-      if ← Expr.depends point set then reject set "the finite sum index set depends on a decision"
-      let (family, ranges) ← withLocalDeclD `i args[0]! fun i => do
-        let membership ← mkAppM ``Membership.mem #[set, i]
-        withLocalDeclD `hi membership fun hi => do
-          let child ← reify (← ctx.enterBinder) point (mkApp args[4]! i) required depth
-          return (← mkLambdaFVars #[i, hi] child.derivation,
-            ← child.ranges.bind (mkLambdaFVars #[i, hi] ·))
+      let (family, ranges) ← supportFamily ctx point args[0]! set args[4]! required depth
       let result ← mkAppM ``Morew.DCP.Derivation.sum #[set, ctx.domain.convexity, family]
       return { derivation := ← finish ctx point body result required (some 2), ranges }
+    if (head == some ``Finset.sup' || head == some ``Finset.inf') && args.size == 6 then
+      let sup := head == some ``Finset.sup'
+      let curvature := if sup then Curvature.convex else .concave
+      unless curvature == required do reject body "the finite extremum has incompatible curvature"
+      let set := args[3]!
+      let nonempty := args[4]!
+      let terms := args[5]!
+      let expected ← mkAppOptM (if sup then ``Finset.sup' else ``Finset.inf')
+        #[some (mkConst ``Real), some args[1]!, none, some set, some nonempty, some terms]
+      unless (← Expr.operationPrefixMismatch? body expected 3).isNone do
+        reject body "unsupported finite extremum instance"
+      if ← Expr.depends point nonempty then
+        reject nonempty "the finite extremum nonemptiness proof depends on a decision"
+      let (family, ranges) ← supportFamily ctx point args[1]! set terms curvature depth
+      let result ← mkAppM (if sup then ``Morew.DCP.Derivation.sup' else ``Morew.DCP.Derivation.inf')
+        #[set, nonempty, ctx.domain.convexity, family]
+      return { derivation := ← finish ctx point body result required (some 3), ranges }
     reject body "no applicable arithmetic rule"
+
+  supportFamily (ctx : Check.Context) (point index set terms : Expr)
+      (required : Curvature) (depth : Nat) : CheckM (Expr × OutputRanges) := do
+    if ← Expr.depends point set then reject set "the finite index set depends on a decision"
+    let membershipAt (i : Expr) : MetaM Expr := mkAppM ``Membership.mem #[set, i]
+    let derivationType (i : Expr) : MetaM Expr := do
+      let function ← mkLambdaFVars #[point] (mkApp terms i)
+      mkAppM ``Morew.DCP.Derivation #[ctx.domain.domain, curvatureExpr required, function]
+    let motiveAt (i : Expr) : MetaM Expr := do
+      mkArrow (← membershipAt i) (← derivationType i)
+    indexedFamily ctx terms index motiveAt fun ctx i => do
+      let membership ← membershipAt i
+      withLocalDeclD `hi membership fun hi => do
+        unless i.isFVar do
+          tick ctx membership .evidence
+          if let some absent ← proveFinsetMembership? membership (negated := true) then
+            let impossible ← mkFalseElim (← derivationType i) (mkApp absent hi)
+            return (← mkLambdaFVars #[hi] impossible, none)
+        let child ← reify (← ctx.enterBinder) point (mkApp terms i) required depth
+        return (← mkLambdaFVars #[hi] child.derivation,
+          ← child.ranges.bind (mkLambdaFVars #[hi] ·))
 
 /-- Prove a domain obligation using the same evidence and resource limits as derivation. -/
 meta def AnalysisSession.proveWithReason (session : AnalysisSession) (domain : DomainContext)
