@@ -91,3 +91,5 @@ attribute [morew_dcp]
   Morew.DCP.Atoms.sumLargestEmpty
   Morew.DCP.Atoms.sumLargestFull
   Morew.DCP.Atoms.cvar
+  Morew.DCP.Atoms.cvarZero
+  Morew.DCP.Atoms.cvarSingleton

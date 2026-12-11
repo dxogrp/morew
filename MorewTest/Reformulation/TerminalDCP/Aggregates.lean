@@ -42,9 +42,9 @@ example : certifiedMixedNorm.dcpForm.data.toProblem = mixedNorm :=
 
 def supportedMinimum {n : ℕ} (s : Finset (Fin n)) (hs : s.Nonempty) :=
   problem (x : Fin n → ℝ)
-    maximize s.inf' hs (fun i => Real.sqrt (x i))
+    maximize Real.log (s.inf' hs (fun i => Real.sqrt (x i)))
     subject to
-      lower : ∀ i ∈ s, 0 ≤ x i
+      lower : ∀ i ∈ s, 0 < x i
 
 def supportedMaximum {n : ℕ} (s : Finset (Fin n)) (hs : s.Nonempty) :=
   problem (x : Fin n → ℝ)
@@ -64,6 +64,17 @@ example : (certifiedSupportedMinimum.dcpForm s hs).data.toProblem = supportedMin
 example : (certifiedSupportedMaximum.dcpForm s hs).data.toProblem = supportedMaximum s hs :=
   (certifiedSupportedMaximum.dcpForm s hs).represents
 
+variable (b : Fin n → ℝ)
+
+def worstLoss :=
+  problem (x : Fin n → ℝ)
+    minimize (s.sup' hs (fun i => (x i - b i) ^ 2)) ^ 2
+
+reformulation certifiedWorstLoss : (worstLoss s hs b) := by dcp
+
+example : (certifiedWorstLoss.dcpForm s hs b).data.toProblem = worstLoss s hs b :=
+  (certifiedWorstLoss.dcpForm s hs b).represents
+
 end
 
 def largestResiduals {n : ℕ} (k : ℕ) (b : Fin n → ℝ) :=
@@ -73,6 +84,21 @@ def largestResiduals {n : ℕ} (k : ℕ) (b : Fin n → ℝ) :=
 def tailRisk {n : ℕ} (β : ℝ) (b : Fin n → ℝ) :=
   problem (x : Fin n → ℝ)
     minimize Fn.cvar β (fun i => max (x i - b i) (2 * x i + b i))
+
+def squaredTailRisk {n : ℕ} (β : ℝ) (b : Fin n → ℝ) :=
+  problem (x : Fin n → ℝ)
+    minimize (Fn.cvar β (fun i => (x i - b i) ^ 2)) ^ 2
+
+def meanBudget :=
+  problem (x : Fin 3 → ℝ)
+    minimize Fn.norm2 x
+    subject to
+      budget : Fn.cvar 0 x = 1
+
+reformulation certifiedMeanBudget : meanBudget := by dcp
+
+example : certifiedMeanBudget.dcpForm.data.toProblem = meanBudget :=
+  certifiedMeanBudget.dcpForm.represents
 
 section
 variable {n : ℕ} (k : ℕ) (β : ℝ) (b : Fin n → ℝ)
@@ -84,11 +110,17 @@ variable (hn : 0 < n) (hβ : 0 ≤ β ∧ β < 1)
 include hn hβ in
 reformulation certifiedTailRisk : (tailRisk β b) := by dcp
 
+include hn hβ in
+reformulation certifiedSquaredTailRisk : (squaredTailRisk β b) := by dcp
+
 example : (certifiedLargestResiduals.dcpForm k b).data.toProblem = largestResiduals k b :=
   (certifiedLargestResiduals.dcpForm k b).represents
 
 example : (certifiedTailRisk.dcpForm β b hn hβ).data.toProblem = tailRisk β b :=
   (certifiedTailRisk.dcpForm β b hn hβ).represents
+
+example : (certifiedSquaredTailRisk.dcpForm β b hn hβ).data.toProblem = squaredTailRisk β b :=
+  (certifiedSquaredTailRisk.dcpForm β b hn hβ).represents
 
 end
 
@@ -103,6 +135,18 @@ def inverseProduct (n : ℕ) :=
     minimize Fn.invProd (fun i => 1 + Real.sqrt (x i))
     subject to
       nonnegative : ∀ i, 0 ≤ x i
+
+def balancedMean :=
+  problem (x : ℝ)
+    maximize Real.log (Fn.geoMean ![1 + x, 1 - x])
+    subject to
+      lower : -1 < x
+      upper : x < 1
+
+reformulation certifiedBalancedMean : balancedMean := by dcp
+
+example : certifiedBalancedMean.dcpForm.data.toProblem = balancedMean :=
+  certifiedBalancedMean.dcpForm.represents
 
 section
 variable (n : ℕ)

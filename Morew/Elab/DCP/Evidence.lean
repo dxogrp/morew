@@ -4,6 +4,7 @@ SPDX-License-Identifier: Apache-2.0
 -/
 module
 
+public import Morew.DCP.Atoms.Risk
 public import Morew.Elab.DCP.Evidence.Rules
 public import Morew.Elab.Evidence
 public import Mathlib.Data.Fin.VecNotation
@@ -612,8 +613,37 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
     let some right ← proveCore args[1]! (depth + 1) | return none
     return some (← mkAppM ``And.intro #[left, right])
   if let .forallE name type body info := reduced then
+    let concreteCoordinates : SearchM (Option Expr) := do
+      let typeShape ← whnf type
+      unless typeShape.isAppOfArity ``Fin 1 do return none
+      let some dimension ← getNatValue? (← whnf typeShape.getAppArgs[0]!) | return none
+      if let some remaining := (← read).remaining? then
+        if dimension > (← remaining) then
+          modify fun state => { state with exhausted := true }
+          return none
+      -- Charge before allocating each coordinate; the caller owns the allowance.
+      attempt goal do
+        let mut values := #[]
+        for k in [:dimension] do
+          unless ← spend do return none
+          let index ← mkAppM ``Fin.ofNat #[mkNatLit dimension, mkNatLit k]
+          let some proof ← proveCore (body.instantiate1 index) (depth + 1)
+            | return none
+          values := values.push proof
+        let motive := Expr.lam name type body info
+        return some (← mkFiniteFamily motive values)
+    -- An explicit vector needs distinct proofs for its entries.
+    let literalCoordinate := (body.isAppOfArity ``LE.le 4 || body.isAppOfArity ``LT.lt 4) &&
+      (body.getAppArgs.extract 2 4).any (fun operand =>
+        operand.isAppOfArity ``Matrix.vecCons 5 && operand.appArg! == .bvar 0)
+    if literalCoordinate then
+      if let some proof ← concreteCoordinates then return some proof
     let result ← attempt goal <| withLocalDecl name info type fun binding => do
-        let search := proveCore (body.instantiate1 binding) (depth + 1)
+        let target := body.instantiate1 binding
+        if let some excluded ← proveClosedNonmembership? type then
+          let proof ← mkFalseElim target (mkApp excluded binding)
+          return some (← mkLambdaFVars #[binding] proof)
+        let search := proveCore target (depth + 1)
         let result ← if goal.isAppOfArity ``Set.MapsTo 5 && (← read).checkedRanges.isSome then
             withReader (fun context => { context with
               evaluation? := some (binding, goal.getAppArgs[3]!) }) search
@@ -621,25 +651,8 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
         let some proof := result | return none
         return some (← mkLambdaFVars #[binding] proof)
     if result.isSome then return result
-    let typeShape ← whnf type
-    if typeShape.isAppOfArity ``Fin 1 then
-      if let some dimension ← getNatValue? (← whnf typeShape.getAppArgs[0]!) then
-        if let some remaining := (← read).remaining? then
-          if dimension > (← remaining) then
-            modify fun state => { state with exhausted := true }
-            return none
-        -- Charge before allocating each coordinate; the caller owns the allowance.
-        if let some proof ← attempt goal do
-            let mut values := #[]
-            for k in [:dimension] do
-              unless ← spend do return none
-              let index ← mkAppM ``Fin.ofNat #[mkNatLit dimension, mkNatLit k]
-              let some proof ← proveCore (body.instantiate1 index) (depth + 1)
-                | return none
-              values := values.push proof
-            let motive := Expr.lam name type body info
-            return some (← mkFiniteFamily motive values) then
-          return some proof
+    unless literalCoordinate do
+      if let some proof ← concreteCoordinates then return some proof
   if reduced.isAppOfArity ``Eq 3 then
     let args := reduced.getAppArgs
     if ← isDefEq args[1]! args[2]! then return some (← mkEqRefl args[1]!)
@@ -891,6 +904,11 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
   if head == some ``Morew.Fn.geoMean && args.size == 2 then
     if sign == .nonneg then rules := rules.push (``Morew.Fn.geoMean_nonneg, #[args[1]!])
     if sign == .positive then rules := rules.push (``Morew.Fn.geoMean_pos, #[args[1]!])
+  if sign == .nonneg && args.size == 3 then
+    if head == some ``Morew.Fn.sumLargest then
+      rules := rules.push (``Morew.DCP.Atoms.sumLargest_nonneg, #[args[1]!, args[2]!])
+    if head == some ``Morew.Fn.cvar then
+      rules := rules.push (``Morew.DCP.Atoms.cvar_nonneg, #[args[1]!, args[2]!])
   if sign == .nonneg || sign == .positive then
     let powerArgs? ←
       if head == some ``Real.rpow && args.size == 2 then pure (some args)
@@ -908,6 +926,18 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
     if sign == .nonpos then
       rules := rules ++ #[( ``nonposEmptySum, #[args[3]!, args[4]!]),
         (``nonposSum, #[args[3]!, args[4]!])]
+  if (head == some ``Finset.sup' || head == some ``Finset.inf') && args.size == 6 then
+    let sup := head == some ``Finset.sup'
+    let name := match sup, sign with
+      | true, .nonneg => ``nonnegSup
+      | true, .nonpos => ``nonposSup
+      | true, .positive => ``positiveSup
+      | true, .negative => ``negativeSup
+      | false, .nonneg => ``nonnegInf
+      | false, .nonpos => ``nonposInf
+      | false, .positive => ``positiveInf
+      | false, .negative => ``negativeInf
+    rules := rules.push (name, args.extract 3 6)
   for (name, operands) in rules do
     if let some proof ← rule goal name operands depth then return some proof
   if sign == .nonneg || sign == .nonpos then

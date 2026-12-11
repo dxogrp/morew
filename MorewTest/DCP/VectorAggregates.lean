@@ -64,6 +64,8 @@ run_elab do
     (Finset.univ : Finset (Fin 2)).sup' Finset.univ_nonempty ![x ^ 2, Real.exp x])) .convex
   assertDCP (← `(fun x : ℝ =>
     ({0} : Finset (Fin 2)).sup' (Finset.singleton_nonempty 0) ![x ^ 2, Real.sin x])) .convex
+  assertDCP (← `(fun x : ℝ =>
+    (({0} : Finset (Fin 2)).sup' (Finset.singleton_nonempty 0) ![x ^ 2, Real.sin x]) ^ 2)) .convex
   assertRejected (← `(fun x : ℝ =>
     (Finset.univ : Finset (Fin 2)).sup' Finset.univ_nonempty ![x ^ 2, Real.sin x])) .convex
   assertDCPOn (← `(fun x : Fin 2 → ℝ =>

@@ -6,6 +6,7 @@ module
 
 public import Morew.Elab.DCP.Evidence.Rules
 public import Morew.Elab.Evidence
+public import Morew.Fn.Cvar
 public import Mathlib.Data.Fin.VecNotation
 public import Mathlib.Tactic.Linarith
 
@@ -475,13 +476,13 @@ def checkedSpecializations (goal function point pointType : Expr) (facts : Array
 /-- Recognize expressions with a fixed nonnegativity rule. -/
 def hasNonnegativeSignRule (value : Expr) : Bool :=
   #[``Real.exp, ``Real.sqrt, ``Real.rpow, ``abs, ``PosPart.posPart, ``HPow.hPow,
-    ``Morew.Fn.geoMean].any
+    ``Morew.Fn.geoMean, ``Morew.Fn.sumLargest, ``Morew.Fn.cvar].any
     (value.getAppFn.isConstOf ·)
 
 /-- Recognize arithmetic expressions with sign-dependent structural rules. -/
 def hasGeneralSignRule (value : Expr) : Bool :=
   #[``HMul.hMul, ``HSMul.hSMul, ``HDiv.hDiv, ``Inv.inv, ``Min.min, ``Max.max,
-    ``Finset.sum].any (value.getAppFn.isConstOf ·)
+    ``Finset.sum, ``Finset.sup', ``Finset.inf'].any (value.getAppFn.isConstOf ·)
 
 /-- Prove a closed numerical proposition after resolving local lets. -/
 def proveNumeric (goal : Expr) : SearchM (Option Expr) := do

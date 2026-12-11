@@ -26,9 +26,11 @@ run_elab do
   assertDCP (← `(fun (k : ℕ) (x : Fin 0 → ℝ) => Fn.sumLargest k x)) .constant 1
 
 run_elab do
-  assertDCP (← `(fun x : Fin 3 → ℝ => Fn.cvar 0 x)) .convex
+  assertDCP (← `(fun x : Fin 3 → ℝ => Fn.cvar 0 x)) .affine
+  assertDCP (← `(fun (n : ℕ) (_hn : 0 < n) (β : ℝ) (_hβ : β = 0)
+    (x : Fin n → ℝ) => Fn.cvar β x)) .affine 4
   assertDCP (← `(fun (β : ℝ) (_hβ : 0 ≤ β ∧ β < 1) (x : Fin 1 → ℝ) =>
-    Fn.cvar β x)) .convex 2
+    Fn.cvar β x)) .affine 2
   assertDCP (← `(fun (n : ℕ) (_hn : 0 < n) (β : ℝ) (_hβ : 0 ≤ β ∧ β < 1)
     (x : Fin n → ℝ) => Fn.cvar β (fun i => (x i) ^ 2 - 3))) .convex 4
 
@@ -36,13 +38,13 @@ example {n : ℕ} (hn : 0 < n) (x : Fin n → ℝ) :
     Fn.cvar 0 x = (∑ i, x i) / (n : ℝ) :=
   Fn.cvar_zero x hn
 
-example (β : ℝ) (hβ : 0 ≤ β ∧ β < 1) (x : Fin 1 → ℝ) : Fn.cvar β x = x 0 := by
-  have hmass : 0 < 1 - β := sub_pos.mpr hβ.2
-  have hmass_le_one : 1 - β ≤ 1 := sub_le_self _ hβ.1
-  rw [Fn.cvar_eq_interpolate_sumLargest β x 0 (by decide) hβ (by decide)
-    (by simpa using hmass.le) (by simpa using hmass_le_one)]
-  rw [Fn.sumLargest_zero_left, Fn.sumLargest_of_le 1 x le_rfl]
-  simp [hmass.ne']
+run_elab do
+  assertDCP (← `(fun x : Fin 3 → ℝ => (Fn.sumLargest 2 (fun i => (x i) ^ 2)) ^ 2)) .convex
+  assertDCP (← `(fun x : Fin 3 → ℝ => (Fn.cvar 0.95 (fun i => (x i) ^ 2)) ^ 2)) .convex
+  assertRejected (← `(fun x : Fin 3 → ℝ =>
+    (Fn.sumLargest 2 (fun i => (x i) ^ 2 - 3)) ^ 2)) .convex
+  assertRejected (← `(fun x : Fin 3 → ℝ =>
+    (Fn.cvar 0.95 (fun i => (x i) ^ 2 - 3)) ^ 2)) .convex
 
 run_elab do
   assertRejected (← `(fun x : Fin 3 → ℝ =>
