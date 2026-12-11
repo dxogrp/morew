@@ -113,26 +113,6 @@ private meta def directRange? (action : MetaM (Option Expr)) : MetaM (Option Exp
       Core.checkMaxHeartbeats "DCP direct range evidence"
       return none
 
-/-- Search for evidence while preserving shared budget diagnostics. -/
-meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr := #[])
-    (ranges : OutputRanges := none) : MetaM (Except Evidence.Failure Expr) := do
-  let denials := (← denialMarker ctx.session)
-  let direct : Evidence.RuleProvider := fun _ _ use =>
-    if let some producer := ranges then directRange? (producer.use use) else pure none
-  let offered : Option Evidence.RangeProvider := ranges.map fun producer _ _ use =>
-    producer.use use
-  let result ← Evidence.proveWithBudget goal (charge ctx.session .evidence) facts
-    ctx.session.evidence.prove? direct offered
-    (remaining? := some ctx.session.remaining) (checkedRanges := ranges.map (·.useRelevant))
-  match result with
-  | .ok proof => return .ok proof
-  | .error failure =>
-    return .error (if (← denialMarker ctx.session) > denials then .steps else failure)
-
-/-- Search for evidence, leaving ordinary failures unreported. -/
-meta def proveEvidence? (ctx : Context) (goal : Expr) : MetaM (Option Expr) :=
-  return (← proveEvidence ctx goal).toOption
-
 /-- Close a certified strict real interval when the requested bound has the same endpoint. -/
 private meta def intervalRangeInclusion? (certified required : Expr) : MetaM (Option Expr) := do
   unless certified.isAppOfArity ``Set.MapsTo 5 && required.isAppOfArity ``Set.MapsTo 5 &&
@@ -175,6 +155,27 @@ private meta def checkedRangeProof? (goal : Expr) (ranges : OutputRanges) : Meta
       Core.checkMaxHeartbeats "DCP checked range evidence"
       return .error ()
   return result.toOption
+
+/-- Search for evidence while preserving shared budget diagnostics. -/
+meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr := #[])
+    (ranges : OutputRanges := none) : MetaM (Except Evidence.Failure Expr) := do
+  let denials := (← denialMarker ctx.session)
+  let direct : Evidence.RuleProvider := fun _ _ use =>
+    if let some producer := ranges then directRange? (producer.use use) else pure none
+  let offered : Option Evidence.RangeProvider := ranges.map fun producer _ _ use =>
+    producer.use use
+  let result ← Evidence.proveWithBudget goal (charge ctx.session .evidence) facts
+    ctx.session.evidence.prove? direct offered
+    (remaining? := some ctx.session.remaining) (checkedRanges := ranges.map (·.useRelevant))
+    (firstRangeProof? := ranges.map fun producer target => checkedRangeProof? target (some producer))
+  match result with
+  | .ok proof => return .ok proof
+  | .error failure =>
+    return .error (if (← denialMarker ctx.session) > denials then .steps else failure)
+
+/-- Search for evidence, leaving ordinary failures unreported. -/
+meta def proveEvidence? (ctx : Context) (goal : Expr) : MetaM (Option Expr) :=
+  return (← proveEvidence ctx goal).toOption
 
 private def domainEvidenceTag : Name := `morew.dcp.domainEvidence
 private def constantInputPremiseTag : Name := `morew.dcp.constantInputPremise

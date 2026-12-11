@@ -29,6 +29,27 @@ namespace Morew.Elab.DCP.Evidence
 
 open Lean Lean.Meta Qq Comparison Search
 
+-- Apply a checked range at the live evaluation point before searching for its sign.
+private def checkedRangeSign? (goal : Expr) (byType : ExprMap Expr) : SearchM (Option Expr) := do
+  let context ← read
+  let some proveRange := context.firstRangeProof? | return none
+  let some (point, domain) := context.evaluation? | return none
+  let some (sign, value) ← signView? goal | return none
+  unless value.containsFVar point.fvarId! do return none
+  let membership ← mkAppM ``Membership.mem #[domain, point]
+  let some hypothesis := byType[membership]? | return none
+  attempt goal do
+    let target : Q(Set ℝ) := match sign with
+      | .nonneg => q(Set.Ici 0)
+      | .nonpos => q(Set.Iic 0)
+      | .positive => q(Set.Ioi 0)
+      | .negative => q(Set.Iio 0)
+    let source ← mkLambdaFVars #[point] value
+    let requested ← mkAppM ``Set.MapsTo #[source, domain, target]
+    let some proof ← proveRange requested | return none
+    unless ← spend do return none
+    return some (mkApp2 proof point hypothesis)
+
 mutual
 
 private partial def fromRules (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
@@ -104,6 +125,7 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
       return ← proveIntrinsicPremise goal depth intrinsic
     let (facts, byType) ← availableFacts
     if let some proof := byType[goal]? then return some proof
+    if let some proof ← checkedRangeSign? goal byType then return some proof
     for fact in facts do
       if let some proof ← fromFact goal fact depth .reducible then return some proof
     if let some proof ← attempt goal do
@@ -1027,7 +1049,9 @@ def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[
     (rules : RuleProvider := fun _ _ _ => pure none)
     (ranges : Option RangeProvider := none)
     (remaining? : Option (MetaM Nat) := none)
-    (checkedRanges : Option CheckedRanges := none) : MetaM (Except Failure Expr) := do
+    (checkedRanges : Option CheckedRanges := none)
+    (firstRangeProof? : Option (Expr → MetaM (Option Expr)) := none) :
+    MetaM (Except Failure Expr) := do
   let saved ← saveState
   tryCatchRuntimeEx
     (State.withIsolatedMVars do
@@ -1050,7 +1074,7 @@ def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[
             return false
           let (proof?, state) ← ((proveCore goal 0).run
             { facts, indexFacts := facts, extra, charge, remaining?, rules, ranges,
-              checkedRanges }).run {}
+              checkedRanges, firstRangeProof? }).run {}
           let some proof := proof? | return .error <|
             if state.exhausted || (← denied.get) then .steps
             else if state.depthLimited then .depth else .unavailable

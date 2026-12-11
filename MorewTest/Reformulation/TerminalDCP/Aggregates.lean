@@ -181,19 +181,26 @@ reformulation certifiedBalancedMean : balancedMean := by dcp
 example : certifiedBalancedMean.dcpForm.data.toProblem = balancedMean :=
   certifiedBalancedMean.dcpForm.represents
 
-def balancedInverseProduct :=
+def balancedInverseProduct (weight : ℝ) :=
   problem (x y : ℝ)
-    minimize (Fn.invProd ![1 + Real.sqrt x, 2 + Real.sqrt y, 5 - x - y, 3 - x, 3 - y]) ^ 2
+    minimize (weight * Fn.invProd ![1 + Real.sqrt x, 2 + Real.sqrt y, 5 - x - y, 3 - x, 3 - y]) ^ 2
     subject to
       lowerX : 0 ≤ x
       lowerY : 0 ≤ y
       upperX : x ≤ 2
       upperY : y ≤ 2
 
-reformulation certifiedBalancedInverseProduct : balancedInverseProduct := by dcp
+section
+variable (weight : ℝ) (hweight : 0 ≤ weight)
 
-example : certifiedBalancedInverseProduct.dcpForm.data.toProblem = balancedInverseProduct :=
-  certifiedBalancedInverseProduct.dcpForm.represents
+include hweight in
+reformulation certifiedBalancedInverseProduct : (balancedInverseProduct weight) := by dcp
+
+example : (certifiedBalancedInverseProduct.dcpForm weight hweight).data.toProblem =
+    balancedInverseProduct weight :=
+  (certifiedBalancedInverseProduct.dcpForm weight hweight).represents
+
+end
 
 def balancedWorstScenario :=
   problem (x y : ℝ)

@@ -148,6 +148,8 @@ structure Context where
   ranges : Option RangeProvider
   /-- Ranges from expressions already checked on the evaluation domain. -/
   checkedRanges : Option CheckedRanges
+  /-- Check a requested range against the first available certificate. -/
+  firstRangeProof? : Option (Expr → MetaM (Option Expr)) := none
   /-- Evaluation point and source domain of the current `MapsTo` obligation. -/
   evaluation? : Option (Expr × Expr) := none
   /-- Permitted comparison searches for the current premise. -/
