@@ -133,8 +133,25 @@ meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr := #[])
 meta def proveEvidence? (ctx : Context) (goal : Expr) : MetaM (Option Expr) :=
   return (← proveEvidence ctx goal).toOption
 
+/-- Close a certified strict real interval when the requested bound has the same endpoint. -/
+private meta def intervalRangeInclusion? (certified required : Expr) : MetaM (Option Expr) := do
+  unless certified.isAppOfArity ``Set.MapsTo 5 && required.isAppOfArity ``Set.MapsTo 5 &&
+      certified.getAppArgs[1]!.isConstOf ``Real && required.getAppArgs[1]!.isConstOf ``Real do
+    return none
+  let strict := certified.appArg!
+  let weak := required.appArg!
+  if strict.isAppOf ``Set.Ioi && weak.isAppOf ``Set.Ici then
+    let a : Q(ℝ) := strict.appArg!
+    if (← isDefEq strict q(Set.Ioi $a)) && (← isDefEq weak q(Set.Ici $a)) then
+      return some q(show Set.Ioi $a ⊆ Set.Ici $a from Set.Ioi_subset_Ici_self)
+  if strict.isAppOf ``Set.Iio && weak.isAppOf ``Set.Iic then
+    let a : Q(ℝ) := strict.appArg!
+    if (← isDefEq strict q(Set.Iio $a)) && (← isDefEq weak q(Set.Iic $a)) then
+      return some q(show Set.Iio $a ⊆ Set.Iic $a from Set.Iio_subset_Iic_self)
+  return none
+
 -- Leave most of the caller's allowance for ordinary evidence search.
-private meta def exactRange? (goal : Expr) (ranges : OutputRanges) : MetaM (Option Expr) := do
+private meta def checkedRangeProof? (goal : Expr) (ranges : OutputRanges) : MetaM (Option Expr) := do
   let context ← readThe Core.Context
   let elapsed := (← IO.getNumHeartbeats) - context.initHeartbeats
   let allowance := if context.maxHeartbeats == 0 then 500_000
@@ -143,6 +160,9 @@ private meta def exactRange? (goal : Expr) (ranges : OutputRanges) : MetaM (Opti
   let result ← State.withIsolatedMVars <| tryCatchRuntimeEx
     (withTheReader Core.Context (fun context => { context with maxHeartbeats := elapsed + allowance }) do
       let some proof ← ranges.first? | return .error ()
+      let proof ← match ← intervalRangeInclusion? (← inferType proof) goal with
+        | some inclusion => mkAppM ``Set.MapsTo.mono_right #[proof, inclusion]
+        | none => pure proof
       unless ← isDefEq (← inferType proof) goal do return .error ()
       let proof ← instantiateMVars proof
       unless ← Morew.Elab.Evidence.complete proof do return .error ()
@@ -151,7 +171,7 @@ private meta def exactRange? (goal : Expr) (ranges : OutputRanges) : MetaM (Opti
     fun exception => do
       if exception.isMaxRecDepth then return .error ()
       unless exception.isMaxHeartbeat do throw exception
-      Core.checkMaxHeartbeats "DCP exact range evidence"
+      Core.checkMaxHeartbeats "DCP checked range evidence"
       return .error ()
   return result.toOption
 
@@ -186,7 +206,7 @@ private meta def mapsTo (ctx : Context) (source argument target : Expr)
   -- Try one certified range directly before analyzing the argument's arithmetic.
   -- Charge only on success so unrelated ranges leave the ordinary search budget available.
   if ranges.isSome && (← ctx.session.remaining) > 0 then
-    if let some proof ← exactRange? goal ranges then
+    if let some proof ← checkedRangeProof? goal ranges then
       tick ctx argument .evidence
       return proof
   match ← proveEvidence ctx goal (ranges := ranges) with

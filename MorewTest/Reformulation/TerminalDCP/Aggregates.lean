@@ -169,16 +169,31 @@ def inverseProduct (n : ℕ) :=
 
 def balancedMean :=
   problem (x y : ℝ)
-    maximize Real.log (Fn.geoMean ![2 * x + 1, y + 3, 5 - x - y])
+    maximize Real.log (Fn.geoMean ![x + 1, 2 * y + 3, 5 - x - y, 3 - x, 3 - y])
     subject to
-      first : 0 ≤ x
-      second : 0 ≤ y
-      budget : x + y ≤ 4
+      lowerX : 0 ≤ x
+      lowerY : 0 ≤ y
+      upperX : x ≤ 2
+      upperY : y ≤ 2
 
 reformulation certifiedBalancedMean : balancedMean := by dcp
 
 example : certifiedBalancedMean.dcpForm.data.toProblem = balancedMean :=
   certifiedBalancedMean.dcpForm.represents
+
+def balancedInverseProduct :=
+  problem (x y : ℝ)
+    minimize (Fn.invProd ![x + 1, 2 * y + 3, 5 - x - y, 3 - x, 3 - y]) ^ 2
+    subject to
+      lowerX : 0 ≤ x
+      lowerY : 0 ≤ y
+      upperX : x ≤ 2
+      upperY : y ≤ 2
+
+reformulation certifiedBalancedInverseProduct : balancedInverseProduct := by dcp
+
+example : certifiedBalancedInverseProduct.dcpForm.data.toProblem = balancedInverseProduct :=
+  certifiedBalancedInverseProduct.dcpForm.represents
 
 def balancedWorstScenario :=
   problem (x y : ℝ)

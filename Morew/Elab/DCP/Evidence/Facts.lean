@@ -43,7 +43,8 @@ def membershipContext : MetaM Simp.Context := do
       let mut theorems : SimpTheorems := {}
       for name in #[``Set.mem_univ, ``Set.mem_setOf_eq, ``Set.mem_inter_iff,
           ``Set.mem_Ioi, ``Set.mem_Iio, ``Set.mem_Ici, ``Set.mem_Iic,
-          ``Set.mem_Icc, ``Set.mem_Ico, ``Set.mem_Ioc, ``Set.mem_Ioo, ``Set.mem_pi] do
+          ``Set.mem_Icc, ``Set.mem_Ico, ``Set.mem_Ioc, ``Set.mem_Ioo, ``Set.mem_pi,
+          ``true_implies] do
         theorems ← theorems.addConst name
       let updated := if exporting then (internal, some theorems) else (some theorems, exported)
       modifyEnv fun env => membershipExtension.setState env updated
