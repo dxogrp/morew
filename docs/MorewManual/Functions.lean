@@ -183,8 +183,9 @@ or `^`, with exponents `α` and `1 - α` in that order.
 # Vector functions
 
 In this table $`x\in\mathbf{R}^n` with $`n>0`.
-The three named norms, `Fn.sumLargest`, and vector quadratic-over-linear forms
+The vector norms, `Fn.sumLargest`, and vector quadratic-over-linear forms
 also accept empty vectors, with value zero on their stated domains.
+`Fn.geoMean` and `Fn.invProd` take the value one on empty vectors.
 
 :::table (tag := "functions-vector") +header
 *
@@ -276,11 +277,17 @@ also accept empty vectors, with value zero on their stated domains.
 The native norm of `Fin n → ℝ` is the infinity norm; `EuclideanSpace` uses
 the Euclidean norm. Squared Euclidean norms may also be written `‖x‖ ^ 2`.
 
-For `WithLp`, `p : ℝ≥0∞`; the formula uses `p.toReal`.
-For finite extrema, `s` is a `Finset` and `hs : s.Nonempty`.
+The DCP checker accepts these norms of affine coordinates, or norms of real
+coordinates whose absolute values it proves convex. For `WithLp.toLp p`, the
+exponent `p : ℝ≥0∞` is fixed. The checker accepts `p = 1`, `p = ∞`, or a
+finite exponent with evidence for `1 < p.toReal`.
+
+For finite extrema, `s` is a fixed `Finset` and `hs : s.Nonempty`.
+The checker verifies the term at a symbolic index `i` under `i ∈ s`.
 For `Fn.sumLargest`, $`x_{[1]}\geq\cdots\geq x_{[n]}` are the sorted coordinates;
 $`k=0` gives zero and $`k\geq n` gives the full sum. Its linear epigraph
-representation requires $`k\leq n`.
+representation requires $`k\leq n`. The DCP checker treats `k` and `β` as
+fixed parameters in `Fn.sumLargest` and `Fn.cvar`.
 
 # Matrix functions
 
