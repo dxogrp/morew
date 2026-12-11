@@ -501,7 +501,7 @@ where
       withLocalDeclD `hi membership fun hi => do
         unless i.isFVar do
           tick ctx membership .evidence
-          if let some absent ← proveClosedNonmembership? membership then
+          if let some absent ← proveFinsetMembership? membership (negated := true) then
             let impossible ← mkFalseElim (← derivationType i) (mkApp absent hi)
             return (← mkLambdaFVars #[hi] impossible, none)
         let child ← reify (← ctx.enterBinder) point (mkApp terms i) required depth

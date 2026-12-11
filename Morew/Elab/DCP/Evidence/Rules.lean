@@ -144,16 +144,29 @@ theorem nonnegEmptySum {ι : Type*} (s : Finset ι) (f : ι → ℝ)
 theorem nonposEmptySum {ι : Type*} (s : Finset ι) (f : ι → ℝ)
     (empty : s = ∅) : (∑ i ∈ s, f i) ≤ 0 := by simp [empty]
 
+theorem nonnegSupOfMember {ι : Type*} (s : Finset ι) (hs : s.Nonempty) (f : ι → ℝ)
+    (i : ι) (hi : i ∈ s) (h : 0 ≤ f i) : 0 ≤ s.sup' hs f :=
+  h.trans (Finset.le_sup' f hi)
+theorem positiveSupOfMember {ι : Type*} (s : Finset ι) (hs : s.Nonempty) (f : ι → ℝ)
+    (i : ι) (hi : i ∈ s) (h : 0 < f i) : 0 < s.sup' hs f :=
+  h.trans_le (Finset.le_sup' f hi)
+theorem nonposInfOfMember {ι : Type*} (s : Finset ι) (hs : s.Nonempty) (f : ι → ℝ)
+    (i : ι) (hi : i ∈ s) (h : f i ≤ 0) : s.inf' hs f ≤ 0 :=
+  (Finset.inf'_le f hi).trans h
+theorem negativeInfOfMember {ι : Type*} (s : Finset ι) (hs : s.Nonempty) (f : ι → ℝ)
+    (i : ι) (hi : i ∈ s) (h : f i < 0) : s.inf' hs f < 0 :=
+  (Finset.inf'_le f hi).trans_lt h
+
 theorem nonnegSup {ι : Type*} (s : Finset ι) (hs : s.Nonempty) (f : ι → ℝ)
     (h : ∀ i ∈ s, 0 ≤ f i) : 0 ≤ s.sup' hs f := by
   obtain ⟨i, hi⟩ := hs
-  exact (h i hi).trans (Finset.le_sup' f hi)
+  exact nonnegSupOfMember s ⟨i, hi⟩ f i hi (h i hi)
 theorem nonposSup {ι : Type*} (s : Finset ι) (hs : s.Nonempty) (f : ι → ℝ)
     (h : ∀ i ∈ s, f i ≤ 0) : s.sup' hs f ≤ 0 := Finset.sup'_le hs f h
 theorem positiveSup {ι : Type*} (s : Finset ι) (hs : s.Nonempty) (f : ι → ℝ)
     (h : ∀ i ∈ s, 0 < f i) : 0 < s.sup' hs f := by
   obtain ⟨i, hi⟩ := hs
-  exact (h i hi).trans_le (Finset.le_sup' f hi)
+  exact positiveSupOfMember s ⟨i, hi⟩ f i hi (h i hi)
 theorem negativeSup {ι : Type*} (s : Finset ι) (hs : s.Nonempty) (f : ι → ℝ)
     (h : ∀ i ∈ s, f i < 0) : s.sup' hs f < 0 := (Finset.sup'_lt_iff hs).mpr h
 theorem nonnegInf {ι : Type*} (s : Finset ι) (hs : s.Nonempty) (f : ι → ℝ)
@@ -161,13 +174,13 @@ theorem nonnegInf {ι : Type*} (s : Finset ι) (hs : s.Nonempty) (f : ι → ℝ
 theorem nonposInf {ι : Type*} (s : Finset ι) (hs : s.Nonempty) (f : ι → ℝ)
     (h : ∀ i ∈ s, f i ≤ 0) : s.inf' hs f ≤ 0 := by
   obtain ⟨i, hi⟩ := hs
-  exact (Finset.inf'_le f hi).trans (h i hi)
+  exact nonposInfOfMember s ⟨i, hi⟩ f i hi (h i hi)
 theorem positiveInf {ι : Type*} (s : Finset ι) (hs : s.Nonempty) (f : ι → ℝ)
     (h : ∀ i ∈ s, 0 < f i) : 0 < s.inf' hs f := (Finset.lt_inf'_iff hs).mpr h
 theorem negativeInf {ι : Type*} (s : Finset ι) (hs : s.Nonempty) (f : ι → ℝ)
     (h : ∀ i ∈ s, f i < 0) : s.inf' hs f < 0 := by
   obtain ⟨i, hi⟩ := hs
-  exact (Finset.inf'_le f hi).trans_lt (h i hi)
+  exact negativeInfOfMember s ⟨i, hi⟩ f i hi (h i hi)
 
 /-- A property verified on a vector's head and tail holds at every coordinate. -/
 theorem vecConsProperty {α : Type*} {n : ℕ} (p : α → Prop) (a : α) (v : Fin n → α)

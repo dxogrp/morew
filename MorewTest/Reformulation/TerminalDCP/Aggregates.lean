@@ -77,6 +77,21 @@ example : (certifiedWorstLoss.dcpForm s hs b).data.toProblem = worstLoss s hs b 
 
 end
 
+section
+variable (s : Finset (Fin 2)) (baseline : (1 : Fin 2) ∈ s)
+
+def scenarioPenalty :=
+  problem (x : ℝ)
+    minimize (s.sup' ⟨1, baseline⟩ ![x ^ 2 - 1, 0]) ^ 2
+
+reformulation certifiedScenarioPenalty : (scenarioPenalty s baseline) := by dcp
+
+example : (certifiedScenarioPenalty.dcpForm s baseline).data.toProblem =
+    scenarioPenalty s baseline :=
+  (certifiedScenarioPenalty.dcpForm s baseline).represents
+
+end
+
 def largestResiduals {n : ℕ} (k : ℕ) (b : Fin n → ℝ) :=
   problem (x : Fin n → ℝ)
     minimize Fn.sumLargest k (fun i => (x i - b i) ^ 2)
@@ -137,11 +152,12 @@ def inverseProduct (n : ℕ) :=
       nonnegative : ∀ i, 0 ≤ x i
 
 def balancedMean :=
-  problem (x : ℝ)
-    maximize Real.log (Fn.geoMean ![1 + x, 1 - x])
+  problem (x y : ℝ)
+    maximize Real.log (Fn.geoMean ![2 * x + 1, y + 3, 5 - x - y])
     subject to
-      lower : -1 < x
-      upper : x < 1
+      first : 0 ≤ x
+      second : 0 ≤ y
+      budget : x + y ≤ 4
 
 reformulation certifiedBalancedMean : balancedMean := by dcp
 

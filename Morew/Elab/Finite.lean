@@ -31,10 +31,14 @@ def mkFiniteFamily (motive : Expr) (values : Array Expr) : MetaM Expr := do
         some values[offset]!, some rest]
   go values.size motive 0
 
-/-- Decide nonmembership for a closed finite-set membership proposition. -/
-def proveClosedNonmembership? (membership : Expr) : MetaM (Option Expr) := do
+/-- Use an exact local proof or decide a closed finite-set membership proposition
+in the requested polarity. -/
+def proveFinsetMembership? (membership : Expr) (negated : Bool := false) :
+    MetaM (Option Expr) := do
   unless membership.isAppOfArity ``Membership.mem 5 &&
-      membership.getAppArgs[1]!.isAppOfArity ``Finset 1 do return none
+      membership.getAppArgs[1]!.isAppOfArity ``Finset 1 &&
+      !membership.hasMVar && !membership.hasLooseBVars do return none
+  let goal := if negated then mkApp (mkConst ``Not) membership else membership
   let context ← readThe Core.Context
   let elapsed := (← IO.getNumHeartbeats) - context.initHeartbeats
   let allowance := if context.maxHeartbeats == 0 then 100_000
@@ -42,12 +46,18 @@ def proveClosedNonmembership? (membership : Expr) : MetaM (Option Expr) := do
   if allowance == 0 then return none
   withoutModifyingState <| tryCatchRuntimeEx
     (withTheReader Core.Context (fun context => { context with maxHeartbeats := elapsed + allowance }) do
+      for decl in ← getLCtx do
+        if decl.isImplementationDetail || decl.type.hasMVar then continue
+        let candidate := decl.type.consumeMData
+        unless candidate.isAppOfArity ``Not 1 == negated do continue
+        let premise := if negated then candidate.appArg! else candidate
+        if premise.isAppOfArity ``Membership.mem 5 && (← isDefEq candidate goal) then
+          return some decl.toExpr
       let closed ← zetaReduce membership (beta := false)
       if closed.hasFVar || closed.hasMVar || closed.hasLooseBVars then return none
-      let nonmembership := mkApp (mkConst ``Not) membership
-      let decision ← mkDecide nonmembership
+      let decision ← mkDecide goal
       unless ← isDefEq decision (mkConst ``Bool.true) do return none
-      return some (← instantiateMVars (← mkDecideProof nonmembership)))
+      return some (← instantiateMVars (← mkDecideProof goal)))
     fun exception => do
       if exception.isMaxRecDepth then return none
       if exception.isMaxHeartbeat then

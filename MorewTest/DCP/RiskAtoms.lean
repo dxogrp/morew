@@ -41,6 +41,10 @@ example {n : ℕ} (hn : 0 < n) (x : Fin n → ℝ) :
 run_elab do
   assertDCP (← `(fun x : Fin 3 → ℝ => (Fn.sumLargest 2 (fun i => (x i) ^ 2)) ^ 2)) .convex
   assertDCP (← `(fun x : Fin 3 → ℝ => (Fn.cvar 0.95 (fun i => (x i) ^ 2)) ^ 2)) .convex
+  assertDCPOn (← `(fun x : ℝ => (Fn.cvar 0.9 ![1 + x, 1 - x, (x - 1) ^ 2]) ^ 2))
+    (← `((Set.univ ∩ {x : ℝ | -1 ≤ x}) ∩ {x : ℝ | x ≤ 1}))
+    (← `(((convex_univ : Convex ℝ (Set.univ : Set ℝ)).inter
+      (convex_Ici (-1 : ℝ))).inter (convex_Iic (1 : ℝ)))) .convex
   assertRejected (← `(fun x : Fin 3 → ℝ =>
     (Fn.sumLargest 2 (fun i => (x i) ^ 2 - 3)) ^ 2)) .convex
   assertRejected (← `(fun x : Fin 3 → ℝ =>

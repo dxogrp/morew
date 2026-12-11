@@ -613,6 +613,10 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
     let some right ← proveCore args[1]! (depth + 1) | return none
     return some (← mkAppM ``And.intro #[left, right])
   if let .forallE name type body info := reduced then
+    -- An explicit vector needs distinct proofs for its entries.
+    let literalCoordinate := (body.isAppOfArity ``LE.le 4 || body.isAppOfArity ``LT.lt 4) &&
+      (body.getAppArgs.extract 2 4).any (fun operand =>
+        operand.isAppOfArity ``Matrix.vecCons 5 && operand.appArg! == .bvar 0)
     let concreteCoordinates : SearchM (Option Expr) := do
       let typeShape ← whnf type
       unless typeShape.isAppOfArity ``Fin 1 do return none
@@ -623,24 +627,32 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
           return none
       -- Charge before allocating each coordinate; the caller owns the allowance.
       attempt goal do
+        let linear? ← if literalCoordinate then do
+            if let some intrinsic := (← read).intrinsic? then pure (some intrinsic.linear)
+            else some <$> localLinearFacts goal goal (← availableFacts).1 depth
+          else pure none
         let mut values := #[]
         for k in [:dimension] do
           unless ← spend do return none
           let index ← mkAppM ``Fin.ofNat #[mkNatLit dimension, mkNatLit k]
-          let some proof ← proveCore (body.instantiate1 index) (depth + 1)
+          let premise := body.instantiate1 index
+          let proof? ← if let some linear := linear? then do
+              let some comparison ← realComparison? premise | pure none
+              let comparison ← normalizeComparisonOperands comparison spend
+              if ← tryLinearBeforeSignRules comparison then
+                (·.1) <$> tryFocusedLinearFacts comparison linear
+              else pure none
+            else pure none
+          let some proof ← if proof?.isSome then pure proof? else proveCore premise (depth + 1)
             | return none
           values := values.push proof
         let motive := Expr.lam name type body info
         return some (← mkFiniteFamily motive values)
-    -- An explicit vector needs distinct proofs for its entries.
-    let literalCoordinate := (body.isAppOfArity ``LE.le 4 || body.isAppOfArity ``LT.lt 4) &&
-      (body.getAppArgs.extract 2 4).any (fun operand =>
-        operand.isAppOfArity ``Matrix.vecCons 5 && operand.appArg! == .bvar 0)
     if literalCoordinate then
       if let some proof ← concreteCoordinates then return some proof
     let result ← attempt goal <| withLocalDecl name info type fun binding => do
         let target := body.instantiate1 binding
-        if let some excluded ← proveClosedNonmembership? type then
+        if let some excluded ← proveFinsetMembership? type (negated := true) then
           let proof ← mkFalseElim target (mkApp excluded binding)
           return some (← mkLambdaFVars #[binding] proof)
         let search := proveCore target (depth + 1)
@@ -796,6 +808,34 @@ private partial def proveDifferenceSign (sign : Sign) (a b : Q(ℝ))
     let proof : Q($a < $b) := proof
     return some q(sub_lt_zero.mpr $proof)
 
+private partial def extremumWitness (goal indexType : Expr) (operands : Array Expr)
+    (name : Name) (sign : Sign) (depth : Nat) : SearchM (Option Expr) := do
+  let shape ← whnf indexType
+  if shape.isAppOfArity ``Fin 1 then
+    if let some dimension ← getNatValue? (← whnf shape.appArg!) then
+      let enough : Bool ← match (← read).remaining? with
+        | some remaining => pure (decide (dimension ≤ (← remaining)))
+        | none => pure true
+      if enough then
+        let mut candidates := #[]
+        for k in [:dimension] do
+          unless ← spend do return none
+          let i ← mkAppM ``Fin.ofNat #[mkNatLit dimension, mkNatLit k]
+          let membership ← mkAppM ``Membership.mem #[operands[0]!, i]
+          let some included ← proveFinsetMembership? membership | continue
+          let args := operands ++ #[i, included]
+          -- Test a numerical baseline before searching for signs of variable terms.
+          let term ← reduceCoordinates (mkApp operands[2]! i)
+          if let some proof ← attempt goal do
+              let some signed ← proveNumeric (signGoal sign term) | return none
+              return some (← mkAppM name (args.push signed)) then
+            return some proof
+          candidates := candidates.push args
+        for args in candidates do
+          if let some proof ← rule goal name args depth then return some proof
+  -- The sign rule can also infer its witness from a supplied membership fact.
+  rule goal name operands depth
+
 private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
     (depth : Nat) : SearchM (Option Expr) := do
   let value ← reduceCoordinates source
@@ -928,6 +968,16 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
         (``nonposSum, #[args[3]!, args[4]!])]
   if (head == some ``Finset.sup' || head == some ``Finset.inf') && args.size == 6 then
     let sup := head == some ``Finset.sup'
+    let operands := args.extract 3 6
+    let witness? := match sup, sign with
+      | true, .nonneg => some ``nonnegSupOfMember
+      | true, .positive => some ``positiveSupOfMember
+      | false, .nonpos => some ``nonposInfOfMember
+      | false, .negative => some ``negativeInfOfMember
+      | _, _ => none
+    if let some witness := witness? then
+      if let some proof ← extremumWitness goal args[1]! operands witness sign depth then
+        return some proof
     let name := match sup, sign with
       | true, .nonneg => ``nonnegSup
       | true, .nonpos => ``nonposSup
@@ -937,7 +987,7 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
       | false, .nonpos => ``nonposInf
       | false, .positive => ``positiveInf
       | false, .negative => ``negativeInf
-    rules := rules.push (name, args.extract 3 6)
+    rules := rules.push (name, operands)
   for (name, operands) in rules do
     if let some proof ← rule goal name operands depth then return some proof
   if sign == .nonneg || sign == .nonpos then
