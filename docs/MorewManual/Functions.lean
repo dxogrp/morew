@@ -274,20 +274,16 @@ also accept empty vectors, with value zero on their stated domains.
   * {functionSymbol decreasing}[]
 :::
 
-The native norm of `Fin n → ℝ` is the infinity norm; `EuclideanSpace` uses
-the Euclidean norm. Squared Euclidean norms may also be written `‖x‖ ^ 2`.
+The native norm of `Fin n → ℝ` is the infinity norm. `EuclideanSpace` uses
+the Euclidean norm, with squared norm `‖x‖ ^ 2`.
 
-The DCP checker accepts these norms of affine coordinates, or norms of real
-coordinates whose absolute values it proves convex. For `WithLp.toLp p`, the
-exponent `p : ℝ≥0∞` is fixed. The checker accepts `p = 1`, `p = ∞`, or a
-finite exponent with evidence for `1 < p.toReal`.
+For `WithLp.toLp p` with `p : ℝ≥0∞`, the finite formula uses `p.toReal`.
+The exponents `1`, `2`, and `∞` give the three named norms.
 
-For finite extrema, `s` is a fixed `Finset` and `hs : s.Nonempty`.
-The checker verifies the term at a symbolic index `i` under `i ∈ s`.
-For `Fn.sumLargest`, $`x_{[1]}\geq\cdots\geq x_{[n]}` are the sorted coordinates;
-$`k=0` gives zero and $`k\geq n` gives the full sum. Its linear epigraph
-representation requires $`k\leq n`. The DCP checker treats `k` and `β` as
-fixed parameters in `Fn.sumLargest` and `Fn.cvar`.
+For finite extrema, `s` is a `Finset` and `hs : s.Nonempty`.
+For `Fn.sumLargest`, $`x_{[1]}\geq\cdots\geq x_{[n]}` are the sorted coordinates.
+The value is zero for $`k=0` and the full sum for $`k\geq n`.
+Its linear epigraph representation requires $`k\leq n`.
 
 # Matrix functions
 
