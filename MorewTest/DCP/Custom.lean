@@ -514,6 +514,18 @@ run_elab do
   withoutExpansion (← `(fun x : ℝ => Real.log (positiveCap x))) .concave false
   withoutExpansion (← `(fun x : ℝ => Real.sqrt (positiveCap x))) .concave false
 
+private def weightedMean (x y : ℝ) : ℝ := x ^ (1 / 3 : ℝ) * y ^ (1 - 1 / 3 : ℝ)
+
+@[morew_dcp] private def weightedMeanAtom :
+    Atom {x : Fin 2 → ℝ | 0 ≤ x 0 ∧ 0 ≤ x 1} .concave (fun x => weightedMean (x 0) (x 1)) :=
+  Atoms.weightedGeoMeanNotation (1 / 3) (by norm_num)
+
+-- The range for a coordinate atom must remain visible in arithmetic on its original application.
+run_elab do
+  onWithoutExpansion (← `(fun p : ℝ × ℝ => Real.log (1 + weightedMean p.1 p.2)))
+    (← `(Set.Ici (0 : ℝ) ×ˢ Set.Ici (0 : ℝ)))
+    (← `((convex_Ici (𝕜 := ℝ) (0 : ℝ)).prod (convex_Ici (𝕜 := ℝ) (0 : ℝ)))) .concave
+
 private def expWithRanges (count : Nat) : Atom Set.univ .convex Real.exp where
   sound := convexOn_exp
   ranges := List.replicate count { target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }

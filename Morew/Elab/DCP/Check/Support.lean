@@ -261,10 +261,12 @@ meta def affine (ctx : Context) (source : Expr) (mode : AffineMode) :
 -- Open optional atom ranges only when a parent needs evidence. Stop as soon as
 -- a range closes the parent's obligation.
 /-- Expose checked atom ranges lazily to enclosing compositions. -/
-meta def outputRanges (ctx : Context) (source : Expr) (app : Match.Application)
+meta def outputRanges (ctx : Context) (point body source : Expr) (app : Match.Application)
     (range : Expr) : MetaM OutputRanges := do
-  -- The atom and source are complete in this producer's scope. These views add
-  -- no environment declarations, and `OutputRanges.bind` restores the scope.
+  -- The checked source is complete in this producer's scope. Closing the function
+  -- and exposing range cells add no environment declarations.
+  let localContext ← getLCtx
+  let instances ← getLocalInstances
   let isStable (expression : Expr) := !expression.hasMVar && !expression.hasLooseBVars
   let listCache ← IO.mkRef (none : Option Expr)
   let entries : MetaM (Option Expr) := do
@@ -282,10 +284,9 @@ meta def outputRanges (ctx : Context) (source : Expr) (app : Match.Application)
   let functionCache ← IO.mkRef (none : Option Expr)
   let composed : MetaM Expr := do
     if let some function ← functionCache.get then return function
-    let .forallE _ pointType _ _ ← whnf (← inferType source)
-      | throwError "expected a function when composing a DCP range"
-    let function ← withLocalDeclD `point pointType fun point =>
-      mkLambdaFVars #[point] (app.function.beta #[source.beta #[point]])
+    -- Coordinate reconstruction can change the structure of the application.
+    -- Offer the exact checked expression so relevance can locate the source term.
+    let function ← withLCtx localContext instances (mkLambdaFVars #[point] body)
     if isStable function && !function.hasSorry then functionCache.set (some function)
     return function
   let proveRange (function fact : Expr) : MetaM Expr := do

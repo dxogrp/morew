@@ -182,7 +182,7 @@ where
           pure (certificate, ranges, range)
       return {
         derivation := ← finish ctx point body certificate required
-        ranges := (← outputRanges ctx source app range).join ranges }
+        ranges := (← outputRanges ctx point body source app range).join ranges }
     -- Constant inputs can establish stronger curvature than the outer atom.
     -- Constant-input search follows ordinary composition, including explicit selection.
     unless (← weakening? app.curvature required).isSome do
@@ -215,7 +215,7 @@ where
           pure (certificate, range)
       return {
         derivation := ← finish ctx point body certificate required
-        ranges := ← outputRanges ctx source app range : Result }
+        ranges := ← outputRanges ctx point body source app range : Result }
     match direct with
     | .ok result => return result
     | .error directError =>
@@ -275,7 +275,7 @@ where
       let result ← mkAppM constructor #[app.atom, child.derivation, range, monoProof]
       return {
         derivation := ← finish ctx point body result required
-        ranges := (← outputRanges ctx source app range).join child.ranges }
+        ranges := (← outputRanges ctx point body source app range).join child.ranges }
     let input ← whnf app.inputType
     if input.isAppOfArity ``Prod 2 && app.curvature == .convex then
       unless ← isDefEq input.appArg! (mkConst ``Real) do
@@ -297,7 +297,7 @@ where
         #[app.atom, first, second.derivation, range, monoProof]
       return {
         derivation := ← finish ctx point body result required
-        ranges := (← outputRanges ctx source app range).join second.ranges }
+        ranges := (← outputRanges ctx point body source app range).join second.ranges }
     let .forallE _ index scalar _ := input | reject app.argument "unsupported nonlinear argument space"
     unless !scalar.hasLooseBVars && (← isDefEq scalar (mkConst ``Real)) do
       reject app.argument "expected a family of real arguments"
@@ -313,7 +313,7 @@ where
       #[app.atom, directions, ctx.domain.convexity, family, range, monoProof]
     return {
       derivation := ← finish ctx point body result required
-      ranges := (← outputRanges ctx source app range).join ranges }
+      ranges := (← outputRanges ctx point body source app range).join ranges }
 
   argumentFamily (ctx : Check.Context) (point argument index : Expr)
       (required : Expr → MetaM Expr) (depth : Nat) : CheckM (Expr × OutputRanges) := do
