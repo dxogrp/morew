@@ -79,8 +79,11 @@ public import MorewTest.DCP.ExtendedAtoms
 public import MorewTest.DCP.Form
 public import MorewTest.DCP.Registry
 public import MorewTest.DCP.Registry.Source
+public import MorewTest.DCP.RiskAtoms
 public import MorewTest.DCP.Rules
 public import MorewTest.DCP.StateLimits
+public import MorewTest.DCP.VectorAggregates
+public import MorewTest.DCP.VectorNorms
 public import MorewTest.DerivedConstraint
 public import MorewTest.Diagnostics
 public import MorewTest.DiagnosticsSupport
@@ -327,6 +330,7 @@ public import MorewTest.Reformulation.TerminalConicCustom
 public import MorewTest.Reformulation.TerminalConicFailures
 public import MorewTest.Reformulation.TerminalConicSection
 public import MorewTest.Reformulation.TerminalDCP
+public import MorewTest.Reformulation.TerminalDCP.Aggregates
 public import MorewTest.Reformulation.TerminalDCP.Basic
 public import MorewTest.Reformulation.TerminalDCP.Composition
 public import MorewTest.Reformulation.TerminalDCP.Domains

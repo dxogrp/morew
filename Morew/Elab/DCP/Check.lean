@@ -301,6 +301,20 @@ where
     let .forallE _ index scalar _ := input | reject app.argument "unsupported nonlinear argument space"
     unless !scalar.hasLooseBVars && (← isDefEq scalar (mkConst ``Real)) do
       reject app.argument "expected a family of real arguments"
+    if app.curvature == .convex then
+      let monotoneType ← mkAppM ``Morew.DCP.MonotoneAbsArgsOn #[app.function]
+      if ← isDefEq (← inferType monoProof) monotoneType then
+        let magnitudes ← withLocalDeclD `i index fun i => do
+          let value : Q(ℝ) := mkApp app.argument i
+          mkLambdaFVars #[i] q(|$value|)
+        let (family, ranges) ← argumentFamily ctx point magnitudes index
+          (fun _ => pure (curvatureExpr .convex)) depth
+        let range ← domainProof ranges
+        let result ← mkAppM ``Morew.DCP.Derivation.compAbsArgsConvex
+          #[app.atom, ctx.domain.convexity, family, monoProof]
+        return {
+          derivation := ← finish ctx point body result required
+          ranges := (← outputRanges ctx point body source app range).join ranges }
     let some directions ← argsDirections? relation index
       | reject body "no supported coordinate monotonicity evidence"
     let (family, ranges) ← argumentFamily ctx point app.argument index (fun i =>
@@ -445,16 +459,37 @@ where
         directlyAffine := false }
     if head == some ``Finset.sum && args.size == 5 then
       let set := args[3]!
-      if ← Expr.depends point set then reject set "the finite sum index set depends on a decision"
-      let (family, ranges) ← withLocalDeclD `i args[0]! fun i => do
-        let membership ← mkAppM ``Membership.mem #[set, i]
-        withLocalDeclD `hi membership fun hi => do
-          let child ← reify (← ctx.enterBinder) point (mkApp args[4]! i) required depth
-          return (← mkLambdaFVars #[i, hi] child.derivation,
-            ← child.ranges.bind (mkLambdaFVars #[i, hi] ·))
+      let (family, ranges) ← supportFamily ctx point args[0]! set args[4]! required depth
       let result ← mkAppM ``Morew.DCP.Derivation.sum #[set, ctx.domain.convexity, family]
       return { derivation := ← finish ctx point body result required (some 2), ranges }
+    if (head == some ``Finset.sup' || head == some ``Finset.inf') && args.size == 6 then
+      let sup := head == some ``Finset.sup'
+      let curvature := if sup then Curvature.convex else .concave
+      unless curvature == required do reject body "the finite extremum has incompatible curvature"
+      let set := args[3]!
+      let nonempty := args[4]!
+      let terms := args[5]!
+      let expected ← mkAppOptM (if sup then ``Finset.sup' else ``Finset.inf')
+        #[some (mkConst ``Real), some args[1]!, none, some set, some nonempty, some terms]
+      unless (← Expr.operationPrefixMismatch? body expected 3).isNone do
+        reject body "unsupported finite extremum instance"
+      if ← Expr.depends point nonempty then
+        reject nonempty "the finite extremum nonemptiness proof depends on a decision"
+      let (family, ranges) ← supportFamily ctx point args[1]! set terms curvature depth
+      let result ← mkAppM (if sup then ``Morew.DCP.Derivation.sup' else ``Morew.DCP.Derivation.inf')
+        #[set, nonempty, ctx.domain.convexity, family]
+      return { derivation := ← finish ctx point body result required (some 3), ranges }
     reject body "no applicable arithmetic rule"
+
+  supportFamily (ctx : Check.Context) (point index set terms : Expr)
+      (required : Curvature) (depth : Nat) : CheckM (Expr × OutputRanges) := do
+    if ← Expr.depends point set then reject set "the finite index set depends on a decision"
+    withLocalDeclD `i index fun i => do
+      let membership ← mkAppM ``Membership.mem #[set, i]
+      withLocalDeclD `hi membership fun hi => do
+        let child ← reify (← ctx.enterBinder) point (mkApp terms i) required depth
+        return (← mkLambdaFVars #[i, hi] child.derivation,
+          ← child.ranges.bind (mkLambdaFVars #[i, hi] ·))
 
 /-- Prove a domain obligation using the same evidence and resource limits as derivation. -/
 meta def AnalysisSession.proveWithReason (session : AnalysisSession) (domain : DomainContext)

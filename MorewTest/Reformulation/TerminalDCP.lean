@@ -5,6 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 module
 
+public import MorewTest.Reformulation.TerminalDCP.Aggregates
 public import MorewTest.Reformulation.TerminalDCP.Basic
 public import MorewTest.Reformulation.TerminalDCP.Composition
 public import MorewTest.Reformulation.TerminalDCP.Domains

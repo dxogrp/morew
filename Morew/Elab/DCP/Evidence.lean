@@ -888,6 +888,9 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
   if head == some ``Real.sqrt && args.size == 1 then
     if sign == .nonneg then rules := rules.push (``nonnegSqrt, #[args[0]!])
     if sign == .positive then rules := rules.push (``positiveSqrt, #[args[0]!])
+  if head == some ``Morew.Fn.geoMean && args.size == 2 then
+    if sign == .nonneg then rules := rules.push (``Morew.Fn.geoMean_nonneg, #[args[1]!])
+    if sign == .positive then rules := rules.push (``Morew.Fn.geoMean_pos, #[args[1]!])
   if sign == .nonneg || sign == .positive then
     let powerArgs? ←
       if head == some ``Real.rpow && args.size == 2 then pure (some args)

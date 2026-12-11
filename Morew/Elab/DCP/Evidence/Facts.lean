@@ -474,7 +474,8 @@ def checkedSpecializations (goal function point pointType : Expr) (facts : Array
 
 /-- Recognize expressions with a fixed nonnegativity rule. -/
 def hasNonnegativeSignRule (value : Expr) : Bool :=
-  #[``Real.exp, ``Real.sqrt, ``Real.rpow, ``abs, ``PosPart.posPart, ``HPow.hPow].any
+  #[``Real.exp, ``Real.sqrt, ``Real.rpow, ``abs, ``PosPart.posPart, ``HPow.hPow,
+    ``Morew.Fn.geoMean].any
     (value.getAppFn.isConstOf ·)
 
 /-- Recognize arithmetic expressions with sign-dependent structural rules. -/
@@ -489,9 +490,16 @@ def proveNumeric (goal : Expr) : SearchM (Option Expr) := do
   if !numericGoal.hasFVar then
     if let some proof ← attempt goal do
         let proof ← RealOrder.withInstances do
-          let ⟨true, proof⟩ ← Mathlib.Meta.NormNum.deriveBool numericGoal
+          let mut normalized : Simp.Result := { expr := numericGoal }
+          if numericGoal.isAppOfArity ``LT.lt 4 then
+            let args := numericGoal.getAppArgs
+            let exponent : Q(ℝ) := args[3]!
+            if exponent.isAppOfArity ``ENNReal.toReal 1 &&
+                (← isDefEq numericGoal (RealOrder.lt q(1) exponent)) then
+              normalized ← Morew.Elab.Evidence.normalizeToReal numericGoal
+          let ⟨true, proof⟩ ← Mathlib.Meta.NormNum.deriveBool normalized.expr
             | throwError "closed numerical evidence was not established"
-          return proof
+          normalized.mkEqMPR proof
         pure (some proof) then
       return some proof
   return none

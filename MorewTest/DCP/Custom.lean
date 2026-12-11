@@ -482,10 +482,13 @@ run_elab do
 
 run_elab do
   withoutExpansion (← `(fun x : Fin 3 → ℝ => ‖(2 : ℝ) • x + 1‖)) .convex
+    (selection? := some (.declaration ``vectorNormAtom))
   withoutExpansion (← `(fun x : Fin 3 → ℝ => ‖WithLp.toLp 2 (x + x)‖)) .convex
+    (selection? := some (.declaration ``euclideanNormAtom))
   withoutExpansion
     (← `(fun x : Matrix (Fin 2) (Fin 2) ℝ => ‖x.transpose + x‖)) .convex
   withoutExpansion (← `(fun x : ℝ => ‖![x ^ 2, (0 : ℝ), 0]‖)) .convex false
+    (selection? := some (.declaration ``vectorNormAtom))
   withoutExpansion (← `(fun x : ℝ => ‖![twice x, -(twice x), (0 : ℝ)]‖)) .convex
   onWithoutExpansion (← `(fun x : ℝ => ‖![clipped x, -(clipped x), (0 : ℝ)]‖))
     (← `(Set.Ici (0 : ℝ))) (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ))) .convex

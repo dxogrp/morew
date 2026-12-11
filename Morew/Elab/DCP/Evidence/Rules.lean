@@ -4,6 +4,8 @@ SPDX-License-Identifier: Apache-2.0
 -/
 module
 
+public import Morew.Fn.Power
+
 public import Mathlib.Algebra.Order.BigOperators.Group.Finset
 public import Mathlib.Algebra.Order.Group.PosPart
 public import Mathlib.Analysis.Real.Sqrt

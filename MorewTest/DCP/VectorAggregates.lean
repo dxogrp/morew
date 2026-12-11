@@ -1,0 +1,62 @@
+/-
+Copyright 2026 Hao Zhu
+SPDX-License-Identifier: Apache-2.0
+-/
+
+module
+
+import Morew.DCP
+import MorewTest.DCP.CheckSupport
+
+/-! Curvature and domain regressions for finite products and extrema. -/
+
+namespace MorewTest.DCP.VectorAggregates
+
+open Lean Lean.Meta Qq Morew MorewTest.DCP.Check
+open Morew.Elab.DCP (DomainContext)
+
+run_elab do
+  withLocalDeclDQ `n q(ℕ) fun (n : Q(ℕ)) => do
+    let closed : DomainContext := {
+      domain := q(Set.pi Set.univ (fun _ : Fin $n => Set.Ici (0 : ℝ)))
+      convexity := q(convex_pi (𝕜 := ℝ) (s := (Set.univ : Set (Fin $n)))
+        fun _ _ => convex_Ici (0 : ℝ)) }
+    let strict : DomainContext := {
+      domain := q(Set.pi Set.univ (fun _ : Fin $n => Set.Ioi (0 : ℝ)))
+      convexity := q(convex_pi (𝕜 := ℝ) (s := (Set.univ : Set (Fin $n)))
+        fun _ _ => convex_Ioi (0 : ℝ)) }
+    let mean := q(fun x : Fin $n → ℝ => Fn.geoMean (fun i => Real.sqrt (x i)))
+    let inverse := q(fun x : Fin $n → ℝ => Fn.invProd (fun i => Real.sqrt (x i)))
+    let logMean := q(fun x : Fin $n → ℝ => Real.log (Fn.geoMean x))
+    let config := some { maxExpansionDepth := 0 }
+    check mean closed .concave true config
+    check inverse strict .convex true config
+    check logMean strict .concave true config
+    check inverse closed .convex false config
+    check logMean closed .concave false config
+    let unguardedMean := q(fun x : Fin $n → ℝ => Fn.geoMean x)
+    check unguardedMean (← univDomain unguardedMean) .concave false config
+
+run_elab do
+  assertDCPOn (← `(fun x : ℝ => Fn.geoMean ![0, Real.sqrt x]))
+    (← `(Set.Ici (0 : ℝ))) (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ))) .concave
+  assertDCP (← `(fun x : Fin 0 → ℝ => Fn.geoMean x)) .concave
+  assertDCP (← `(fun x : Fin 0 → ℝ => Fn.invProd x)) .convex
+
+run_elab do
+  withLocalDeclDQ `n q(ℕ) fun (n : Q(ℕ)) => do
+    withLocalDeclDQ `s q(Finset (Fin $n)) fun (s : Q(Finset (Fin $n))) => do
+      withLocalDeclDQ `hs q(Finset.Nonempty $s) fun (hs : Q(Finset.Nonempty $s)) => do
+        let domain : DomainContext := {
+          domain := q(Set.pi (↑$s : Set (Fin $n)) (fun _ => Set.Ioi (0 : ℝ)))
+          convexity := q(convex_pi (𝕜 := ℝ) (s := (↑$s : Set (Fin $n)))
+            fun _ _ => convex_Ioi (0 : ℝ)) }
+        let maximum := q(fun x : Fin $n → ℝ => Finset.sup' $s $hs (fun i => -Real.log (x i)))
+        let minimum := q(fun x : Fin $n → ℝ => Finset.inf' $s $hs (fun i => Real.sqrt (x i)))
+        let config := some { maxExpansionDepth := 0 }
+        check maximum domain .convex true config
+        check minimum domain .concave true config
+        check maximum domain .concave false config
+        check maximum (← univDomain maximum) .convex false config
+
+end MorewTest.DCP.VectorAggregates

@@ -1,0 +1,123 @@
+/-
+Copyright 2026 Hao Zhu
+SPDX-License-Identifier: Apache-2.0
+-/
+
+module
+
+public import Morew.Reformulation.DCP
+
+/-! Terminal DCP certificates for vector norms, finite extrema, and risk functions. -/
+
+@[expose] public section
+
+namespace MorewTest.Reformulation.TerminalDCP
+
+open Morew Matrix
+
+noncomputable section
+
+def residualNorm {m n : ℕ} (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ) :=
+  problem (x : Fin n → ℝ)
+    minimize ‖WithLp.toLp 2 (A *ᵥ x - b)‖
+
+section
+variable {m n : ℕ} (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ)
+
+reformulation certifiedResidualNorm : (residualNorm A b) := by dcp
+
+example : (certifiedResidualNorm.dcpForm A b).data.toProblem = residualNorm A b :=
+  (certifiedResidualNorm.dcpForm A b).represents
+
+end
+
+def mixedNorm :=
+  problem (x y : ℝ)
+    minimize Fn.norm2 ![x ^ 2, -(y ^ 2)]
+
+reformulation certifiedMixedNorm : mixedNorm := by dcp
+
+example : certifiedMixedNorm.dcpForm.data.toProblem = mixedNorm :=
+  certifiedMixedNorm.dcpForm.represents
+
+def supportedMinimum {n : ℕ} (s : Finset (Fin n)) (hs : s.Nonempty) :=
+  problem (x : Fin n → ℝ)
+    maximize s.inf' hs (fun i => Real.sqrt (x i))
+    subject to
+      lower : ∀ i ∈ s, 0 ≤ x i
+
+def supportedMaximum {n : ℕ} (s : Finset (Fin n)) (hs : s.Nonempty) :=
+  problem (x : Fin n → ℝ)
+    minimize s.sup' hs (fun i => -Real.log (x i))
+    subject to
+      lower : ∀ i ∈ s, 0 < x i
+
+section
+variable {n : ℕ} (s : Finset (Fin n)) (hs : s.Nonempty)
+
+reformulation certifiedSupportedMinimum : (supportedMinimum s hs) := by dcp
+reformulation certifiedSupportedMaximum : (supportedMaximum s hs) := by dcp
+
+example : (certifiedSupportedMinimum.dcpForm s hs).data.toProblem = supportedMinimum s hs :=
+  (certifiedSupportedMinimum.dcpForm s hs).represents
+
+example : (certifiedSupportedMaximum.dcpForm s hs).data.toProblem = supportedMaximum s hs :=
+  (certifiedSupportedMaximum.dcpForm s hs).represents
+
+end
+
+def largestResiduals {n : ℕ} (k : ℕ) (b : Fin n → ℝ) :=
+  problem (x : Fin n → ℝ)
+    minimize Fn.sumLargest k (fun i => (x i - b i) ^ 2)
+
+def tailRisk {n : ℕ} (β : ℝ) (b : Fin n → ℝ) :=
+  problem (x : Fin n → ℝ)
+    minimize Fn.cvar β (fun i => max (x i - b i) (2 * x i + b i))
+
+section
+variable {n : ℕ} (k : ℕ) (β : ℝ) (b : Fin n → ℝ)
+
+reformulation certifiedLargestResiduals : (largestResiduals k b) := by dcp
+
+variable (hn : 0 < n) (hβ : 0 ≤ β ∧ β < 1)
+
+include hn hβ in
+reformulation certifiedTailRisk : (tailRisk β b) := by dcp
+
+example : (certifiedLargestResiduals.dcpForm k b).data.toProblem = largestResiduals k b :=
+  (certifiedLargestResiduals.dcpForm k b).represents
+
+example : (certifiedTailRisk.dcpForm β b hn hβ).data.toProblem = tailRisk β b :=
+  (certifiedTailRisk.dcpForm β b hn hβ).represents
+
+end
+
+def logarithmicMean (n : ℕ) :=
+  problem (x : Fin n → ℝ)
+    maximize Real.log (Fn.geoMean x)
+    subject to
+      positive : ∀ i, 0 < x i
+
+def inverseProduct (n : ℕ) :=
+  problem (x : Fin n → ℝ)
+    minimize Fn.invProd (fun i => 1 + Real.sqrt (x i))
+    subject to
+      nonnegative : ∀ i, 0 ≤ x i
+
+section
+variable (n : ℕ)
+
+reformulation certifiedLogarithmicMean : (logarithmicMean n) := by dcp
+reformulation certifiedInverseProduct : (inverseProduct n) := by dcp
+
+example : (certifiedLogarithmicMean.dcpForm n).data.toProblem = logarithmicMean n :=
+  (certifiedLogarithmicMean.dcpForm n).represents
+
+example : (certifiedInverseProduct.dcpForm n).data.toProblem = inverseProduct n :=
+  (certifiedInverseProduct.dcpForm n).represents
+
+end
+
+end
+
+end MorewTest.Reformulation.TerminalDCP
