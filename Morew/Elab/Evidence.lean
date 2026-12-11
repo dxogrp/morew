@@ -122,6 +122,8 @@ private meta def proveNatLE? (goal : Expr) : MetaM (Option Expr) := do
     return some q(Nat.zero_le $right)
   if let some true ← boundedNatAttempt? (isDefEq left right) then
     return some q(Nat.le_refl $left)
+  if let some true ← boundedNatAttempt? (isDefEq right q(Nat.succ $left)) then
+    return some q(Nat.le_succ $left)
   boundedNatAttempt? do
     mapLetDeclZeta `_parameterNatLE q(LE Nat) q(inferInstance : LE Nat) fun _ => do
       mapLetDeclZeta `_parameterNatLT q(LT Nat) q(inferInstance : LT Nat) fun _ => do
@@ -207,7 +209,7 @@ private meta partial def proveCore? (point goal : Expr) (index? : Option Expr) :
   catch _ => return none
 
 /-- Prove parameter conditions from independent hypotheses, one supplied `Fin` index,
-natural zero and reflexive bounds, finite exponent bounds, or bounded numerical evaluation.
+elementary natural bounds, finite exponent bounds, or bounded numerical evaluation.
 Reject unresolved inputs. -/
 meta def proveIndependent? (point goal : Expr) (index? : Option Expr := none) :
     MetaM (Option Expr) := do
@@ -222,11 +224,13 @@ meta def proveIndependent? (point goal : Expr) (index? : Option Expr := none) :
     return .ok proof
   return result.toOption
 
-/-- Use independent parameter evidence for a finite exponent bound after charging the caller. -/
-meta def proveFiniteExponentBound? (point goal : Expr) (spend : MetaM Bool) :
+/-- Use independent evidence for a natural or finite exponent bound after charging the caller. -/
+meta def proveParameterBound? (point goal : Expr) (spend : MetaM Bool) :
     MetaM (Option Expr) := do
   let goal ← instantiateMVars goal
-  unless !goal.hasMVar && (← finiteExponentBound? goal).isSome && (← spend) do return none
+  let natural := goal.isAppOfArity ``LE.le 4 && goal.getAppArgs[0]!.isConstOf ``Nat
+  unless !goal.hasMVar && (natural || (← finiteExponentBound? goal).isSome) && (← spend)
+    do return none
   proveIndependent? point (← zetaReduce goal (beta := false))
 
 theorem nonnegOfPositive {value : ℝ} (h : 0 < value) : 0 ≤ value :=

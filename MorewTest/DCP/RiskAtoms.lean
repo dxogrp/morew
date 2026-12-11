@@ -21,6 +21,8 @@ run_elab do
   assertDCP (← `(fun x : ℝ => Fn.sumLargest 0 ![Real.sin x, -x ^ 2])) .constant
   assertDCP (← `(fun (n k : ℕ) (_hk : k = 0) (x : Fin n → ℝ) =>
     Fn.sumLargest k x)) .constant 3
+  assertDCP (← `(fun (n : ℕ) (x : Fin n → ℝ) => Fn.sumLargest n x)) .affine 1
+  assertDCP (← `(fun (n : ℕ) (x : Fin n → ℝ) => Fn.sumLargest (n + 1) x)) .affine 1
   assertDCP (← `(fun (n k : ℕ) (_hk : n ≤ k) (x : Fin n → ℝ) =>
     Fn.sumLargest k (fun i => 2 * x i - 3))) .affine 3
   assertDCP (← `(fun (k : ℕ) (x : Fin 0 → ℝ) => Fn.sumLargest k x)) .constant 1

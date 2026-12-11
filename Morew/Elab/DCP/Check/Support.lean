@@ -373,7 +373,7 @@ meta def matchAtom (ctx : Context) (point body : Expr) (selection : AtomSelectio
     try
       let proofProvider := fun goal => do
         if ← Expr.depends point goal then return none
-        if let some proof ← Morew.Elab.Evidence.proveFiniteExponentBound? point goal
+        if let some proof ← Morew.Elab.Evidence.proveParameterBound? point goal
             (charge ctx.session .evidence) then
           return some proof
         let some proof ← proveEvidence? ctx goal | return none

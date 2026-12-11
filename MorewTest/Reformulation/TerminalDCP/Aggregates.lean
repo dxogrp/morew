@@ -116,6 +116,22 @@ example : certifiedMeanBudget.dcpForm.data.toProblem = meanBudget :=
   certifiedMeanBudget.dcpForm.represents
 
 section
+variable (n : ℕ)
+
+def fullSampleBudget :=
+  problem (x : Fin n → ℝ)
+    minimize Fn.norm2 x
+    subject to
+      budget : Fn.sumLargest n x = 1
+
+reformulation certifiedFullSampleBudget : (fullSampleBudget n) := by dcp
+
+example : (certifiedFullSampleBudget.dcpForm n).data.toProblem = fullSampleBudget n :=
+  (certifiedFullSampleBudget.dcpForm n).represents
+
+end
+
+section
 variable {n : ℕ} (k : ℕ) (β : ℝ) (b : Fin n → ℝ)
 
 reformulation certifiedLargestResiduals : (largestResiduals k b) := by dcp
