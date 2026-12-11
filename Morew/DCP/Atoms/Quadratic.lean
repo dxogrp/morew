@@ -119,6 +119,23 @@ def sumSquaresDiv {n : Nat} :
     target := Set.Ici 0
     sound := fun _ hx => div_nonneg (Finset.sum_nonneg fun _ _ => sq_nonneg _) hx.le }]
 
+/-- The self-dot product of a finite vector divided by a positive scalar. -/
+def dotProductSelfDiv {n : Nat} :
+    Atom {x : (Fin n → ℝ) × ℝ | 0 < x.2} .convex (fun x => (x.1 ⬝ᵥ x.1) / x.2) where
+  sound := by
+    change ConvexOn ℝ {x : (Fin n → ℝ) × ℝ | 0 < x.2} (fun x => (x.1 ⬝ᵥ x.1) / x.2)
+    refine convexOn_sumSquaresDiv.congr fun x _ => ?_
+    simp only [dotProduct, pow_two]
+  monotonicity := {
+    relation := fun x y => x.1 = y.1 ∧ y.2 ≤ x.2
+    sound := by
+      intro x _ y hy hxy
+      exact vectorSquareDiv_compare (fun z => z ⬝ᵥ z) hy
+        (Finset.sum_nonneg fun _ _ => mul_self_nonneg _) hxy }
+  ranges := [{
+    target := Set.Ici 0
+    sound := fun _ hx => div_nonneg (Finset.sum_nonneg fun _ _ => mul_self_nonneg _) hx.le }]
+
 /-- The squared Euclidean norm of a finite vector divided by a positive scalar. -/
 def norm2SqDiv {n : Nat} :
     Atom {x : (Fin n → ℝ) × ℝ | 0 < x.2} .convex (fun x => Fn.norm2 x.1 ^ 2 / x.2) where

@@ -69,6 +69,7 @@ attribute [morew_dcp]
   Morew.DCP.Atoms.squareDivNonpos
   Morew.DCP.Atoms.sumSquaresDiv
   Morew.DCP.Atoms.norm2SqDiv
+  Morew.DCP.Atoms.dotProductSelfDiv
   Morew.DCP.Atoms.euclideanNormSqDiv
   Morew.DCP.Atoms.weightedGeoMean
   Morew.DCP.Atoms.weightedGeoMeanNotation
