@@ -135,11 +135,6 @@ positive real numbers, respectively.
   * {functionSymbol notMonotone}[]
 :::
 
-For `dcp`, a reciprocal requires a strictly positive or strictly negative
-argument throughout the evaluation domain. The perspective rule for `x ^ 2 / y`
-requires a concave, strictly positive denominator. The base `x` may be affine,
-convex and nonnegative, or concave and nonpositive.
-
 `Fn.entr x` is defined as `Real.negMulLog x`; both forms are supported.
 Entropy and relative entropy have value zero at $`x=0`. KL divergence has value
 $`y` at $`x=0` and value zero at $`x=y`; its denominator remains positive.
@@ -280,13 +275,6 @@ also accept empty vectors, with value zero on their stated domains.
 
 The native norm of `Fin n → ℝ` is the infinity norm; `EuclideanSpace` uses
 the Euclidean norm. Squared Euclidean norms may also be written `‖x‖ ^ 2`.
-
-The vector quadratic-over-linear forms are `(∑ i, x i ^ 2) / y`,
-`Fn.norm2 x ^ 2 / y`, and `‖z‖ ^ 2 / y` with `z : EuclideanSpace ℝ (Fin n)`.
-For a coordinate vector `x`, the last form is `‖WithLp.toLp 2 x‖ ^ 2 / y`.
-The squares in the scalar and vector forms use a natural exponent. For `dcp`,
-the vector `x` or `z` must be affine, and the denominator must be concave and
-strictly positive.
 
 For `WithLp`, `p : ℝ≥0∞`; the formula uses `p.toReal`.
 For finite extrema, `s` is a `Finset` and `hs : s.Nonempty`.
