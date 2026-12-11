@@ -50,3 +50,27 @@ attribute [morew_dcp]
   Morew.DCP.Atoms.cosh
   Morew.DCP.Atoms.coshNonneg
   Morew.DCP.Atoms.coshNonpos
+  Morew.DCP.Atoms.rpowNegative
+  Morew.DCP.Atoms.rpowNegativeNotation
+  Morew.DCP.Atoms.rpowFractional
+  Morew.DCP.Atoms.rpowFractionalNotation
+  Morew.DCP.Atoms.rpowAboveOne
+  Morew.DCP.Atoms.rpowAboveOneNotation
+  Morew.DCP.Atoms.rpowZero
+  Morew.DCP.Atoms.rpowZeroNotation
+  Morew.DCP.Atoms.rpowOne
+  Morew.DCP.Atoms.rpowOneNotation
+  Morew.DCP.Atoms.invPos
+  Morew.DCP.Atoms.invNeg
+  Morew.DCP.Atoms.oneDivPos
+  Morew.DCP.Atoms.oneDivNeg
+  Morew.DCP.Atoms.squareDiv
+  Morew.DCP.Atoms.squareDivNonneg
+  Morew.DCP.Atoms.squareDivNonpos
+  Morew.DCP.Atoms.sumSquaresDiv
+  Morew.DCP.Atoms.norm2SqDiv
+  Morew.DCP.Atoms.euclideanNormSqDiv
+  Morew.DCP.Atoms.weightedGeoMean
+  Morew.DCP.Atoms.weightedGeoMeanNotation
+  Morew.DCP.Atoms.weightedGeoMeanLeftNotation
+  Morew.DCP.Atoms.weightedGeoMeanRightNotation
