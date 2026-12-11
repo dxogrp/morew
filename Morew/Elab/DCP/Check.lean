@@ -331,16 +331,22 @@ where
 
   argumentFamily (ctx : Check.Context) (point argument index : Expr)
       (required : Expr → MetaM Expr) (depth : Nat) : CheckM (Expr × OutputRanges) := do
-    let familyType ← withLocalDeclD `i index fun i => do
+    let motiveAt (i : Expr) : MetaM Expr := do
       let curvature ← required i
       let function ← mkLambdaFVars #[point] (mkApp argument i)
-      mkLambdaFVars #[i] (← mkAppM ``Morew.DCP.Derivation #[ctx.domain.domain, curvature, function])
-    let uniform ← attempt ctx argument <| withLocalDeclD `i index fun i => do
+      mkAppM ``Morew.DCP.Derivation #[ctx.domain.domain, curvature, function]
+    indexedFamily ctx argument index motiveAt fun ctx i => do
       let some curvature ← readCurvature (← required i)
-        | reject argument "coordinate directions require a concrete finite index"
-      let child ← reify (← ctx.enterBinder) point (mkApp argument i) curvature depth
-      return (← mkLambdaFVars #[i] child.derivation,
-        ← child.ranges.bind (mkLambdaFVars #[i] ·))
+        | reject argument "unresolved coordinate direction"
+      let child ← reify ctx point (mkApp argument i) curvature depth
+      return (child.derivation, child.ranges)
+
+  indexedFamily (ctx : Check.Context) (argument index : Expr) (motiveAt : Expr → MetaM Expr)
+      (deriveAt : Check.Context → Expr → CheckM (Expr × OutputRanges)) :
+      CheckM (Expr × OutputRanges) := do
+    let uniform ← attempt ctx argument <| withLocalDeclD `i index fun i => do
+      let (derivation, ranges) ← deriveAt (← ctx.enterBinder) i
+      return (← mkLambdaFVars #[i] derivation, ← ranges.bind (mkLambdaFVars #[i] ·))
     match uniform with
       | .ok result => return result
       | .error error =>
@@ -353,11 +359,11 @@ where
         let mut ranges : OutputRanges := none
         for k in [:n] do
           let i ← mkAppM ``Fin.ofNat #[mkNatLit n, mkNatLit k]
-          let some curvature ← readCurvature (← required i)
-            | reject argument "unresolved coordinate direction"
-          let child ← reify ctx point (mkApp argument i) curvature depth
-          values := values.push child.derivation
-          ranges := ranges.join child.ranges
+          let (derivation, childRanges) ← deriveAt ctx i
+          values := values.push derivation
+          ranges := ranges.join childRanges
+        let familyType ← withLocalDeclD `i index fun i => do
+          mkLambdaFVars #[i] (← motiveAt i)
         return (← mkFiniteFamily familyType values, ranges)
 
   arithmetic (ctx : Check.Context) (point body : Expr) (required : Curvature) (depth : Nat) : CheckM Result := do
@@ -484,12 +490,23 @@ where
   supportFamily (ctx : Check.Context) (point index set terms : Expr)
       (required : Curvature) (depth : Nat) : CheckM (Expr × OutputRanges) := do
     if ← Expr.depends point set then reject set "the finite index set depends on a decision"
-    withLocalDeclD `i index fun i => do
-      let membership ← mkAppM ``Membership.mem #[set, i]
+    let membershipAt (i : Expr) : MetaM Expr := mkAppM ``Membership.mem #[set, i]
+    let derivationType (i : Expr) : MetaM Expr := do
+      let function ← mkLambdaFVars #[point] (mkApp terms i)
+      mkAppM ``Morew.DCP.Derivation #[ctx.domain.domain, curvatureExpr required, function]
+    let motiveAt (i : Expr) : MetaM Expr := do
+      mkArrow (← membershipAt i) (← derivationType i)
+    indexedFamily ctx terms index motiveAt fun ctx i => do
+      let membership ← membershipAt i
       withLocalDeclD `hi membership fun hi => do
+        unless i.isFVar do
+          tick ctx membership .evidence
+          if let some absent ← proveClosedNonmembership? membership then
+            let impossible ← mkFalseElim (← derivationType i) (mkApp absent hi)
+            return (← mkLambdaFVars #[hi] impossible, none)
         let child ← reify (← ctx.enterBinder) point (mkApp terms i) required depth
-        return (← mkLambdaFVars #[i, hi] child.derivation,
-          ← child.ranges.bind (mkLambdaFVars #[i, hi] ·))
+        return (← mkLambdaFVars #[hi] child.derivation,
+          ← child.ranges.bind (mkLambdaFVars #[hi] ·))
 
 /-- Prove a domain obligation using the same evidence and resource limits as derivation. -/
 meta def AnalysisSession.proveWithReason (session : AnalysisSession) (domain : DomainContext)
