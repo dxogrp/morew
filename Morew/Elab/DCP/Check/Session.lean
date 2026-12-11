@@ -133,11 +133,14 @@ meta def AnalysisSession.traceSearch (session : AnalysisSession) : MetaM Unit :=
       constraint {steps.constraint}), {state.denials} denied; \
       {expansion.steps} helper unfoldings, {expansion.nodes} expansion nodes"
 
+private meta def stepLimitTag : Name := `morew.dcp.stepLimit
+
 /-- Render the reason evidence search stopped, preserving resource diagnostics. -/
 meta def AnalysisSession.evidenceFailure (session : AnalysisSession) :
     Evidence.Failure → MessageData
   | .unavailable => m!"no applicable evidence"
-  | .steps => m!"exhausted morew.dcp.maxSearchSteps (limit {session.config.maxSearchSteps})"
+  | .steps => .tagged stepLimitTag
+    m!"exhausted morew.dcp.maxSearchSteps (limit {session.config.maxSearchSteps})"
   | .depth => m!"exhausted the DCP evidence recursion limit"
   | .heartbeats => m!"exhausted the local DCP evidence heartbeat limit"
 
@@ -257,7 +260,7 @@ meta def reject (expression : Expr) (reason : MessageData) : CheckM α := do
 meta def tick (ctx : Context) (expression : Expr)
     (phase : SearchPhase := .expression) : CheckM Unit := do
   unless ← charge ctx.session phase do
-    reject expression m!"exhausted morew.dcp.maxSearchSteps (limit {ctx.session.config.maxSearchSteps})"
+    reject expression (ctx.session.evidenceFailure .steps)
 
 /-- Record a composition that may need the constant-input phase. -/
 meta def Context.deferConstantInputs (ctx : Context) : MetaM Unit :=
@@ -330,9 +333,8 @@ meta def runDerivation (session : AnalysisSession) (source : Expr)
     let denials := (← session.state.get).denials
     let result ← action.runCatching source
     if let .error error := result then
-      if (← session.state.get).denials > denials then
-        let reason ← addMessageContext
-          m!"cannot certify DCP expression {source}: {session.evidenceFailure .steps}"
+      if (← session.state.get).denials > denials && !error.reason.hasTag (· == stepLimitTag) then
+        let reason := error.reason ++ m!"\nDCP analysis {session.evidenceFailure .steps}."
         return .error { error with reason }
     return result
 

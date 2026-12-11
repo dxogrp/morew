@@ -31,6 +31,11 @@ private meta structure DeferredAtom where
   matched? : Option MatchedAtom := none
   requiresConstantInputs : Bool := false
 
+private meta def retainEvidenceFailure (earlier? : Option Expr.Error)
+    (action : CheckM α) : CheckM α :=
+  tryCatchThe Expr.Error action fun error =>
+    throwThe Expr.Error (preferEvidenceFailure error (earlier?.getD error))
+
 private meta partial def reify (ctx : Check.Context) (point original : Expr) (required : Curvature)
     (depth : Nat := 0) (selection? : Option AtomSelection := none) : CheckM Result := do
   tick ctx original
@@ -86,7 +91,8 @@ where
         let head := body.getAppFn
         if head.isConstOf ``Morew.Problem.objective || head.isConstOf ``Morew.Problem.feasible ||
             (match head with | .proj ``Morew.Problem .. => true | _ => false) then
-          if let some result ← expand selection? then return result
+          if let some result ← retainEvidenceFailure failure? (expand selection?) then
+            return result
         if let some error := failure? then throwThe Expr.Error error
         reject body "the selected atom does not establish the requested curvature"
       -- Independent expressions are constant without any atom or domain premise.
@@ -111,7 +117,8 @@ where
                 continue
           let matched ← if let some matched := matched? then pure (.ok matched)
             else do
-              tick ctx body .atom
+              retainEvidenceFailure failure? <| retainEvidenceFailure phaseFailure? <|
+                tick ctx body .atom
               matchAtom ctx point body (.declaration entry.declaration)
           let marker ← ctx.constantMarker
           let candidate ← match matched with
@@ -137,13 +144,12 @@ where
         pending := deferred
         if let some error := phaseFailure? then
           failure? := some (preferEvidenceFailure error (failure?.getD error))
-      let expanded ← tryCatchThe Expr.Error (expand none) fun error =>
-        throwThe Expr.Error (preferEvidenceFailure error (failure?.getD error))
+      let expanded ← retainEvidenceFailure failure? (expand none)
       if let some result := expanded then return result
       -- Nested helpers in native affine operations become available only after ordinary DCP rules.
       -- Earlier affine shortcuts remain non-expanding so failed nonlinear alternatives consume no helpers.
       if (← weakening? .affine required).isSome then
-        tick ctx body
+        retainEvidenceFailure failure? (tick ctx body)
         let source ← mkLambdaFVars #[point] body
         match ← liftM (m := MetaM) (affine ctx source (.expanding depth)) with
         | .ok certificate =>

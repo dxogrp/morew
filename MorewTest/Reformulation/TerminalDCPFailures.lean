@@ -47,9 +47,26 @@ private def maximum := problem (x : ℝ) maximize x
 
 private def logarithmOfRoot := problem (x : ℝ) maximize Real.log (Real.sqrt x + 1)
 
-#guard_error_fragments ["objective", "missing domain evidence", "MapsTo", "Ici"] in
+#guard_error_fragments ["objective", "missing domain evidence", "MapsTo", "Ici", "dcp using"] in
 assert_dcp_atomic%
 reformulation missingRootDomain : logarithmOfRoot := by dcp
+
+-- Denying a later search step preserves the selected obligation and its source.
+open Morew.Elab.DCP in
+run_elab do
+  let session ← AnalysisSession.create (some { maxSearchSteps := 1 })
+  let source := Lean.mkConst ``True
+  let nested := Lean.mkConst ``False
+  let .error error ← Check.runDerivation session source (do
+    unless ← session.spend do Lean.throwError "expected the first search step to succeed"
+    if ← session.spend then Lean.throwError "expected the second search step to be denied"
+    throwThe Morew.Elab.Expr.Error {
+      expression := nested
+      reason := .tagged `test.obligation m!"missing domain evidence" })
+    | Lean.throwError "expected the derivation to fail"
+  unless error.expression == nested && error.reason.hasTag (· == `test.obligation) &&
+      (← error.reason.toString).contains "morew.dcp.maxSearchSteps" do
+    Lean.throwError "expected the selected obligation and the search limit"
 
 private def logarithmAboveCosh :=
   problem (x y : ℝ)
@@ -90,7 +107,8 @@ private def quadraticMaximum (Q : Matrix (Fin 2) (Fin 2) ℝ) :=
 section
 variable (threshold : ℝ) (n : ℕ) (Q : Matrix (Fin 2) (Fin 2) ℝ)
 
-#guard_error_fragments ["objective", "missing evidence for atom premise", "0 ≤ threshold"] in
+#guard_error_fragments ["objective", "missing evidence for atom premise", "0 ≤ threshold",
+  "dcp using"] in
 assert_dcp_atomic%
 reformulation missingHuberThreshold : (huberLoss threshold) := by dcp
 
