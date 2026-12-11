@@ -224,7 +224,7 @@ also accept empty vectors, with value zero on their stated domains.
   * {functionSymbol convex}[]
   * {functionSymbol increasing}[] in $`|x_i|`
 *
-  * `(∑ i, x i ^ 2) / y`
+  * `(∑ i, x i ^ 2) / y` or, for `dcp`, `(x ⬝ᵥ x) / y`
   * $`\lVert x\rVert_2^2/y`
   * $`x\in\mathbf{R}^n`, $`y\in\mathbf{R}_{++}`
   * {functionSymbol convex}[]

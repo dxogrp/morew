@@ -314,6 +314,24 @@ example : (certifiedQuadraticOverLinear.dcpForm n).data.toProblem = quadraticOve
 
 end
 
+open Matrix in
+def residualPerspective {m n : ℕ} (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ) :=
+  problem (x : Fin n → ℝ) (scale : ℝ)
+    let residual := A *ᵥ x - b
+    minimize (residual ⬝ᵥ residual) / scale
+    subject to
+      scaleLower : 1 ≤ scale
+
+section
+variable {m n : ℕ} (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ)
+
+reformulation certifiedResidualPerspective : (residualPerspective A b) := by dcp
+
+example : (certifiedResidualPerspective.dcpForm A b).data.toProblem = residualPerspective A b :=
+  (certifiedResidualPerspective.dcpForm A b).represents
+
+end
+
 def powerAndReciprocal :=
   problem (x y : ℝ)
     minimize Real.rpow (Real.exp x) (3 / 2) + (1 + Real.sqrt y)⁻¹
@@ -325,9 +343,21 @@ reformulation certifiedPowerAndReciprocal : powerAndReciprocal := by dcp
 example : certifiedPowerAndReciprocal.dcpForm.data.toProblem = powerAndReciprocal :=
   certifiedPowerAndReciprocal.dcpForm.represents
 
+def fractionalDenominators :=
+  problem (x y z : ℝ)
+    minimize 1 / Real.rpow x (1 / 3) + z ^ 2 / y ^ (1 / 2 : ℝ)
+    subject to
+      firstLower : 1 ≤ x
+      secondPositive : 0 < y
+
+reformulation certifiedFractionalDenominators : fractionalDenominators := by dcp
+
+example : certifiedFractionalDenominators.dcpForm.data.toProblem = fractionalDenominators :=
+  certifiedFractionalDenominators.dcpForm.represents
+
 def weightedMean (α : ℝ) :=
   problem (x y : ℝ)
-    maximize Real.rpow (Real.sqrt x) α * Real.sqrt y ^ (1 - α)
+    maximize Real.log (1 + Real.rpow (Real.sqrt x) α * Real.sqrt y ^ (1 - α))
     subject to
       firstDomain : 0 ≤ x
       secondDomain : 0 ≤ y

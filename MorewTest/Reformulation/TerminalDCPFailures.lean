@@ -118,6 +118,27 @@ private def nonnegativeDenominator :=
 assert_dcp_atomic%
 reformulation missingPositiveDenominator : nonnegativeDenominator := by dcp
 
+private def nonnegativePowerDenominator :=
+  problem (x y : ℝ)
+    minimize x ^ 2 / Real.rpow y (1 / 2)
+    subject to
+      nonnegative : 0 ≤ y
+
+#guard_error_fragments ["objective", "missing domain evidence"] in
+assert_dcp_atomic%
+reformulation missingPositivePowerDenominator : nonnegativePowerDenominator := by dcp
+
+open Matrix in
+private def distinctDotFactors :=
+  problem (x y : Fin 2 → ℝ) (scale : ℝ)
+    minimize (x ⬝ᵥ y) / scale
+    subject to
+      positive : 0 < scale
+
+#guard_error_fragments ["objective"] in
+assert_dcp_atomic%
+reformulation mixedDotProductQuotient : distinctDotFactors := by dcp
+
 private def nonzeroDenominator :=
   problem (x : ℝ)
     minimize x⁻¹
