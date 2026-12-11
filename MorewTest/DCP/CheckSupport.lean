@@ -80,4 +80,22 @@ def assertDCPOn (term domain convexity : TSyntax `term) (required : Curvature) :
   let convexity ← MorewTest.Affine.elaborate convexity
   check source { domain, convexity } required
 
+/-- Check a source on its full domain with helper expansion disabled. -/
+def withoutExpansion (term : TSyntax `term) (required : Curvature)
+    (success : Bool := true)
+    (selection? : Option Morew.Elab.DCP.AtomSelection := none) : TermElabM Unit := do
+  let source ← MorewTest.Affine.elaborate term
+  check source (← univDomain source) required success
+    (some { maxExpansionDepth := 0 }) (selection? := selection?)
+
+/-- Check a source on a supplied domain with helper expansion disabled. -/
+def onWithoutExpansion (term domain convexity : TSyntax `term)
+    (required : Curvature) (success : Bool := true)
+    (selection? : Option Morew.Elab.DCP.AtomSelection := none) : TermElabM Unit := do
+  let source ← MorewTest.Affine.elaborate term
+  let domain ← MorewTest.Affine.elaborate domain
+  let convexity ← MorewTest.Affine.elaborate convexity
+  check source { domain, convexity } required success
+    (some { maxExpansionDepth := 0 }) (selection? := selection?)
+
 end MorewTest.DCP.Check

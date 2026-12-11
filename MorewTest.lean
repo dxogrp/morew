@@ -68,6 +68,7 @@ public import MorewTest.DCP.CheckSupport
 public import MorewTest.DCP.Composition
 public import MorewTest.DCP.Constraints
 public import MorewTest.DCP.Custom
+public import MorewTest.DCP.Custom.Ranges
 public import MorewTest.DCP.Evidence
 public import MorewTest.DCP.Evidence.Comparisons
 public import MorewTest.DCP.Evidence.Ranges
