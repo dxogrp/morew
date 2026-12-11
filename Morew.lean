@@ -73,6 +73,7 @@ public import Morew.Elab.DCP.Domain
 public import Morew.Elab.DCP.Evidence
 public import Morew.Elab.DCP.Evidence.Comparison
 public import Morew.Elab.DCP.Evidence.Facts
+public import Morew.Elab.DCP.Evidence.Ranges
 public import Morew.Elab.DCP.Evidence.Rules
 public import Morew.Elab.DCP.Evidence.SearchContext
 public import Morew.Elab.DCP.Form
