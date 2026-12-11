@@ -50,6 +50,13 @@ private def checkedRangeSign? (goal : Expr) (byType : ExprMap Expr) : SearchM (O
     unless ← spend do return none
     return some (mkApp2 proof point hypothesis)
 
+private def pointIndependent (expr : Expr) : SearchM Bool := do
+  let some (point, _) := (← read).evaluation? | return isClosedExpression expr
+  if expr.hasMVar || expr.hasLooseBVars || expr.containsFVar point.fvarId! then
+    return false
+  let (dependent, unresolved) ← Expr.inspectLocals expr (some point.fvarId!)
+  return !dependent && !unresolved
+
 mutual
 
 private partial def fromRules (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
@@ -741,7 +748,21 @@ private partial def solveArguments (goal : Expr) (fact : ScopedFact)
           argument.mvarId!.assign candidate.proof
           solveArguments goal fact depth transparency then
         return some result
-  for argument in fact.pending do
+  -- Check fixed bounds before spending the allowance on pointwise premises.
+  let pending ← if fact.pending.size < 2 then pure fact.pending else do
+    let mut fixedBounds := #[]
+    let mut remaining := #[]
+    for argument in fact.pending do
+      let argument ← instantiateMVars argument
+      if !argument.isMVar then continue
+      let type ← instantiateMVars (← inferType argument)
+      if (type.isAppOfArity ``LE.le 4 || type.isAppOfArity ``LT.lt 4) &&
+          (← pointIndependent type) then
+        fixedBounds := fixedBounds.push argument
+      else
+        remaining := remaining.push argument
+    pure (fixedBounds ++ remaining)
+  for argument in pending do
     let argument ← instantiateMVars argument
     if !argument.isMVar then continue
     let type ← instantiateMVars (← inferType argument)
@@ -975,6 +996,8 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
         | .nonpos => #[``nonposMinLeft, ``nonposMinRight]
         | .positive => #[``positiveMin]
         | .negative => #[``negativeMinLeft, ``negativeMinRight]
+    if names.size == 2 && (← pointIndependent b) && !(← pointIndependent a) then
+      names := names.reverse
     rules := rules ++ names.map (fun name => (name, (#[a, b] : Array Expr)))
   if head == some ``Real.exp && args.size == 1 then
     if sign == .nonneg then rules := rules.push (``nonnegExp, #[args[0]!])

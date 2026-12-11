@@ -59,6 +59,19 @@ run_elab do
   assertRejected (← `(fun x : ℝ => Fn.norm2 ![x ^ 2 - 1, -(x ^ 2)])) .convex
 
 run_elab do
+  let box ← `(
+    ((((Set.univ : Set (ℝ × ℝ)) ∩ {v | 0 ≤ v.1}) ∩ {v | v.1 ≤ 2}) ∩ {v | 0 ≤ v.2}) ∩
+      {v | v.2 ≤ 2})
+  assertDCPOn (← `(fun x : ℝ × ℝ => Fn.norm1 ![max (x.1 - 1) 0])) box
+    (← `(let fst := LinearMap.fst ℝ ℝ ℝ
+         let snd := LinearMap.snd ℝ ℝ ℝ
+         let univ : Convex ℝ (Set.univ : Set (ℝ × ℝ)) := convex_univ
+         (((univ.inter ((convex_Ici (𝕜 := ℝ) (0 : ℝ)).linear_preimage fst)).inter
+           ((convex_Iic (𝕜 := ℝ) (2 : ℝ)).linear_preimage fst)).inter
+           ((convex_Ici (𝕜 := ℝ) (0 : ℝ)).linear_preimage snd)).inter
+           ((convex_Iic (𝕜 := ℝ) (2 : ℝ)).linear_preimage snd))) .convex
+
+run_elab do
   assertDCP (← `(fun (n : ℕ) (p : ℝ≥0∞) (_hp : 1 < p.toReal) (x : Fin n → ℝ) =>
     ‖WithLp.toLp p (fun i => (x i) ^ 2)‖)) .convex 3
   assertDCP (← `(fun (p : ℝ≥0∞) (_hp : 1 < p) (_finite : p < ∞) (x : Fin 3 → ℝ) =>
