@@ -474,7 +474,7 @@ def checkedSpecializations (goal function point pointType : Expr) (facts : Array
 
 /-- Recognize expressions with a fixed nonnegativity rule. -/
 def hasNonnegativeSignRule (value : Expr) : Bool :=
-  #[``Real.exp, ``Real.sqrt, ``abs, ``PosPart.posPart, ``HPow.hPow].any
+  #[``Real.exp, ``Real.sqrt, ``Real.rpow, ``abs, ``PosPart.posPart, ``HPow.hPow].any
     (value.getAppFn.isConstOf ·)
 
 /-- Recognize arithmetic expressions with sign-dependent structural rules. -/

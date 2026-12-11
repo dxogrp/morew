@@ -8,6 +8,7 @@ public import Mathlib.Algebra.Order.BigOperators.Group.Finset
 public import Mathlib.Algebra.Order.Group.PosPart
 public import Mathlib.Analysis.Real.Sqrt
 public import Mathlib.Analysis.SpecialFunctions.Log.Basic
+public import Mathlib.Analysis.SpecialFunctions.Pow.Real
 public import Mathlib.Data.Fin.VecNotation
 public import Mathlib.LinearAlgebra.Matrix.PosDef
 
@@ -129,6 +130,8 @@ theorem nonnegExp (a : ℝ) : 0 ≤ Real.exp a := (Real.exp_pos a).le
 theorem positiveExp (a : ℝ) : 0 < Real.exp a := Real.exp_pos a
 theorem nonnegSqrt (a : ℝ) : 0 ≤ Real.sqrt a := Real.sqrt_nonneg a
 theorem positiveSqrt (a : ℝ) (h : 0 < a) : 0 < Real.sqrt a := Real.sqrt_pos.mpr h
+theorem nonnegRpow (a p : ℝ) (h : 0 ≤ a) : 0 ≤ Real.rpow a p := Real.rpow_nonneg h p
+theorem positiveRpow (a p : ℝ) (h : 0 < a) : 0 < Real.rpow a p := Real.rpow_pos_of_pos h p
 theorem nonnegSum {ι : Type*} (s : Finset ι) (f : ι → ℝ)
     (h : ∀ i ∈ s, 0 ≤ f i) : 0 ≤ ∑ i ∈ s, f i := Finset.sum_nonneg h
 theorem nonposSum {ι : Type*} (s : Finset ι) (f : ι → ℝ)

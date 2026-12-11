@@ -136,6 +136,18 @@ run_elab do
   unless varying[0]!.curvature?.isNone do
     throwError "the registry fixed a parameter-dependent curvature"
 
+-- Real power registrations leave natural powers and products of squares to their own rules.
+run_elab do
+  discard <| checkCandidates (← `((2 : ℝ) ^ (1 : ℕ))) #[]
+  discard <| checkCandidates (← `((2 : ℝ) ^ (2 : ℕ)))
+    #[``Atoms.square, ``Atoms.squareNonneg, ``Atoms.squareNonpos]
+  discard <| checkCandidates (← `((2 : ℝ) ^ (2 : ℝ)))
+    #[``Atoms.rpowAboveOneNotation, ``Atoms.rpowFractionalNotation, ``Atoms.rpowNegativeNotation,
+      ``Atoms.rpowOneNotation, ``Atoms.rpowZeroNotation]
+  let squares ← elaborateUnchecked (← `((2 : ℝ) ^ (2 : ℕ) * (3 : ℝ) ^ (2 : ℕ)))
+  unless !(← Registry.candidateEntries squares).any (·.declaration == ``Atoms.weightedGeoMeanNotation) do
+    throwError "a product of natural powers kept a weighted geometric mean candidate"
+
 -- Candidate discovery looks through structural syntax while preserving named operations.
 run_elab do
   discard <| checkCandidates (← `(Real.exp (1 : ℝ) + 2)) #[]

@@ -406,10 +406,12 @@ run_elab do
 
 -- Summation retains custom child ranges under its index and membership binders.
 run_elab do
-  let family ← MorewTest.Affine.elaborate (←
-    `(fun (n : Nat) (s : Finset (Fin n)) (x : Fin n → ℝ) => (∑ i ∈ s, rise (x i)) ^ 2))
-  lambdaBoundedTelescope family 2 fun _ source => do
-    check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
+  for term in #[
+      ← `(fun (n : Nat) (s : Finset (Fin n)) (x : Fin n → ℝ) => (∑ i ∈ s, rise (x i)) ^ 2),
+      ← `(fun (n : Nat) (s : Finset (Fin n)) (x : Fin n → ℝ) => (1 + ∑ i ∈ s, rise (x i)) ^ 2)] do
+    let family ← MorewTest.Affine.elaborate term
+    lambdaBoundedTelescope family 2 fun _ source => do
+      check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
 
 private def uniformSum {n : Nat} (x : Fin n → ℝ) : ℝ := ∑ i, x i
 
@@ -513,6 +515,18 @@ run_elab do
   -- Output ranges cannot establish their own missing input-domain premise.
   withoutExpansion (← `(fun x : ℝ => Real.log (positiveCap x))) .concave false
   withoutExpansion (← `(fun x : ℝ => Real.sqrt (positiveCap x))) .concave false
+
+private def weightedMean (x y : ℝ) : ℝ := x ^ (1 / 3 : ℝ) * y ^ (1 - 1 / 3 : ℝ)
+
+@[morew_dcp] private def weightedMeanAtom :
+    Atom {x : Fin 2 → ℝ | 0 ≤ x 0 ∧ 0 ≤ x 1} .concave (fun x => weightedMean (x 0) (x 1)) :=
+  Atoms.weightedGeoMeanNotation (1 / 3) (by norm_num)
+
+-- The range for a coordinate atom must remain visible in arithmetic on its original application.
+run_elab do
+  onWithoutExpansion (← `(fun p : ℝ × ℝ => Real.log (1 + weightedMean p.1 p.2)))
+    (← `(Set.Ici (0 : ℝ) ×ˢ Set.Ici (0 : ℝ)))
+    (← `((convex_Ici (𝕜 := ℝ) (0 : ℝ)).prod (convex_Ici (𝕜 := ℝ) (0 : ℝ)))) .concave
 
 private def expWithRanges (count : Nat) : Atom Set.univ .convex Real.exp where
   sound := convexOn_exp

@@ -80,6 +80,18 @@ positive real numbers, respectively.
   * {functionSymbol convex}[]
   * {functionSymbol increasing}[] in $`|x|`; {functionSymbol decreasing}[] in $`y`
 *
+  * `x⁻¹` or `1 / x`
+  * $`1/x`
+  * $`x>0`
+  * {functionSymbol convex}[]
+  * {functionSymbol decreasing}[]
+*
+  * `x⁻¹` or `1 / x`
+  * $`1/x`
+  * $`x<0`
+  * {functionSymbol concave}[]
+  * {functionSymbol decreasing}[]
+*
   * `Real.exp x`
   * $`e^x`
   * $`x\in\mathbf{R}`
@@ -129,7 +141,7 @@ $`y` at $`x=0` and value zero at $`x=y`; its denominator remains positive.
 
 # Powers
 
-Here `p` and `α` are real parameters. `Real.rpow x p` can also be written `x ^ p`.
+Here `p` and `α` are fixed real parameters. `Real.rpow x p` can also be written `x ^ p`.
 
 :::table (tag := "functions-powers") +header
 *
@@ -164,12 +176,15 @@ Here `p` and `α` are real parameters. `Real.rpow x p` can also be written `x ^ 
   * {functionSymbol increasing}[]
 :::
 
-The cases $`p=0` and $`p=1` give the affine functions $`1` and $`x`.
+The zeroth power is the constant $`1` and the first power is the identity $`x`
+on all real bases. Each factor in the weighted geometric mean may use `Real.rpow`
+or `^`, with exponents `α` and `1 - α` in that order.
 
 # Vector functions
 
 In this table $`x\in\mathbf{R}^n` with $`n>0`.
-The three named norms and `Fn.sumLargest` also accept empty vectors, with value zero.
+The three named norms, `Fn.sumLargest`, and vector quadratic-over-linear forms
+also accept empty vectors, with value zero on their stated domains.
 
 :::table (tag := "functions-vector") +header
 *
@@ -260,6 +275,7 @@ The three named norms and `Fn.sumLargest` also accept empty vectors, with value 
 
 The native norm of `Fin n → ℝ` is the infinity norm; `EuclideanSpace` uses
 the Euclidean norm. Squared Euclidean norms may also be written `‖x‖ ^ 2`.
+
 For `WithLp`, `p : ℝ≥0∞`; the formula uses `p.toReal`.
 For finite extrema, `s` is a `Finset` and `hs : s.Nonempty`.
 For `Fn.sumLargest`, $`x_{[1]}\geq\cdots\geq x_{[n]}` are the sorted coordinates;
@@ -342,12 +358,6 @@ $`\mathbf{S}_+^n` and $`\mathbf{S}_{++}^n`. Both sets are convex; see the
   * Domain
   * Convexity
   * Monotonicity
-*
-  * `x⁻¹`
-  * $`1/x`
-  * $`x\ne0`
-  * {functionSymbol convex}[] for $`x>0`; {functionSymbol concave}[] for $`x<0`
-  * {functionSymbol decreasing}[] on each half-line
 *
   * `Real.sin x`
   * $`\sin x`

@@ -199,6 +199,27 @@ theorem convexOn_comp_antitone {domain : Set X} {atomDomain : Set ℝ}
     (range (hinner.1 hx hy ha hb hab)) (hinner.2 hx hy ha hb hab)).trans
       (houter.2 (range hx) (range hy) ha hb hab)
 
+/-- A function on a product is nonincreasing in its second argument for each fixed first input. -/
+def AntitoneRightOn {Y : Type v} (f : Y × ℝ → ℝ) (domain : Set (Y × ℝ)) : Prop :=
+  ∀ ⦃x⦄, x ∈ domain → ∀ ⦃y⦄, y ∈ domain → x.1 = y.1 ∧ y.2 ≤ x.2 → f x ≤ f y
+
+/-- A jointly convex function nonincreasing in its second argument composes with
+an affine first argument and a concave second argument. -/
+theorem convexOn_comp_prod_antitone {Y : Type v} [AddCommGroup Y] [Module ℝ Y]
+    {domain : Set X} {atomDomain : Set (Y × ℝ)} {outer : Y × ℝ → ℝ}
+    (first : X →ᵃ[ℝ] Y) {second : X → ℝ} (hsecond : ConcaveOn ℝ domain second)
+    (houter : ConvexOn ℝ atomDomain outer)
+    (range : Set.MapsTo (fun x => (first x, second x)) domain atomDomain)
+    (antitone : AntitoneRightOn outer atomDomain) :
+    ConvexOn ℝ domain (fun x => outer (first x, second x)) := by
+  refine ⟨hsecond.1, ?_⟩
+  intro x hx y hy a b ha hb hab
+  have hxy := range (hsecond.1 hx hy ha hb hab)
+  have hcombination := houter.1 (range hx) (range hy) ha hb hab
+  exact (antitone hxy hcombination
+    ⟨Convex.combo_affine_apply hab, hsecond.2 hx hy ha hb hab⟩).trans
+      (houter.2 (range hx) (range hy) ha hb hab)
+
 /-- Increasing concave composition over an explicit outer domain. -/
 theorem concaveOn_comp_monotone {domain : Set X} {atomDomain : Set ℝ}
     {inner : X → ℝ} {outer : ℝ → ℝ}

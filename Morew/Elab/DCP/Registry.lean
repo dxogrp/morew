@@ -24,6 +24,8 @@ structure OperandHead where
   position : Nat
   /-- The name of the operation at this position. -/
   name : Name
+  /-- The exponent type of a power with a known natural or real exponent. -/
+  exponentType? : Option Name := none
   /-- Fixed operation heads within this operation's real-valued operands. -/
   operands : Array OperandHead
   deriving BEq
@@ -36,6 +38,8 @@ structure Entry where
   head : Name
   /-- The normalized outer application arity, when recorded at registration. -/
   arity? : Option Nat := none
+  /-- The exponent type of an outer power with a known natural or real exponent. -/
+  exponentType? : Option Name := none
   /-- Curvature exposed as a constructor without instantiating parameters. -/
   curvature? : Option Curvature := none
   /-- Canonical natural literals by argument position. -/
@@ -71,11 +75,21 @@ private def natLiteral? (expression : Expr) : Option Nat := do
   guard (getRawNatValue? ofNat.appArg! == some value)
   return value
 
+-- Leave aliases and unresolved exponent types for full typed matching.
+private def powerExponentType? (expression : Expr) : Option Name := do
+  guard (expression.isAppOfArity ``HPow.hPow 6)
+  let name ← expression.getAppArgs[1]!.consumeMData.constName?
+  guard (name == ``Nat || name == ``Real)
+  return name
+
+private def powerExponentMatches (expected : Option Name) (expression : Expr) : Bool :=
+  expected.all fun name => (powerExponentType? expression).all (· == name)
+
 -- Structural reduction preserves these operation heads.
 private def operandHead? (expression : Expr) : Option Name := do
   let head ← expression.consumeMData.getAppFn.constName?
   guard (#[``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``HDiv.hDiv, ``HPow.hPow, ``Neg.neg,
-    `Real.exp, `Real.log, `Morew.Fn.norm2, ``Finset.sum].contains head)
+    `Real.exp, `Real.log, `Real.rpow, `Morew.Fn.norm2, `dotProduct, ``Finset.sum].contains head)
   return head
 
 private partial def operandHeads (expression : Expr) : MetaM (Array OperandHead) := do
@@ -85,7 +99,8 @@ private partial def operandHeads (expression : Expr) : MetaM (Array OperandHead)
     let argument ← Reduction.structural argument
     let some name := operandHead? argument | continue
     unless (← inferType argument).isConstOf ``Real do continue
-    heads := heads.push { position, name, operands := ← operandHeads argument }
+    heads := heads.push {
+      position, name, exponentType? := powerExponentType? argument, operands := ← operandHeads argument }
   return heads
 
 -- An unfinished structural probe leaves the candidate available for typed matching.
@@ -120,6 +135,7 @@ private partial def operandHeadMismatch (reduceSource : Expr → MetaM Expr)
   Core.checkSystem "DCP operand discovery"
   let head := expression.getAppFn
   if head.isConstOf expected.name then
+    unless powerExponentMatches expected.exponentType? expression do return true
     return ← expected.operands.anyM (operandHeadMismatch reduceSource expression.getAppArgs)
   -- The structural view can still resolve an open or unresolved expression later.
   return !expression.hasMVar && !expression.hasLooseBVars && (head.isConst || head.isFVar || head.isProj)
@@ -142,7 +158,7 @@ private def entry (declaration : Name) : MetaM Entry := do
       let curvature? ← knownCurvature? curvature
       return {
         declaration, head, curvature?, natLiterals, operandHeads
-        arity? := some arguments.size }
+        arity? := some arguments.size, exponentType? := powerExponentType? body }
 
 /-- Active atom declarations and their operation-head index. -/
 structure State where
@@ -213,6 +229,7 @@ def candidateEntries (body : Expr) (reduceSource : Expr → MetaM Expr :=
   let arguments := body.getAppArgs
   let candidates := (← entriesForHead body).filter fun entry =>
     entry.arity?.all (· == arguments.size) &&
+    powerExponentMatches entry.exponentType? body &&
     (entry.natLiterals.all fun (position, expected) =>
       (arguments[position]?.bind natLiteral?).all (· == expected))
   unless candidates.any (fun entry => !entry.operandHeads.isEmpty) do return candidates

@@ -182,7 +182,7 @@ where
           pure (certificate, ranges, range)
       return {
         derivation := ← finish ctx point body certificate required
-        ranges := (← outputRanges ctx source app range).join ranges }
+        ranges := (← outputRanges ctx point body source app range).join ranges }
     -- Constant inputs can establish stronger curvature than the outer atom.
     -- Constant-input search follows ordinary composition, including explicit selection.
     unless (← weakening? app.curvature required).isSome do
@@ -215,7 +215,7 @@ where
           pure (certificate, range)
       return {
         derivation := ← finish ctx point body certificate required
-        ranges := ← outputRanges ctx source app range : Result }
+        ranges := ← outputRanges ctx point body source app range : Result }
     match direct with
     | .ok result => return result
     | .error directError =>
@@ -275,8 +275,29 @@ where
       let result ← mkAppM constructor #[app.atom, child.derivation, range, monoProof]
       return {
         derivation := ← finish ctx point body result required
-        ranges := (← outputRanges ctx source app range).join child.ranges }
+        ranges := (← outputRanges ctx point body source app range).join child.ranges }
     let input ← whnf app.inputType
+    if input.isAppOfArity ``Prod 2 && app.curvature == .convex then
+      unless ← isDefEq input.appArg! (mkConst ``Real) do
+        reject app.argument "expected a real second argument"
+      let monotoneType ← mkAppM ``Morew.DCP.AntitoneRightOn #[app.function, app.domain]
+      unless ← isDefEq (← inferType monoProof) monotoneType do
+        reject app.argument "expected monotonicity in the second argument with the first fixed"
+      let first ← mkProjection app.argument `fst
+      let firstSource ← mkLambdaFVars #[point] first
+      let first ← match ← liftM (m := MetaM) (affine ctx firstSource .direct) with
+        | .ok certificate => pure certificate
+        | .error _ =>
+          let .ok certificate ← liftM (m := MetaM) (affine ctx firstSource (.expanding depth))
+            | reject first "the first argument is not affine"
+          pure certificate
+      let second ← reify ctx point (← mkProjection app.argument `snd) .concave depth
+      let range ← domainProof second.ranges
+      let result ← mkAppM ``Morew.DCP.Derivation.compCertifiedProdAntitone
+        #[app.atom, first, second.derivation, range, monoProof]
+      return {
+        derivation := ← finish ctx point body result required
+        ranges := (← outputRanges ctx point body source app range).join second.ranges }
     let .forallE _ index scalar _ := input | reject app.argument "unsupported nonlinear argument space"
     unless !scalar.hasLooseBVars && (← isDefEq scalar (mkConst ``Real)) do
       reject app.argument "expected a family of real arguments"
@@ -292,7 +313,7 @@ where
       #[app.atom, directions, ctx.domain.convexity, family, range, monoProof]
     return {
       derivation := ← finish ctx point body result required
-      ranges := (← outputRanges ctx source app range).join ranges }
+      ranges := (← outputRanges ctx point body source app range).join ranges }
 
   argumentFamily (ctx : Check.Context) (point argument index : Expr)
       (required : Expr → MetaM Expr) (depth : Nat) : CheckM (Expr × OutputRanges) := do

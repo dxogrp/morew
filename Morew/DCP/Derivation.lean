@@ -117,6 +117,15 @@ inductive Derivation : Set X → Curvature → (X → ℝ) → Type (max u 1) wh
       (atom : Atom atomDomain .convex f) (argument : Derivation domain .concave g)
       (range : Set.MapsTo g domain atomDomain) (antitone : AntitoneOn f atomDomain) :
       Derivation domain .convex (fun x => f (g x))
+  /-- Precompose a convex atom with an affine first input and a concave second input
+  when the atom is nonincreasing in its second input. -/
+  | compConvexProdAntitone {domain : Set X} {Y : Type} [AddCommGroup Y] [Module ℝ Y]
+      {atomDomain : Set (Y × ℝ)} {f : Y × ℝ → ℝ} {second : X → ℝ}
+      (atom : Atom atomDomain .convex f) (first : X →ᵃ[ℝ] Y)
+      (argument : Derivation domain .concave second)
+      (range : Set.MapsTo (fun x => (first x, second x)) domain atomDomain)
+      (antitone : AntitoneRightOn f atomDomain) :
+      Derivation domain .convex (fun x => f (first x, second x))
   /-- A concave increasing atom applied to a concave expression. -/
   | compConcaveMonotone {domain : Set X} {atomDomain : Set ℝ} {f : ℝ → ℝ} {g : X → ℝ}
       (atom : Atom atomDomain .concave f) (argument : Derivation domain .concave g)
@@ -173,6 +182,8 @@ theorem Derivation.sound {domain : Set X} {curvature : Curvature} {f : X → ℝ
     exact convexOn_comp_monotone ih atom.sound range monotone
   | compConvexAntitone atom argument range antitone ih =>
     exact convexOn_comp_antitone ih atom.sound range antitone
+  | compConvexProdAntitone atom first argument range antitone ih =>
+    exact convexOn_comp_prod_antitone first ih atom.sound range antitone
   | compConcaveMonotone atom argument range monotone ih =>
     exact concaveOn_comp_monotone ih atom.sound range monotone
   | compConcaveAntitone atom argument range antitone ih =>

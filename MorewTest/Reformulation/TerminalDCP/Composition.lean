@@ -7,7 +7,7 @@ module
 
 public import Morew.Reformulation.DCP
 
-/-! Terminal DCP composition of native scalar atoms and entropy losses. -/
+/-! Terminal DCP composition of scalar, entropy, power, and perspective atoms. -/
 
 @[expose] public section
 
@@ -294,6 +294,125 @@ reformulation certifiedEntropyUpperBound : (entropyUpperBound n) := by dcp
 
 example : (certifiedEntropyUpperBound.dcpForm n).data.toProblem = entropyUpperBound n :=
   (certifiedEntropyUpperBound.dcpForm n).represents
+
+end
+
+def quadraticOverLinear (n : ℕ) :=
+  problem (x : Fin n → ℝ) (y z t : ℝ)
+    minimize (∑ i, (x i - 1) ^ 2) / (1 + Real.sqrt y)
+    subject to
+      nonnegative : 0 ≤ y
+      bound : (Real.exp z) ^ 2 / (1 + Real.sqrt y) ≤ t
+
+section
+variable (n : ℕ)
+
+reformulation certifiedQuadraticOverLinear : (quadraticOverLinear n) := by dcp
+
+example : (certifiedQuadraticOverLinear.dcpForm n).data.toProblem = quadraticOverLinear n :=
+  (certifiedQuadraticOverLinear.dcpForm n).represents
+
+end
+
+open Matrix in
+def residualPerspective {m n : ℕ} (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ) :=
+  problem (x : Fin n → ℝ) (scale : ℝ)
+    let residual := A *ᵥ x - b
+    minimize (residual ⬝ᵥ residual) / scale
+    subject to
+      scaleLower : 1 ≤ scale
+
+section
+variable {m n : ℕ} (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ)
+
+reformulation certifiedResidualPerspective : (residualPerspective A b) := by dcp
+
+example : (certifiedResidualPerspective.dcpForm A b).data.toProblem = residualPerspective A b :=
+  (certifiedResidualPerspective.dcpForm A b).represents
+
+end
+
+def powerAndReciprocal :=
+  problem (x y : ℝ)
+    minimize Real.rpow (Real.exp x) (3 / 2) + (1 + Real.sqrt y)⁻¹
+    subject to
+      nonnegative : 0 ≤ y
+
+reformulation certifiedPowerAndReciprocal : powerAndReciprocal := by dcp
+
+example : certifiedPowerAndReciprocal.dcpForm.data.toProblem = powerAndReciprocal :=
+  certifiedPowerAndReciprocal.dcpForm.represents
+
+def fractionalDenominators :=
+  problem (x y z : ℝ)
+    minimize 1 / Real.rpow x (1 / 3) + z ^ 2 / y ^ (1 / 2 : ℝ)
+    subject to
+      firstLower : 1 ≤ x
+      secondPositive : 0 < y
+
+reformulation certifiedFractionalDenominators : fractionalDenominators := by dcp
+
+example : certifiedFractionalDenominators.dcpForm.data.toProblem = fractionalDenominators :=
+  certifiedFractionalDenominators.dcpForm.represents
+
+def weightedMean (α : ℝ) :=
+  problem (x y : ℝ)
+    maximize Real.log (1 + Real.rpow (Real.sqrt x) α * Real.sqrt y ^ (1 - α))
+    subject to
+      firstDomain : 0 ≤ x
+      secondDomain : 0 ≤ y
+
+section
+variable (α : ℝ) (hα : 0 < α ∧ α < 1)
+
+include hα in
+reformulation certifiedWeightedMean : (weightedMean α) := by dcp
+
+example : (certifiedWeightedMean.dcpForm α hα).data.toProblem = weightedMean α :=
+  (certifiedWeightedMean.dcpForm α hα).represents
+
+end
+
+reformulation certifiedNumericWeightedMean : (weightedMean (1 / 3)) := by dcp
+
+example : certifiedNumericWeightedMean.dcpForm.data.toProblem = weightedMean (1 / 3) :=
+  certifiedNumericWeightedMean.dcpForm.represents
+
+def scaledCoordinateUtility (n : ℕ) (α scale : ℝ) :=
+  problem (x y : Fin n → ℝ)
+    maximize ∑ i, Real.log (Real.rpow (1 + x i) α * (y i / scale) ^ (1 - α))
+    subject to
+      firstLower : 0 ≤ x
+      secondLower : 1 ≤ y
+
+section
+variable (n : ℕ) (α scale : ℝ) (positiveWeight : 0 < α) (weightUpperBound : α < 1)
+  (scalePositive : 0 < scale)
+
+include positiveWeight weightUpperBound scalePositive in
+reformulation certifiedScaledCoordinateUtility : (scaledCoordinateUtility n α scale) := by dcp
+
+example : (certifiedScaledCoordinateUtility.dcpForm n α scale
+      positiveWeight weightUpperBound scalePositive).data.toProblem = scaledCoordinateUtility n α scale :=
+  (certifiedScaledCoordinateUtility.dcpForm n α scale
+    positiveWeight weightUpperBound scalePositive).represents
+
+end
+
+def subsetUtility (n : ℕ) (s : Finset (Fin n)) :=
+  problem (x y : Fin n → ℝ)
+    maximize Real.log (1 + ∑ i ∈ s, x i ^ (1 / 3 : ℝ) * y i ^ (1 - 1 / 3 : ℝ))
+    subject to
+      firstLower : ∀ i ∈ s, 0 ≤ x i
+      secondLower : ∀ i ∈ s, 0 ≤ y i
+
+section
+variable (n : ℕ) (s : Finset (Fin n))
+
+reformulation certifiedSubsetUtility : (subsetUtility n s) := by dcp
+
+example : (certifiedSubsetUtility.dcpForm n s).data.toProblem = subsetUtility n s :=
+  (certifiedSubsetUtility.dcpForm n s).represents
 
 end
 

@@ -119,12 +119,18 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
         linear? := some linear
     -- Try structural rules before unrestricted fact matching unfolds unrelated
     -- real-valued expressions. Such comparisons can exhaust the whole allowance.
+    let structuralGoal := comparison?.getD goal
+    let directStructural := attempt goal <| withComparisonSearch
+      (if comparison?.isSome then .direct else search) (proveStructural structuralGoal depth)
     let structural ← match linear? with
-      | some linear => tryIntrinsic (comparison?.getD goal) depth linear
-      | none =>
-        let mode := if comparison?.isSome then .direct else search
-        attempt goal <| withComparisonSearch mode <|
-          proveStructural (comparison?.getD goal) depth
+      | some linear => do
+        let proof ← tryIntrinsic structuralGoal depth linear
+        let context ← read
+        -- A structural rule can open binders where checked child ranges apply.
+        if proof.isNone && context.checkedRanges.isSome && context.evaluation?.isSome then
+          directStructural
+        else pure proof
+      | none => directStructural
     if let some proof := structural then return some proof
     let mode := if comparison?.isSome then .direct else search
     if let some proof ← withComparisonSearch mode (fromRules goal depth) then
@@ -531,9 +537,13 @@ private partial def proveLinear (goal originalGoal : Expr) (facts : Array Expr)
     (depth : Nat) (initial? : Option LinearFacts) : SearchM (Option Expr) := do
   if (← read).comparisonSearch == .direct then
     let context ← read
-    -- Retained ranges under a structural binder can combine with locally
-    -- specialized bounds. The bound pass uses the live scope and its own facts.
-    if context.checkedRanges.isSome && context.evaluation?.isSome then
+    -- Structural premises can use scoped bounds at indices occurring in the goal.
+    -- Checked ranges use the same live scope and local comparison pool.
+    let checked := context.checkedRanges.isSome && context.evaluation?.isSome
+    let hasAnchors ← if checked then pure true else do
+      let targets ← comparisonTargets #[goal]
+      pure (targets.any (fun term => term.isApp && hasLocalHead term))
+    if hasAnchors then
       let (result, linear) ← withReader (fun context => { context with checkedRanges := none }) do
         let linear ← localLinearFacts goal originalGoal facts depth
         let (result, linear) ← tryFocusedLinearFacts goal linear
@@ -878,6 +888,16 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
   if head == some ``Real.sqrt && args.size == 1 then
     if sign == .nonneg then rules := rules.push (``nonnegSqrt, #[args[0]!])
     if sign == .positive then rules := rules.push (``positiveSqrt, #[args[0]!])
+  if sign == .nonneg || sign == .positive then
+    let powerArgs? ←
+      if head == some ``Real.rpow && args.size == 2 then pure (some args)
+      else if head == some ``HPow.hPow && args.size == 6 then do
+        let base : Q(ℝ) := args[4]!
+        if ← canonical value q($base ^ (1 : ℝ)) 2 then pure (some #[base, args[5]!])
+        else pure none
+      else pure none
+    if let some operands := powerArgs? then
+      rules := rules.push ((if sign == .nonneg then ``nonnegRpow else ``positiveRpow), operands)
   if head == some ``Finset.sum && args.size == 5 then
     if sign == .nonneg then
       rules := rules ++ #[( ``nonnegEmptySum, #[args[3]!, args[4]!]),

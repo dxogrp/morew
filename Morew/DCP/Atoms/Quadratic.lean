@@ -5,12 +5,14 @@ SPDX-License-Identifier: Apache-2.0
 
 module
 
-public import Morew.DCP.Atom
+public import Morew.DCP.Composition
 public import Morew.Fn.Matrix
+public import Mathlib.Analysis.InnerProductSpace.PiL2
 
+import Morew.Conic.SecondOrder
 import Morew.QuadConic.Basic
 
-/-! DCP certificates for squared Euclidean norms and fixed semidefinite quadratic forms. -/
+/-! DCP certificates for quadratic forms, squared Euclidean norms, and their perspectives. -/
 
 @[expose] public section
 
@@ -78,6 +80,140 @@ def quadFormConcave {n : Nat} (Q : Matrix (Fin n) (Fin n) ℝ) (hQ : (-Q).PosSem
 def quadFormNativeConcave {n : Nat} (Q : Matrix (Fin n) (Fin n) ℝ) (hQ : (-Q).PosSemidef) :
     Atom Set.univ .concave (fun x => x ⬝ᵥ (Q *ᵥ x)) :=
   quadFormConcave Q hQ
+
+private theorem convexOn_sumSquaresDiv {n : Nat} :
+    ConvexOn ℝ {x : (Fin n → ℝ) × ℝ | 0 < x.2}
+      (fun x => (∑ i, x.1 i ^ 2) / x.2) := by
+  let input := LinearMap.fst ℝ ((Fin n → ℝ) × ℝ) ℝ
+  let bound := LinearMap.snd ℝ ((Fin n → ℝ) × ℝ) ℝ
+  let numerator := (LinearMap.fst ℝ (Fin n → ℝ) ℝ).comp input
+  let denominator := (LinearMap.snd ℝ (Fin n → ℝ) ℝ).comp input
+  let coordinates := bound.prod (((1 / 2 : ℝ) • denominator).prod numerator)
+  apply convexOn_of_convex_epigraph
+  convert ((convex_Ioi (𝕜 := ℝ) (0 : ℝ)).linear_preimage denominator).inter
+    ((Conic.Cone.rotatedSecondOrder n).carrier.convex.linear_preimage coordinates) using 1
+  ext p
+  change (0 < p.1.2 ∧ (∑ i, p.1.1 i ^ 2) / p.1.2 ≤ p.2) ↔
+    0 < p.1.2 ∧ (p.2, (1 / 2 : ℝ) * p.1.2, p.1.1) ∈ (Conic.Cone.rotatedSecondOrder n).carrier
+  rw [one_div_mul_eq_div]
+  exact and_congr_right (fun hy => Conic.SecondOrder.sumSquares_div_le_iff _ _ _ hy)
+
+private theorem vectorSquareDiv_compare {X : Type*} (square : X → ℝ)
+    {x y : X × ℝ} (hy : 0 < y.2) (nonnegative : 0 ≤ square y.1)
+    (hxy : x.1 = y.1 ∧ y.2 ≤ x.2) : square x.1 / x.2 ≤ square y.1 / y.2 := by
+  rw [hxy.1]
+  exact div_le_div_of_nonneg_left nonnegative hy hxy.2
+
+/-- A sum of squares divided by a positive scalar is jointly convex and nonnegative.
+It is nonincreasing in the denominator when the numerator vector is fixed. -/
+def sumSquaresDiv {n : Nat} :
+    Atom {x : (Fin n → ℝ) × ℝ | 0 < x.2} .convex (fun x => (∑ i, x.1 i ^ 2) / x.2) where
+  sound := by exact convexOn_sumSquaresDiv
+  monotonicity := {
+    relation := fun x y => x.1 = y.1 ∧ y.2 ≤ x.2
+    sound := by
+      intro x _ y hy hxy
+      exact vectorSquareDiv_compare (fun z => ∑ i, z i ^ 2) hy
+        (Finset.sum_nonneg fun _ _ => sq_nonneg _) hxy }
+  ranges := [{
+    target := Set.Ici 0
+    sound := fun _ hx => div_nonneg (Finset.sum_nonneg fun _ _ => sq_nonneg _) hx.le }]
+
+/-- The self-dot product of a finite vector divided by a positive scalar. -/
+def dotProductSelfDiv {n : Nat} :
+    Atom {x : (Fin n → ℝ) × ℝ | 0 < x.2} .convex (fun x => (x.1 ⬝ᵥ x.1) / x.2) where
+  sound := by
+    change ConvexOn ℝ {x : (Fin n → ℝ) × ℝ | 0 < x.2} (fun x => (x.1 ⬝ᵥ x.1) / x.2)
+    refine convexOn_sumSquaresDiv.congr fun x _ => ?_
+    simp only [dotProduct, pow_two]
+  monotonicity := {
+    relation := fun x y => x.1 = y.1 ∧ y.2 ≤ x.2
+    sound := by
+      intro x _ y hy hxy
+      exact vectorSquareDiv_compare (fun z => z ⬝ᵥ z) hy
+        (Finset.sum_nonneg fun _ _ => mul_self_nonneg _) hxy }
+  ranges := [{
+    target := Set.Ici 0
+    sound := fun _ hx => div_nonneg (Finset.sum_nonneg fun _ _ => mul_self_nonneg _) hx.le }]
+
+/-- The squared Euclidean norm of a finite vector divided by a positive scalar. -/
+def norm2SqDiv {n : Nat} :
+    Atom {x : (Fin n → ℝ) × ℝ | 0 < x.2} .convex (fun x => Fn.norm2 x.1 ^ 2 / x.2) where
+  sound := by
+    change ConvexOn ℝ {x : (Fin n → ℝ) × ℝ | 0 < x.2} (fun x => Fn.norm2 x.1 ^ 2 / x.2)
+    refine convexOn_sumSquaresDiv.congr fun x _ => ?_
+    rw [Fn.norm2_sq_eq_sum]
+  monotonicity := {
+    relation := fun x y => x.1 = y.1 ∧ y.2 ≤ x.2
+    sound := by
+      intro x _ y hy hxy
+      exact vectorSquareDiv_compare (fun z => Fn.norm2 z ^ 2) hy (sq_nonneg _) hxy }
+  ranges := [{ target := Set.Ici 0, sound := fun _ hx => div_nonneg (sq_nonneg _) hx.le }]
+
+/-- The squared norm on Euclidean space divided by a positive scalar. -/
+def euclideanNormSqDiv {n : Nat} :
+    Atom {x : EuclideanSpace ℝ (Fin n) × ℝ | 0 < x.2} .convex (fun x => ‖x.1‖ ^ 2 / x.2) where
+  sound := by
+    let coordinates := (WithLp.linearEquiv 2 ℝ (Fin n → ℝ)).toLinearMap
+    let input := (coordinates.comp (LinearMap.fst ℝ (EuclideanSpace ℝ (Fin n)) ℝ)).prod
+      (LinearMap.snd ℝ (EuclideanSpace ℝ (Fin n)) ℝ)
+    have convex : ConvexOn ℝ {x : (Fin n → ℝ) × ℝ | 0 < x.2}
+        (fun x => Fn.norm2 x.1 ^ 2 / x.2) := norm2SqDiv.sound
+    exact convex.comp_linearMap input
+  monotonicity := {
+    relation := fun x y => x.1 = y.1 ∧ y.2 ≤ x.2
+    sound := by
+      intro x _ y hy hxy
+      exact vectorSquareDiv_compare (fun z => ‖z‖ ^ 2) hy (sq_nonneg _) hxy }
+  ranges := [{ target := Set.Ici 0, sound := fun _ hx => div_nonneg (sq_nonneg _) hx.le }]
+
+private theorem squareDiv_compare {x y : Fin 2 → ℝ} (hy : 0 < y 1)
+    (hSquare : x 0 ^ 2 ≤ y 0 ^ 2) (hDenominator : y 1 ≤ x 1) :
+    x 0 ^ 2 / x 1 ≤ y 0 ^ 2 / y 1 :=
+  (div_le_div_of_nonneg_left (sq_nonneg _) hy hDenominator).trans
+    (div_le_div_of_nonneg_right hSquare hy.le)
+
+/-- A square divided by a positive scalar is jointly convex and nonnegative.
+It is nonincreasing in the denominator when the first argument is fixed. -/
+def squareDiv : Atom {x : Fin 2 → ℝ | 0 < x 1} .convex (fun x => x 0 ^ 2 / x 1) where
+  sound := by
+    let input : (Fin 2 → ℝ) →ₗ[ℝ] (Fin 1 → ℝ) × ℝ :=
+      (LinearMap.pi fun _ : Fin 1 => LinearMap.proj 0).prod (LinearMap.proj 1)
+    change ConvexOn ℝ {x : Fin 2 → ℝ | 0 < x 1} (fun x => x 0 ^ 2 / x 1)
+    refine (convexOn_sumSquaresDiv.comp_linearMap input).congr fun x _ => ?_
+    change (∑ _ : Fin 1, x 0 ^ 2) / x 1 = x 0 ^ 2 / x 1
+    rw [Fin.sum_univ_one]
+  monotonicity := .args (fun i => Fin.cases .unspecified (fun _ => .decreasing) i) (by
+    intro x _ y hy hxy
+    have hFirst : x 0 = y 0 := hxy 0
+    exact squareDiv_compare hy (le_of_eq (congrArg (· ^ (2 : Nat)) hFirst)) (hxy 1))
+  ranges := [{ target := Set.Ici 0, sound := fun x hx => div_nonneg (sq_nonneg (x 0)) hx.le }]
+
+private theorem convex_squareDivDomain {s : Set ℝ} (hs : Convex ℝ s) :
+    Convex ℝ {x : Fin 2 → ℝ | x 0 ∈ s ∧ 0 < x 1} := by
+  let first : (Fin 2 → ℝ) →ₗ[ℝ] ℝ := LinearMap.proj 0
+  let second : (Fin 2 → ℝ) →ₗ[ℝ] ℝ := LinearMap.proj 1
+  exact (hs.linear_preimage first).inter ((convex_Ioi (𝕜 := ℝ) 0).linear_preimage second)
+
+/-- With a nonnegative first argument, a square divided by a positive scalar is
+nondecreasing in the first argument and nonincreasing in the denominator. -/
+def squareDivNonneg :
+    Atom {x : Fin 2 → ℝ | 0 ≤ x 0 ∧ 0 < x 1} .convex (fun x => x 0 ^ 2 / x 1) :=
+  { squareDiv.restrict (smaller := {x : Fin 2 → ℝ | 0 ≤ x 0 ∧ 0 < x 1}) (fun _ hx => hx.2)
+      (by exact convex_squareDivDomain (convex_Ici 0)) with
+    monotonicity := .args (fun i => Fin.cases .increasing (fun _ => .decreasing) i) (by
+      intro x hx y hy hxy
+      exact squareDiv_compare hy.2 (pow_le_pow_left₀ hx.1 (hxy 0) 2) (hxy 1)) }
+
+/-- With a nonpositive first argument, a square divided by a positive scalar is
+nonincreasing in both arguments. -/
+def squareDivNonpos :
+    Atom {x : Fin 2 → ℝ | x 0 ≤ 0 ∧ 0 < x 1} .convex (fun x => x 0 ^ 2 / x 1) :=
+  { squareDiv.restrict (smaller := {x : Fin 2 → ℝ | x 0 ≤ 0 ∧ 0 < x 1}) (fun _ hx => hx.2)
+      (by exact convex_squareDivDomain (convex_Iic 0)) with
+    monotonicity := .args (fun _ => .decreasing) (by
+      intro x hx y hy hxy
+      exact squareDiv_compare hy.2 (even_two.pow_le_pow_of_nonpos hx.1 (hxy 0)) (hxy 1)) }
 
 end
 
