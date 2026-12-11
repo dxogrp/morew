@@ -193,6 +193,40 @@ private def checkDeferredInputs (reduceSource : Expr → MetaM Expr) (captures :
       setEnv saved.core.env
   throwError "the atom template does not determine the whole input"
 
+private def productFields? (inputType : Expr) : MetaM (Option (Expr × Expr)) := do
+  let inputType ← whnf inputType
+  unless inputType.isAppOfArity ``Prod 2 do return none
+  let args := inputType.getAppArgs
+  let vector := args[0]!
+  let scalar := args[1]!
+  unless ← isDefEq scalar (mkConst ``Real) do return none
+  if let .forallE _ index value _ ← whnf vector then
+    unless (← whnf index).isAppOfArity ``Fin 1 && !value.hasLooseBVars do return none
+    unless ← isDefEq value (mkConst ``Real) do return none
+  else unless (← Expr.euclideanDimension? vector).isSome do return none
+  return some (vector, scalar)
+
+private def matchProduct (function vectorType scalarType body : Expr) (maxCoordinates : Nat)
+    (reduceSource : Expr → MetaM Expr) (chargeCoordinates : Nat → MetaM Bool) : MetaM Expr := do
+  if maxCoordinates < 2 then
+    throwError "atom product fields exceed the search budget (limit {maxCoordinates})"
+  unless ← chargeCoordinates 2 do
+    throwError "atom product fields exceed the remaining search budget"
+  let vector ← mkFreshExprMVar vectorType
+  let scalar ← mkFreshExprMVar scalarType
+  withLocalDeclD `vector vectorType fun vectorPlaceholder =>
+    withLocalDeclD `scalar scalarType fun scalarPlaceholder => do
+      let pair ← mkAppM ``Prod.mk #[vectorPlaceholder, scalarPlaceholder]
+      let values := ({} : FVarIdMap Expr).insert vectorPlaceholder.fvarId! vector
+      let values := values.insert scalarPlaceholder.fvarId! scalar
+      -- A sum may expose the vector only at an opened Fin index.
+      let input : WholeInput := {
+        placeholder := vectorPlaceholder, argument := vector, deferred := ← IO.mkRef #[] }
+      let captures : Captures := { values, wholeInput? := some input }
+      matchValue reduceSource captures (mkApp function pair) body
+      checkDeferredInputs reduceSource captures input
+  mkAppM ``Prod.mk #[vector, scalar]
+
 private def matchCoordinates (function inputType body : Expr) (maxCoordinates : Nat)
     (reduceSource : Expr → MetaM Expr) (chargeCoordinates : Nat → MetaM Bool) : MetaM Expr := do
   let type ← whnf inputType
@@ -288,15 +322,18 @@ private def checkSource (body : Expr) : MetaM Unit := do
     throwError "the source expression contains unresolved terms or proof placeholders"
 
 private def attempt (original point body : Expr) (prove? : Prove)
-    (coordinates : Bool) (maxCoordinates : Nat) (reduceSource : Expr → MetaM Expr)
+    (reconstruct : Bool) (maxCoordinates : Nat) (reduceSource : Expr → MetaM Expr)
     (chargeCoordinates : Nat → MetaM Bool) :
     MetaM Application := do
   let (parameters, _, type) ← forallMetaTelescopeReducing (← inferType original)
   let atom := mkAppN original parameters
   let (inputType, _, _, function) ← Registry.atom type
   -- Source occurrences first constrain fixed data and operation instances.
-  let argument ← if coordinates then
-      matchCoordinates function inputType body maxCoordinates reduceSource chargeCoordinates
+  let argument ← if reconstruct then
+      if let some (vector, scalar) ← productFields? inputType then
+        matchProduct function vector scalar body maxCoordinates reduceSource chargeCoordinates
+      else
+        matchCoordinates function inputType body maxCoordinates reduceSource chargeCoordinates
     else do
       let argument ← mkFreshExprMVar inputType
       withLocalDeclD `input inputType fun placeholder => do
@@ -346,8 +383,8 @@ private def checked (prepare : MetaM Expr) (point body : Expr) (prove? : Prove)
       recoverable exception
       failure exception.toMessageData
     | .ok original =>
-      let run := fun coordinates =>
-        attempt original point body prove? coordinates maxCoordinates reduceSource chargeCoordinates
+      let run := fun reconstruct =>
+        attempt original point body prove? reconstruct maxCoordinates reduceSource chargeCoordinates
       let saved ← saveState
       try
         return .ok (← run false)
@@ -367,8 +404,8 @@ private def checked (prepare : MetaM Expr) (point body : Expr) (prove? : Prove)
             else m!"{first}\n{second}"
           failure reason
 
-/-- Match a complete atom certificate, without registry fallback. Coordinate
-templates allocate at most `maxCoordinates` input holes. Source normalization uses
+/-- Match a complete atom certificate, without registry fallback. Reconstructed
+inputs allocate at most `maxCoordinates` holes. Source normalization uses
 `reduceSource`; captured operands retain their original syntax. The optional
 `chargeCoordinates` enforces the caller's remaining budget before allocation. -/
 def certificate (atom point body : Expr) (prove? : Prove) (maxCoordinates : Nat := 4096)
@@ -382,7 +419,7 @@ def certificate (atom point body : Expr) (prove? : Prove) (maxCoordinates : Nat 
     pure atom) point body prove? maxCoordinates reduceSource chargeCoordinates
 
 /-- Instantiate exactly the selected declaration, registered or otherwise.
-Coordinate templates allocate at most `maxCoordinates` input holes. Source normalization
+Reconstructed inputs allocate at most `maxCoordinates` holes. Source normalization
 uses `reduceSource`; captured operands retain their original syntax. The optional
 `chargeCoordinates` enforces the caller's remaining budget before allocation. -/
 def declaration (name : Name) (point body : Expr) (prove? : Prove) (maxCoordinates : Nat := 4096)
