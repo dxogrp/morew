@@ -78,6 +78,18 @@ def compCertifiedAffine {Y : Type} [AddCommGroup Y] [Module ℝ Y]
     (fun x hx => by simpa only [argument.correct x] using range hx)).transport
       (fun x => congrArg outer (argument.correct x))
 
+/-- Use an exact affine certificate for the first input in a decreasing convex composition. -/
+def compCertifiedProdAntitone {Y : Type} [AddCommGroup Y] [Module ℝ Y]
+    {atomDomain : Set (Y × ℝ)} {outer : Y × ℝ → ℝ} {first : X → Y} {second : X → ℝ}
+    (atom : Atom atomDomain .convex outer) (certificate : Affine.Certified first)
+    (argument : Derivation domain .concave second)
+    (range : Set.MapsTo (fun x => (first x, second x)) domain atomDomain)
+    (antitone : AntitoneRightOn outer atomDomain) :
+    Derivation domain .convex (fun x => outer (first x, second x)) :=
+  (Derivation.compConvexProdAntitone atom certificate.map argument
+    (fun x hx => by simpa only [certificate.correct x] using range hx) antitone).transport
+      (fun x => congrArg (fun y => outer (y, second x)) (certificate.correct x))
+
 /-- Reuse a certified convex quadratic objective on a convex evaluation domain. -/
 def ofQuadraticMin (certificate : QuadConic.CertifiedMin f)
     (domain_convex : Convex ℝ domain) : Derivation domain .convex f :=
