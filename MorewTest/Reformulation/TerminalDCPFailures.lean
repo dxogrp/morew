@@ -108,6 +108,50 @@ reformulation missingNegativeSemidefinite : (quadraticMaximum Q) := by dcp
 
 end
 
+private def nonnegativeDenominator :=
+  problem (x y : ℝ)
+    minimize x ^ 2 / y
+    subject to
+      nonnegative : 0 ≤ y
+
+#guard_error_fragments ["objective", "missing domain evidence"] in
+assert_dcp_atomic%
+reformulation missingPositiveDenominator : nonnegativeDenominator := by dcp
+
+private def nonzeroDenominator :=
+  problem (x : ℝ)
+    minimize x⁻¹
+    subject to
+      nonzero : x ≠ 0
+
+#guard_error_fragments ["constraint `nonzero`"] in
+assert_dcp_atomic%
+reformulation nonconvexReciprocalDomain : nonzeroDenominator := by dcp
+
+private def variableExponent :=
+  problem (x p : ℝ)
+    minimize Real.rpow x p
+    subject to
+      nonnegative : 0 ≤ x
+      exponentRange : 1 < p
+
+#guard_error_fragments ["objective"] in
+assert_dcp_atomic%
+reformulation decisionDependentExponent : variableExponent := by dcp
+
+private def variableWeight :=
+  problem (x y α : ℝ)
+    maximize x ^ α * y ^ (1 - α)
+    subject to
+      firstDomain : 0 ≤ x
+      secondDomain : 0 ≤ y
+      positiveWeight : 0 < α
+      weightUpperBound : α < 1
+
+#guard_error_fragments ["objective"] in
+assert_dcp_atomic%
+reformulation decisionDependentWeight : variableWeight := by dcp
+
 private def lower : CertifiedConstraint (fun x : ℝ => 0 ≤ x) :=
   ⟨Set.univ, convex_univ, .convexSet (by
     change Convex ℝ (Set.univ ∩ Set.Ici (0 : ℝ))

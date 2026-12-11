@@ -16,10 +16,10 @@ open Lean Lean.Meta Lean.Elab.Term Qq
 open Matrix Morew Morew.DCP MorewTest.DCP.Check
 
 private meta def checkNative (term : TSyntax `term) (curvature : Curvature)
-    (parameters : Nat := 0) : TermElabM Unit := do
+    (parameters : Nat := 0) (success : Bool := true) : TermElabM Unit := do
   let expression ← MorewTest.Affine.elaborate term
   lambdaBoundedTelescope expression parameters fun _ source => do
-    check source (← univDomain source) curvature true (some { maxExpansionDepth := 0 })
+    check source (← univDomain source) curvature success (some { maxExpansionDepth := 0 })
 
 run_elab do
   assertDCP (← `(fun x : ℝ => Fn.huber 0 x)) .convex
@@ -160,5 +160,52 @@ run_elab do
   assertRejected (← `(fun x : Fin 2 → ℝ =>
     letI : HPow ℝ ℕ ℝ := ⟨fun a _ => -a⟩
     Fn.norm2 x ^ (2 : ℕ))) .convex
+
+-- Fixed endpoint exponents use the constant and identity rules on all reals.
+run_elab do
+  checkNative (← `(fun x : ℝ => Real.rpow (Real.sin x) 0)) .constant
+  checkNative (← `(fun (p : ℝ) (_hp : p = 0) (x : ℝ) => (Real.sin x) ^ p)) .constant 2
+  checkNative (← `(fun x : ℝ => x ^ (1 : ℝ))) .affine
+  checkNative (← `(fun (p : ℝ) (_hp : p = 1) (x : ℝ) => Real.rpow (Real.exp x) p)) .convex 2
+  checkNative (← `(fun (x : ℝ × ℝ) => Real.rpow x.1 x.2)) .convex 0 false
+
+run_elab do
+  let domain := { domain := q(Set.Ici (0 : ℝ)), convexity := q(convex_Ici (𝕜 := ℝ) (0 : ℝ)) }
+  let config := some { maxExpansionDepth := 0 }
+  for (term, curvature) in #[
+      (← `(fun x : ℝ => Real.rpow x (3 / 2)), Curvature.convex),
+      (← `(fun x : ℝ => x ^ (1 / 2 : ℝ)), .concave),
+      (← `(fun x : ℝ => Real.rpow (1 + Real.sqrt x) (-2)), .convex),
+      (← `(fun x : ℝ => (1 + Real.sqrt x)⁻¹), .convex),
+      (← `(fun x : ℝ => 1 / (-(1 + Real.sqrt x))), .concave),
+      (← `(fun x : ℝ => Real.sqrt (x ^ (1 / 3 : ℝ) * x ^ (1 - 1 / 3 : ℝ))), .concave),
+      (← `(fun x : ℝ => Real.rpow x (1 / 3) * Real.rpow x (1 - 1 / 3)), .concave),
+      (← `(fun x : ℝ => x ^ (1 / 3 : ℝ) * Real.rpow x (1 - 1 / 3)), .concave)] do
+    check (← MorewTest.Affine.elaborate term) domain curvature true config
+  for (term, curvature) in #[
+      (← `(fun x : ℝ => x ^ (-2 : ℝ)), Curvature.convex),
+      (← `(fun x : ℝ => (Real.sqrt x)⁻¹), .convex),
+      (← `(fun x : ℝ => x ^ (1 / 2 : ℝ) * x ^ (1 / 3 : ℝ)), .concave),
+      (← `(fun x : ℝ =>
+        letI : HPow ℝ ℝ ℝ := ⟨fun a _ => Real.sin a⟩
+        x ^ (3 / 2 : ℝ)), .convex)] do
+    check (← MorewTest.Affine.elaborate term) domain curvature false config
+
+-- Norm spellings compose at symbolic dimension with a positive concave denominator.
+run_elab do
+  let domain ← MorewTest.Affine.elaborate (← `(fun n : ℕ => {p : (Fin n → ℝ) × ℝ | 0 ≤ p.2}))
+  let convexity ← MorewTest.Affine.elaborate (← `(fun n : ℕ =>
+    (convex_Ici (𝕜 := ℝ) (0 : ℝ)).affine_preimage (AffineMap.snd : ((Fin n → ℝ) × ℝ) →ᵃ[ℝ] ℝ)))
+  for (term, success) in #[
+      (← `(fun (n : ℕ) (p : (Fin n → ℝ) × ℝ) =>
+        (Fn.norm2 (p.1 + 1) ^ 2 / (1 + Real.sqrt p.2)) ^ 2), true),
+      (← `(fun (n : ℕ) (p : (Fin n → ℝ) × ℝ) =>
+        ‖WithLp.toLp 2 (p.1 + 1)‖ ^ 2 / (1 + Real.sqrt p.2)), true),
+      (← `(fun (n : ℕ) (p : (Fin n → ℝ) × ℝ) =>
+        Fn.norm2 (fun i => (p.1 i) ^ 2) ^ 2 / (1 + Real.sqrt p.2)), false)] do
+    let expression ← MorewTest.Affine.elaborate term
+    lambdaBoundedTelescope expression 1 fun args source =>
+      check source { domain := domain.beta args, convexity := convexity.beta args } .convex success
+        (some { maxExpansionDepth := 0 })
 
 end MorewTest.DCP.ExtendedAtoms

@@ -7,7 +7,7 @@ module
 
 public import Morew.Reformulation.DCP
 
-/-! Terminal DCP composition of native scalar atoms and entropy losses. -/
+/-! Terminal DCP composition of scalar, entropy, power, and perspective atoms. -/
 
 @[expose] public section
 
@@ -296,6 +296,57 @@ example : (certifiedEntropyUpperBound.dcpForm n).data.toProblem = entropyUpperBo
   (certifiedEntropyUpperBound.dcpForm n).represents
 
 end
+
+def quadraticOverLinear (n : ℕ) :=
+  problem (x : Fin n → ℝ) (y z t : ℝ)
+    minimize (∑ i, (x i - 1) ^ 2) / (1 + Real.sqrt y)
+    subject to
+      nonnegative : 0 ≤ y
+      bound : (Real.exp z) ^ 2 / (1 + Real.sqrt y) ≤ t
+
+section
+variable (n : ℕ)
+
+reformulation certifiedQuadraticOverLinear : (quadraticOverLinear n) := by dcp
+
+example : (certifiedQuadraticOverLinear.dcpForm n).data.toProblem = quadraticOverLinear n :=
+  (certifiedQuadraticOverLinear.dcpForm n).represents
+
+end
+
+def powerAndReciprocal :=
+  problem (x y : ℝ)
+    minimize Real.rpow (Real.exp x) (3 / 2) + (1 + Real.sqrt y)⁻¹
+    subject to
+      nonnegative : 0 ≤ y
+
+reformulation certifiedPowerAndReciprocal : powerAndReciprocal := by dcp
+
+example : certifiedPowerAndReciprocal.dcpForm.data.toProblem = powerAndReciprocal :=
+  certifiedPowerAndReciprocal.dcpForm.represents
+
+def weightedMean (α : ℝ) :=
+  problem (x y : ℝ)
+    maximize Real.rpow (Real.sqrt x) α * Real.sqrt y ^ (1 - α)
+    subject to
+      firstDomain : 0 ≤ x
+      secondDomain : 0 ≤ y
+
+section
+variable (α : ℝ) (hα : 0 < α ∧ α < 1)
+
+include hα in
+reformulation certifiedWeightedMean : (weightedMean α) := by dcp
+
+example : (certifiedWeightedMean.dcpForm α hα).data.toProblem = weightedMean α :=
+  (certifiedWeightedMean.dcpForm α hα).represents
+
+end
+
+reformulation certifiedNumericWeightedMean : (weightedMean (1 / 3)) := by dcp
+
+example : certifiedNumericWeightedMean.dcpForm.data.toProblem = weightedMean (1 / 3) :=
+  certifiedNumericWeightedMean.dcpForm.represents
 
 end
 end MorewTest.Reformulation.TerminalDCP
