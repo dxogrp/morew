@@ -99,75 +99,13 @@ private meta def exposeRangeList? (list : MetaM Expr) : MetaM (Option Expr) := d
       Core.checkSystem "DCP range list exposure"
       return none
 
--- Leave time for arithmetic on checked ranges when direct matching tries unrelated terms.
-private meta def directRange? (action : MetaM (Option Expr)) : MetaM (Option Expr) := do
-  let context ← readThe Core.Context
-  let elapsed := (← IO.getNumHeartbeats) - context.initHeartbeats
-  let allowance := (context.maxHeartbeats - elapsed) / 32
-  if allowance == 0 then return none
-  tryCatchRuntimeEx
-    (withTheReader Core.Context (fun context => { context with maxHeartbeats := elapsed + allowance }) action)
-    fun exception => do
-      if exception.isMaxRecDepth then return none
-      unless exception.isMaxHeartbeat do throw exception
-      Core.checkMaxHeartbeats "DCP direct range evidence"
-      return none
-
-/-- Close a certified strict real interval when the requested bound has the same endpoint. -/
-private meta def intervalRangeInclusion? (certified required : Expr) : MetaM (Option Expr) := do
-  unless certified.isAppOfArity ``Set.MapsTo 5 && required.isAppOfArity ``Set.MapsTo 5 &&
-      certified.getAppArgs[1]!.isConstOf ``Real && required.getAppArgs[1]!.isConstOf ``Real do
-    return none
-  let strict := certified.appArg!
-  let weak := required.appArg!
-  -- The certified target may still be a projection from the range evidence.
-  if weak.isAppOf ``Set.Ici then
-    let a : Q(ℝ) := weak.appArg!
-    if (← isDefEq strict q(Set.Ioi $a)) && (← isDefEq weak q(Set.Ici $a)) then
-      return some q(show Set.Ioi $a ⊆ Set.Ici $a from Set.Ioi_subset_Ici_self)
-  if weak.isAppOf ``Set.Iic then
-    let a : Q(ℝ) := weak.appArg!
-    if (← isDefEq strict q(Set.Iio $a)) && (← isDefEq weak q(Set.Iic $a)) then
-      return some q(show Set.Iio $a ⊆ Set.Iic $a from Set.Iio_subset_Iic_self)
-  return none
-
--- Leave most of the caller's allowance for ordinary evidence search.
-private meta def checkedRangeProof? (goal : Expr) (ranges : OutputRanges) : MetaM (Option Expr) := do
-  let context ← readThe Core.Context
-  let elapsed := (← IO.getNumHeartbeats) - context.initHeartbeats
-  let allowance := if context.maxHeartbeats == 0 then 500_000
-    else min 500_000 ((context.maxHeartbeats - elapsed) / 8)
-  if allowance == 0 then return none
-  let result ← State.withIsolatedMVars <| tryCatchRuntimeEx
-    (withTheReader Core.Context (fun context => { context with maxHeartbeats := elapsed + allowance }) do
-      let some proof ← ranges.first? | return .error ()
-      let proof ← match ← intervalRangeInclusion? (← inferType proof) goal with
-        | some inclusion => mkAppM ``Set.MapsTo.mono_right #[proof, inclusion]
-        | none => pure proof
-      unless ← isDefEq (← inferType proof) goal do return .error ()
-      let proof ← instantiateMVars proof
-      unless ← Morew.Elab.Evidence.complete proof do return .error ()
-      checkWithKernel proof
-      return .ok proof)
-    fun exception => do
-      if exception.isMaxRecDepth then return .error ()
-      unless exception.isMaxHeartbeat do throw exception
-      Core.checkMaxHeartbeats "DCP checked range evidence"
-      return .error ()
-  return result.toOption
-
 /-- Search for evidence while preserving shared budget diagnostics. -/
 meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr := #[])
     (ranges : OutputRanges := none) : MetaM (Except Evidence.Failure Expr) := do
   let denials := (← denialMarker ctx.session)
-  let direct : Evidence.RuleProvider := fun _ _ use =>
-    if let some producer := ranges then directRange? (producer.use use) else pure none
-  let offered : Option Evidence.RangeProvider := ranges.map fun producer _ _ use =>
-    producer.use use
   let result ← Evidence.proveWithBudget goal (charge ctx.session .evidence) facts
-    ctx.session.evidence.prove? direct offered
+    ctx.session.evidence.prove?
     (remaining? := some ctx.session.remaining) (checkedRanges := ranges.map (·.useRelevant))
-    (firstRangeProof? := ranges.map fun producer target => checkedRangeProof? target (some producer))
   match result with
   | .ok proof => return .ok proof
   | .error failure =>
@@ -205,12 +143,6 @@ private meta def mapsTo (ctx : Context) (source argument target : Expr)
     if target == ctx.domain.domain then
       return ← mkAppM ``Set.mapsTo_id #[target]
   let goal ← mkAppM ``Set.MapsTo #[source, ctx.domain.domain, target]
-  -- Try one certified range directly before analyzing the argument's arithmetic.
-  -- Charge only on success so unrelated ranges leave the ordinary search budget available.
-  if ranges.isSome && (← ctx.session.remaining) > 0 then
-    if let some proof ← checkedRangeProof? goal ranges then
-      tick ctx argument .evidence
-      return proof
   match ← proveEvidence ctx goal (ranges := ranges) with
   | .ok proof => return proof
   | .error failure =>
@@ -333,16 +265,10 @@ meta def outputRanges (ctx : Context) (point body source : Expr) (app : Match.Ap
   return some {
     mayHaveFact := do
       return !(← entries).any (·.isAppOf ``List.nil)
-    first? := do
-      let some list ← firstCell | return none
-      return some (← proveRange (← composed) list.getAppArgs[1]!)
-    use := fun use => do
-      let some initial ← firstCell | return none
-      visit (← composed) initial (pure true) use
     useRelevant := fun proceed specialize use => do
       if (← listCache.get).any (·.isAppOf ``List.nil) || !(← proceed) then return none
       let function ← composed
-      let specializations ← specialize function
+      let specializations ← specialize function ctx.domain.domain
       unless !specializations.isEmpty && (← proceed) do return none
       let some initial ← firstCell | return none
       visit function initial proceed (use specializations) }

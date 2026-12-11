@@ -493,31 +493,48 @@ run_elab do
   onWithoutExpansion (← `(fun x : ℝ => ‖![clipped x, -(clipped x), (0 : ℝ)]‖))
     (← `(Set.Ici (0 : ℝ))) (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ))) .convex
 
-private def positiveCap (x : ℝ) : ℝ := 2 - x ^ 2
+private def positiveCap (_strictFirst : Bool) (x : ℝ) : ℝ := 2 - x ^ 2
 
-@[morew_dcp] private def positiveCapAtom :
-    Atom (Set.Icc (-1) 1) .concave positiveCap where
+@[morew_dcp] private def positiveCapAtom (strictFirst : Bool) :
+    Atom (Set.Icc (-1) 1) .concave (positiveCap strictFirst) where
   sound := by
     have square : ConvexOn ℝ (Set.Icc (-1) 1) (fun x : ℝ => x ^ 2) :=
       (show ConvexOn ℝ Set.univ (fun x : ℝ => x ^ 2) from Atoms.square.sound).subset
         (fun _ _ => Set.mem_univ _) (convex_Icc (-1) 1)
     exact (concaveOn_const 2 (convex_Icc (-1) 1)).sub square
-  ranges := [{
-    target := Set.Ioi 0
-    sound := by
-      intro x hx
-      change 0 < 2 - x ^ 2
-      have bound := mul_nonneg (sub_nonneg.mpr hx.2) (sub_nonneg.mpr hx.1)
-      nlinarith }]
+  ranges := by
+    let positive : RangeFact (Set.Icc (-1) 1) (positiveCap strictFirst) := {
+      target := Set.Ioi 0
+      sound := by
+        intro x hx
+        change 0 < 2 - x ^ 2
+        have bound := mul_nonneg (sub_nonneg.mpr hx.2) (sub_nonneg.mpr hx.1)
+        nlinarith }
+    let upper : RangeFact (Set.Icc (-1) 1) (positiveCap strictFirst) := {
+      target := Set.Iic 2
+      sound := fun x _ => sub_le_self _ (sq_nonneg x) }
+    exact if strictFirst then [positive, upper] else [upper, positive]
 
+section
+attribute [local irreducible] positiveCap
+
+-- A whole-domain obligation can use a range in either order, including weakening strictness.
 run_elab do
   let domain ← `(Set.Icc (-1 : ℝ) 1)
   let convexity ← `(convex_Icc (𝕜 := ℝ) (-1 : ℝ) 1)
-  onWithoutExpansion (← `(fun x : ℝ => Real.log (positiveCap x))) domain convexity .concave
-  onWithoutExpansion (← `(fun x : ℝ => Real.sqrt (positiveCap x))) domain convexity .concave
+  for order in #[← `(false), ← `(true)] do
+    onWithoutExpansion (← `(fun x : ℝ => Real.log (positiveCap $order x))) domain convexity .concave
+    onWithoutExpansion (← `(fun x : ℝ => Real.sqrt (positiveCap $order x))) domain convexity .concave
+    -- Positivity of the weighted argument uses the range at its evaluation point.
+    onWithoutExpansion (← `(fun x : ℝ => Real.log (2 * positiveCap $order x)))
+      domain convexity .concave
+    onWithoutExpansion (← `(fun x : ℝ => Real.log (positiveCap $order x * 2)))
+      domain convexity .concave
   -- Output ranges cannot establish their own missing input-domain premise.
-  withoutExpansion (← `(fun x : ℝ => Real.log (positiveCap x))) .concave false
-  withoutExpansion (← `(fun x : ℝ => Real.sqrt (positiveCap x))) .concave false
+  withoutExpansion (← `(fun x : ℝ => Real.log (positiveCap false x))) .concave false
+  withoutExpansion (← `(fun x : ℝ => Real.sqrt (positiveCap false x))) .concave false
+
+end
 
 private def weightedMean (x y : ℝ) : ℝ := x ^ (1 / 3 : ℝ) * y ^ (1 - 1 / 3 : ℝ)
 
@@ -561,24 +578,42 @@ run_elab do
 
 private def deferredExp (x : ℝ) : ℝ := Real.exp x
 
-private def shiftedCosh (x : ℝ) : ℝ := Real.cosh x
+private def shiftedCosh (_strongFirst : Bool) (x : ℝ) : ℝ := Real.cosh x
 
-@[morew_dcp] private def shiftedCoshAtom : Atom Set.univ .convex shiftedCosh where
+@[morew_dcp] private def shiftedCoshAtom (strongFirst : Bool) :
+    Atom Set.univ .convex (shiftedCosh strongFirst) where
   sound := Morew.DCP.Atoms.cosh.sound
-  ranges :=
-    { target := Set.Ici 1, sound := fun x _ => Real.one_le_cosh x } ::
-    List.replicate 256 { target := Set.Ici 0, sound := fun x _ => (Real.cosh_pos x).le }
+  ranges := by
+    let strong : RangeFact Set.univ (shiftedCosh strongFirst) :=
+      { target := Set.Ici 1, sound := fun x _ => Real.one_le_cosh x }
+    let weak : RangeFact Set.univ (shiftedCosh strongFirst) :=
+      { target := Set.Ici 0, sound := fun x _ => (Real.cosh_pos x).le }
+    exact if strongFirst then strong :: List.replicate 256 weak else [weak, strong]
 
 -- A usable checked bound closes arithmetic without visiting the remaining ranges.
 run_elab do
-  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (shiftedCosh x - 1) ^ 2))
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (shiftedCosh true x - 1) ^ 2))
   check source (← univDomain source) .convex true
     (some { maxExpansionDepth := 0, maxSearchSteps := 96 })
   let family ← MorewTest.Affine.elaborate (←
-    `(fun (y : ℝ) (_hy : 0 ≤ y) (x : ℝ) => (shiftedCosh x + y - 1) ^ 2))
+    `(fun (y : ℝ) (_hy : 0 ≤ y) (x : ℝ) => (shiftedCosh true x + y - 1) ^ 2))
   lambdaBoundedTelescope family 2 fun _ source => do
     check source (← univDomain source) .convex true
       (some { maxExpansionDepth := 0, maxSearchSteps := 96 })
+
+section
+attribute [local irreducible] shiftedCosh rise
+
+-- Affine arithmetic can use a later, stronger interval in either summand order.
+run_elab do
+  withoutExpansion (← `(fun x : ℝ => (rise x + shiftedCosh false x - 1) ^ 2)) .convex
+  withoutExpansion (← `(fun x : ℝ => (shiftedCosh false x + rise x - 1) ^ 2)) .convex
+  withoutExpansion (← `(fun x : ℝ => (max (rise x) (shiftedCosh false x)) ^ 2)) .convex
+  withoutExpansion (← `(fun x : ℝ => (max (shiftedCosh false x) (rise x)) ^ 2)) .convex
+  -- The lower bound of 1 for the hyperbolic cosine does not apply to the exponential.
+  withoutExpansion (← `(fun x : ℝ => (rise x + shiftedCosh false x - 2) ^ 2)) .convex false
+
+end
 
 private def deferredExpRanges : Nat → List (RangeFact Set.univ deferredExp)
   | 0 => [{ target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }]

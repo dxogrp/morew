@@ -406,7 +406,7 @@ def comparisonWidth (goal : Expr) (proofs : Array Expr) : MetaM Nat := do
   return (← comparisonTerms goal bounded).size
 
 -- A sum's membership proof can determine an index absent from its summand.
-private partial def completeRangeArguments (parameters facts : Array Expr) :
+private partial def completeRangeArguments (parameters facts : Array Expr) (excluded? : Option FVarId) :
     SearchM (Option (Array Expr)) := do
   let arguments ← parameters.mapM instantiateMVars
   unless arguments.any (·.hasMVar) do return some arguments
@@ -419,7 +419,7 @@ private partial def completeRangeArguments (parameters facts : Array Expr) :
     -- A uniform coordinate can omit its index without a matching membership premise.
     let mut locals := #[]
     for declaration in ← getLCtx do
-      unless declaration.isImplementationDetail do
+      unless declaration.isImplementationDetail || excluded? == some declaration.fvarId do
         locals := locals.push declaration.toExpr
     pure locals.reverse
   -- Later premises can depend on this choice. Keep it only if it leads to a
@@ -429,20 +429,22 @@ private partial def completeRangeArguments (parameters facts : Array Expr) :
     let completed ← controlAt MetaM fun run => withoutModifyingState <| run do
       unless ← withReducible (isDefEq type (← inferType candidate)) do return none
       parameter.mvarId!.assign candidate
-      completeRangeArguments parameters facts
+      completeRangeArguments parameters facts excluded?
     if completed.isSome then return completed
   return none
 
-/-- Match a closed range family at the current decision point. Candidate indices
-come from occurrences of this function in the goal and its local premises. -/
-def checkedSpecializations (goal function point pointType : Expr) (facts : Array Expr) :
-    SearchM (Array (Array Expr)) := do
+/-- Match a closed range family at the current decision point. An exact lookup
+matches only the requested value. An affine lookup also uses anchored subterms. -/
+def checkedSpecializations (goal function point pointType : Expr) (facts : Array Expr)
+    (exact : Bool := false) (excluded? : Option FVarId := none) : SearchM (Array (Array Expr)) := do
   unless ← spend do return #[]
   let type ← whnf (← inferType function)
   let .forallE _ input output _ := type | return #[]
   if output.isConstOf ``Real then
     unless ← withReducible (isDefEq input pointType) do return #[]
     let application ← Expr.reduceStructure (mkApp function point)
+    if exact then
+      return if ← isDefEq goal application then #[#[]] else #[]
     let value ← normalizeComparisonOperand application spend
     return if (goal.find? (· == value)).isSome then #[#[]] else #[]
   controlAt MetaM fun run => withoutModifyingState <| run do
@@ -451,7 +453,7 @@ def checkedSpecializations (goal function point pointType : Expr) (facts : Array
     unless ← withReducible (isDefEq (← inferType arguments.back!) pointType) do return #[]
     let parameters := arguments.extract 0 (arguments.size - 1)
     let application ← Expr.reduceStructure (mkAppN function (parameters.push point))
-    let value ← normalizeComparisonOperand application spend
+    let value ← if exact then pure application else normalizeComparisonOperand application spend
     let mut pending := [goal]
     let mut seen : ExprSet := {}
     let mut result := #[]
@@ -464,9 +466,10 @@ def checkedSpecializations (goal function point pointType : Expr) (facts : Array
       if term.getAppFn == value.getAppFn && term.getAppNumArgs == value.getAppNumArgs then
         let specialized ← controlAt MetaM fun run => withoutModifyingState <| run do
           unless ← withReducible (isDefEq value term) do return none
-          completeRangeArguments parameters facts
+          completeRangeArguments parameters facts excluded?
         if let some arguments := specialized then
           unless result.contains arguments do result := result.push arguments
+      if exact then break
       match term with
       | .app .. => pending := term.getAppArgs.toList ++ pending
       | .proj _ _ value | .mdata _ value => pending := value :: pending

@@ -29,13 +29,97 @@ namespace Morew.Elab.DCP.Evidence
 
 open Lean Lean.Meta Qq Comparison Search
 
--- Apply a checked range at the live evaluation point before searching for its sign.
-private def checkedRangeSign? (goal : Expr) (byType : ExprMap Expr) : SearchM (Option Expr) := do
+-- Specialize checked functions before opening their range certificates. The
+-- resulting proofs must stay in the caller's context and cover its domain.
+private def visitCheckedRanges (context : Search.Context) (goal point domain : Expr)
+    (facts : Array Expr) (proceed : MetaM Bool) (use : Expr → MetaM (Option Expr))
+    (exact : Bool := false) (excludePoint : Bool := false) : MetaM (Option Expr) := do
+  let some ranges := context.checkedRanges | return none
+  let pointType ← inferType point
+  let scope ← getLCtx
+  let probe := { context with charge := do if ← proceed then context.charge else pure false }
+  let excluded? := if excludePoint then some point.fvarId! else none
+  ranges proceed
+    (fun function sourceDomain => do
+      let specializations ←
+        ((checkedSpecializations goal function point pointType facts exact excluded?).run probe).run' {}
+      specializations.filterM fun arguments => do
+        if ← proceed then isDefEq (mkAppN sourceDomain arguments) domain else pure false)
+    (fun specializations range => do
+      for arguments in specializations do
+        unless ← proceed do break
+        let proof ← instantiateMVars (mkAppN range arguments)
+        unless (collectFVars {} proof).fvarIds.all scope.contains &&
+            (← Morew.Elab.Evidence.complete proof) do continue
+        let type ← Expr.reduceStructure (← inferType proof)
+        unless type.isAppOfArity ``Set.MapsTo 5 &&
+            (← isDefEq type.getAppArgs[3]! domain) do continue
+        if let some result ← use proof then return some result
+      return none)
+
+-- A strict interval also certifies the weak interval with the same endpoint.
+private def weakenCheckedInterval? (proof required : Expr) : MetaM (Option Expr) := do
+  let certified ← Expr.reduceStructure (← inferType proof)
+  let strict := certified.appArg!
+  let weak := required.appArg!
+  if weak.isAppOf ``Set.Ici then
+    let a : Q(ℝ) := weak.appArg!
+    if (← isDefEq strict q(Set.Ioi $a)) && (← isDefEq weak q(Set.Ici $a)) then
+      let inclusion := q(show Set.Ioi $a ⊆ Set.Ici $a from Set.Ioi_subset_Ici_self)
+      return some (← mkAppM ``Set.MapsTo.mono_right #[proof, inclusion])
+  if weak.isAppOf ``Set.Iic then
+    let a : Q(ℝ) := weak.appArg!
+    if (← isDefEq strict q(Set.Iio $a)) && (← isDefEq weak q(Set.Iic $a)) then
+      let inclusion := q(show Set.Iio $a ⊆ Set.Iic $a from Set.Iio_subset_Iic_self)
+      return some (← mkAppM ``Set.MapsTo.mono_right #[proof, inclusion])
+  return none
+
+private def checkedMapsTo? (goal : Expr) (facts : Array Expr)
+    (point? : Option Expr := none) : SearchM (Option Expr) := do
   let context ← read
-  let some proveRange := context.firstRangeProof? | return none
+  unless context.checkedRanges.isSome && goal.isAppOfArity ``Set.MapsTo 5 &&
+      goal.getAppArgs[1]!.isConstOf ``Real do return none
+  let args := goal.getAppArgs
+  attempt goal <| controlAt MetaM fun _ => do
+    let core ← readThe Core.Context
+    let elapsed := (← IO.getNumHeartbeats) - core.initHeartbeats
+    let allowance := if core.maxHeartbeats == 0 then 500_000
+      else min 500_000 ((core.maxHeartbeats - elapsed) / 8)
+    if allowance == 0 then return none
+    let limit := elapsed + allowance
+    let reserve? ← context.remaining?.mapM fun remaining => return (← remaining) / 2
+    let proceed : MetaM Bool := do
+      if let some remaining := context.remaining? then
+        if (← remaining) ≤ reserve?.getD 0 then return false
+      return (← IO.getNumHeartbeats) - core.initHeartbeats < limit
+    let visit (point : Expr) : MetaM (Option Expr) := do
+      let value ← Expr.reduceStructure (mkApp args[2]! point)
+      visitCheckedRanges context value point args[3]! facts proceed (fun proof => do
+        if point?.isNone && proof.containsFVar point.fvarId! then return none
+        if ← isDefEq (← inferType proof) goal then return some proof
+        let some proof ← weakenCheckedInterval? proof goal | return none
+        return if ← isDefEq (← inferType proof) goal then some proof else none)
+        (exact := true) (excludePoint := point?.isNone)
+    tryCatchRuntimeEx
+      (withTheReader Core.Context (fun context => { context with maxHeartbeats := limit }) do
+        if let some point := point? then visit point
+        else withLocalDeclD `point args[0]! visit)
+      fun exception => do
+        if exception.isMaxRecDepth then return none
+        unless exception.isMaxHeartbeat do throw exception
+        Core.checkMaxHeartbeats "DCP checked range evidence"
+        return none
+
+-- Apply a checked range at the live evaluation point before searching for its sign.
+private def checkedRangeSign? (goal : Expr)
+    (localFacts : SearchM (Array Expr × ExprMap Expr) := availableFacts) :
+    SearchM (Option Expr) := do
+  let context ← read
+  unless context.checkedRanges.isSome do return none
   let some (point, domain) := context.evaluation? | return none
   let some (sign, value) ← signView? goal | return none
   unless value.containsFVar point.fvarId! do return none
+  let (facts, byType) ← localFacts
   let membership ← mkAppM ``Membership.mem #[domain, point]
   let some hypothesis := byType[membership]? | return none
   attempt goal do
@@ -46,8 +130,7 @@ private def checkedRangeSign? (goal : Expr) (byType : ExprMap Expr) : SearchM (O
       | .negative => q(Set.Iio 0)
     let source ← mkLambdaFVars #[point] value
     let requested ← mkAppM ``Set.MapsTo #[source, domain, target]
-    let some proof ← proveRange requested | return none
-    unless ← spend do return none
+    let some proof ← checkedMapsTo? requested facts (some point) | return none
     return some (mkApp2 proof point hypothesis)
 
 private def pointIndependent (expr : Expr) : SearchM Bool := do
@@ -77,6 +160,7 @@ private partial def proveIntrinsicPremise (goal : Expr) (depth : Nat)
   if let some proof ← attempt goal do
       (← read).extra goal then
     return some proof
+  if let some proof ← checkedRangeSign? goal then return some proof
   let structuralPass := intrinsic.pass == .structural
   let comparison? ← realComparison? goal
   if comparison?.isNone then
@@ -132,12 +216,13 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
       return ← proveIntrinsicPremise goal depth intrinsic
     let (facts, byType) ← availableFacts
     if let some proof := byType[goal]? then return some proof
-    if let some proof ← checkedRangeSign? goal byType then return some proof
-    for fact in facts do
-      if let some proof ← fromFact goal fact depth .reducible then return some proof
     if let some proof ← attempt goal do
         (← read).extra goal then
       return some proof
+    if let some proof ← checkedMapsTo? goal facts then return some proof
+    if let some proof ← checkedRangeSign? goal (pure (facts, byType)) then return some proof
+    for fact in facts do
+      if let some proof ← fromFact goal fact depth .reducible then return some proof
     let search := (← read).comparisonSearch
     let comparison? ← if search == .disabled then pure none else
       (← realComparison? goal).mapM (normalizeComparisonOperands · spend)
@@ -353,12 +438,11 @@ private partial def specializeLocalComparisons (goal : Expr) (initialTargets : A
 private partial def collectCheckedLinear (goal : Expr) (initial : LinearFacts) :
     SearchM (Option Expr × LinearFacts) := do
   let context ← read
-  let some ranges := context.checkedRanges | return (none, initial)
+  unless context.checkedRanges.isSome do return (none, initial)
   let some (point, domain) := context.evaluation? | return (none, initial)
   let membership ← mkAppM ``Membership.mem #[domain, point]
   let (facts, byType) ← availableFacts
   let some hypothesis := byType[membership]? | return (none, initial)
-  let pointType ← inferType point
   let collected ← IO.mkRef initial
   let width ← comparisonWidth goal initial.proofs
   let next ← IO.mkRef (if width ≤ 1 then 1 else 2 * width)
@@ -384,17 +468,13 @@ private partial def collectCheckedLinear (goal : Expr) (initial : LinearFacts) :
       let useRange := fun range => do
         let linear? ← inspect do
           let sourceType ← inferType range
-          if (← seen.get).contains sourceType ||
-              !(← Morew.Elab.Evidence.complete range) then return none
-          let type ← Expr.reduceStructure sourceType
-          unless type.isAppOfArity ``Set.MapsTo 5 && type.getAppArgs[3]! == domain do return none
+          if (← seen.get).contains sourceType then return none
           let mut linear ← collected.get
           let templates ← linearTemplates (mkApp2 range point hypothesis)
           for template in templates do
             if template.arity == 0 then
               let type ← inferType template.proof
               linear ← linear.addGroundComparison template.proof type type
-              linear := { linear with indexSources := linear.indexSources.push type }
           if ← proceed then
             seen.modify (·.insert sourceType)
             if templates.all (·.arity == 0) then
@@ -412,13 +492,7 @@ private partial def collectCheckedLinear (goal : Expr) (initial : LinearFacts) :
           (run (tryFocusedLinearFacts goal linear))
         collected.set updated
         return proof
-      let enumerate := ranges proceed
-        (fun function => inspect (checkedSpecializations goal function point pointType facts))
-        (fun specializations range => do
-          for arguments in specializations do
-            unless ← proceed do break
-            if let some proof ← useRange (mkAppN range arguments) then return some proof
-          return none)
+      let enumerate := visitCheckedRanges context goal point domain facts proceed useRange
       let proof? ← tryCatchRuntimeEx
         (withTheReader Core.Context (fun context => { context with maxHeartbeats := limit }) enumerate)
         fun exception => do
@@ -1072,8 +1146,7 @@ def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[
     (rules : RuleProvider := fun _ _ _ => pure none)
     (ranges : Option RangeProvider := none)
     (remaining? : Option (MetaM Nat) := none)
-    (checkedRanges : Option CheckedRanges := none)
-    (firstRangeProof? : Option (Expr → MetaM (Option Expr)) := none) :
+    (checkedRanges : Option CheckedRanges := none) :
     MetaM (Except Failure Expr) := do
   let saved ← saveState
   tryCatchRuntimeEx
@@ -1096,8 +1169,7 @@ def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[
             denied.set true
             return false
           let (proof?, state) ← ((proveCore goal 0).run
-            { facts, indexFacts := facts, extra, charge, remaining?, rules, ranges,
-              checkedRanges, firstRangeProof? }).run {}
+            { facts, indexFacts := facts, extra, charge, remaining?, rules, ranges, checkedRanges }).run {}
           let some proof := proof? | return .error <|
             if state.exhausted || (← denied.get) then .steps
             else if state.depthLimited then .depth else .unavailable

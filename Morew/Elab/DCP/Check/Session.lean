@@ -152,13 +152,9 @@ namespace Check
 meta structure RangeProducer where
   /-- Whether the producer can still supply a fact. -/
   mayHaveFact : MetaM Bool
-  /-- Visit facts until the caller proves its obligation. -/
-  use : (Expr → MetaM (Option Expr)) → MetaM (Option Expr)
-  /-- Read the first fact without charging a search step. The caller charges on use. -/
-  first? : MetaM (Option Expr) := pure none
   /-- Offer stable certificates only for accepted functions. Use the same stability
   contract as `Evidence.CheckedRanges`. -/
-  useRelevant : Evidence.CheckedRanges := fun _ _ _ => pure none
+  useRelevant : Evidence.CheckedRanges
 
 /-- Optional lazy range evidence retained by a checked expression. -/
 meta abbrev OutputRanges := Option RangeProducer
@@ -169,10 +165,6 @@ meta def OutputRanges.join : OutputRanges → OutputRanges → OutputRanges
   | left, none => left
   | some left, some right => some {
     mayHaveFact := do if ← left.mayHaveFact then pure true else right.mayHaveFact
-    first? := do if let some proof ← left.first? then pure (some proof) else right.first?
-    use := fun use => do
-      if let some proof ← left.use use then return some proof
-      right.use use
     useRelevant := fun proceed specialize use => do
       if let some proof ← left.useRelevant proceed specialize use then return some proof
       unless ← proceed do return none
@@ -183,11 +175,6 @@ meta def OutputRanges.mayHaveFact : OutputRanges → MetaM Bool
   | none => pure false
   | some provide => provide.mayHaveFact
 
-/-- Read at most one range fact for an exact match. -/
-meta def OutputRanges.first? : OutputRanges → MetaM (Option Expr)
-  | none => pure none
-  | some provide => provide.first?
-
 /-- Generate a bound range in its original scope, then consume its closed proof
 in the caller context, which may contain additional hypotheses. -/
 meta def OutputRanges.bind (ranges : OutputRanges) (close : Expr → MetaM Expr) :
@@ -197,22 +184,14 @@ meta def OutputRanges.bind (ranges : OutputRanges) (close : Expr → MetaM Expr)
   let instances ← getLocalInstances
   return some {
     mayHaveFact := withLCtx context instances provide.mayHaveFact
-    first? := withLCtx context instances do
-      let some proof ← provide.first? | return none
-      return some (← close proof)
-    use := fun use => do
-      let caller ← getLCtx
-      let callerInstances ← getLocalInstances
-      withLCtx context instances <| provide.use fun proof => do
-        let proof ← close proof
-        withLCtx caller callerInstances (use proof)
     useRelevant := fun proceed specialize use => do
       let caller ← getLCtx
       let callerInstances ← getLocalInstances
       withLCtx context instances <| provide.useRelevant proceed
-        (fun function => do
+        (fun function domain => do
           let function ← close function
-          withLCtx caller callerInstances (specialize function))
+          let domain ← close domain
+          withLCtx caller callerInstances (specialize function domain))
         (fun specializations proof => do
           let proof ← close proof
           withLCtx caller callerInstances (use specializations proof)) }
