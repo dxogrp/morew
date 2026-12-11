@@ -614,9 +614,17 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
     return some (← mkAppM ``And.intro #[left, right])
   if let .forallE name type body info := reduced then
     -- An explicit vector needs distinct proofs for its entries.
-    let literalCoordinate := (body.isAppOfArity ``LE.le 4 || body.isAppOfArity ``LT.lt 4) &&
-      (body.getAppArgs.extract 2 4).any (fun operand =>
-        operand.isAppOfArity ``Matrix.vecCons 5 && operand.appArg! == .bvar 0)
+    let literalComparison (target index : Expr) :=
+      (target.isAppOfArity ``LE.le 4 || target.isAppOfArity ``LT.lt 4) &&
+      (target.getAppArgs.extract 2 4).any (fun operand =>
+        operand.isAppOfArity ``Matrix.vecCons 5 && operand.appArg! == index)
+    let guardedCoordinate := match body with
+      | .forallE _ membership target _ =>
+        membership.isAppOfArity ``Membership.mem 5 &&
+          membership.getAppArgs[1]!.isAppOfArity ``Finset 1 &&
+          membership.appArg! == .bvar 0 && literalComparison target (.bvar 1)
+      | _ => false
+    let literalCoordinate := guardedCoordinate || literalComparison body (.bvar 0)
     let concreteCoordinates : SearchM (Option Expr) := do
       let typeShape ← whnf type
       unless typeShape.isAppOfArity ``Fin 1 do return none
@@ -631,18 +639,29 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
             if let some intrinsic := (← read).intrinsic? then pure (some intrinsic.linear)
             else some <$> localLinearFacts goal goal (← availableFacts).1 depth
           else pure none
+        let focused (premise : Expr) : SearchM (Option Expr) := do
+          let some linear := linear? | return none
+          let some comparison ← realComparison? premise | return none
+          let comparison ← normalizeComparisonOperands comparison spend
+          if ← tryLinearBeforeSignRules comparison then
+            (·.1) <$> tryFocusedLinearFacts comparison linear
+          else pure none
         let mut values := #[]
         for k in [:dimension] do
           unless ← spend do return none
           let index ← mkAppM ``Fin.ofNat #[mkNatLit dimension, mkNatLit k]
           let premise := body.instantiate1 index
-          let proof? ← if let some linear := linear? then do
-              let some comparison ← realComparison? premise | pure none
-              let comparison ← normalizeComparisonOperands comparison spend
-              if ← tryLinearBeforeSignRules comparison then
-                (·.1) <$> tryFocusedLinearFacts comparison linear
+          let proof? ← match premise with
+            | .forallE name membership target info =>
+              if guardedCoordinate then
+                withLocalDecl name info membership fun hi => do
+                  let target := target.instantiate1 hi
+                  let proof? ← if let some absent ← proveFinsetMembership? membership (negated := true) then
+                      some <$> mkFalseElim target (mkApp absent hi)
+                    else focused target
+                  proof?.mapM (mkLambdaFVars #[hi] ·)
               else pure none
-            else pure none
+            | _ => focused premise
           let some proof ← if proof?.isSome then pure proof? else proveCore premise (depth + 1)
             | return none
           values := values.push proof

@@ -180,6 +180,20 @@ reformulation certifiedBalancedMean : balancedMean := by dcp
 example : certifiedBalancedMean.dcpForm.data.toProblem = balancedMean :=
   certifiedBalancedMean.dcpForm.represents
 
+def balancedWorstScenario :=
+  problem (x y : ℝ)
+    maximize Real.log ((Finset.univ : Finset (Fin 3)).inf' Finset.univ_nonempty
+      ![2 * x + 1, y + 3, 5 - x - y])
+    subject to
+      first : 0 ≤ x
+      second : 0 ≤ y
+      budget : x + y ≤ 4
+
+reformulation certifiedBalancedWorstScenario : balancedWorstScenario := by dcp
+
+example : certifiedBalancedWorstScenario.dcpForm.data.toProblem = balancedWorstScenario :=
+  certifiedBalancedWorstScenario.dcpForm.represents
+
 section
 variable (n : ℕ)
 
