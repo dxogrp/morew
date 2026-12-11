@@ -878,6 +878,16 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
   if head == some ``Real.sqrt && args.size == 1 then
     if sign == .nonneg then rules := rules.push (``nonnegSqrt, #[args[0]!])
     if sign == .positive then rules := rules.push (``positiveSqrt, #[args[0]!])
+  if sign == .nonneg || sign == .positive then
+    let powerArgs? ←
+      if head == some ``Real.rpow && args.size == 2 then pure (some args)
+      else if head == some ``HPow.hPow && args.size == 6 then do
+        let base : Q(ℝ) := args[4]!
+        if ← canonical value q($base ^ (1 : ℝ)) 2 then pure (some #[base, args[5]!])
+        else pure none
+      else pure none
+    if let some operands := powerArgs? then
+      rules := rules.push ((if sign == .nonneg then ``nonnegRpow else ``positiveRpow), operands)
   if head == some ``Finset.sum && args.size == 5 then
     if sign == .nonneg then
       rules := rules ++ #[( ``nonnegEmptySum, #[args[3]!, args[4]!]),

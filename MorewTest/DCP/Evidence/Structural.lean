@@ -39,6 +39,15 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => 0 < Real.sqrt x)) false
   checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ x) => 0 < x)) false
 
+-- Real powers preserve strict and nonstrict positivity of their bases.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (x p : ℝ) (_ : 0 ≤ x) => 0 ≤ Real.rpow x p))
+  checkEvidence (← `(fun (x p : ℝ) (_ : 0 ≤ x) => 0 ≤ x ^ p))
+  checkEvidence (← `(fun (x p : ℝ) (_ : 0 < x) => 0 < Real.rpow x p))
+  checkEvidence (← `(fun (x p : ℝ) (_ : 0 < x) => 0 < x ^ p))
+  checkEvidence (← `(fun (x p : ℝ) (_ : 0 ≤ x) => 0 < x ^ p)) false
+  checkEvidence (← `(fun (x p : ℝ) (_ : 0 < x) => 0 < @HPow.hPow ℝ ℝ ℝ ⟨fun a _ => -a⟩ x p)) false
+
 -- A symbolic index requires every entry to satisfy the requested sign.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun i : Fin 3 => 0 ≤ (![1, 0, 3] : Fin 3 → ℝ) i))
@@ -76,6 +85,7 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     (_ : ∀ j, 1 ≤ x j + y j) (_ : 2 ≤ w) => 2 < Real.sqrt (x i + y i) + w))
   checkEvidence (← `(fun (x y : ℝ) (_ : 0 < x) (_ : 2 ≤ y) => 2 < x ^ 2 + y))
   checkEvidence (← `(fun (x y : ℝ) (_ : 0 < x) (_ : 2 ≤ y) => 2 < |x| + y))
+  checkEvidence (← `(fun (x y p : ℝ) (_ : 0 < x) (_ : 2 ≤ y) => 2 < Real.rpow x p + y))
 
 -- A sum sign can use an index and membership opened for its summand.
 run_cmd Lean.Elab.Command.liftTermElabM do
