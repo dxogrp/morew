@@ -77,13 +77,27 @@ def availableFacts : SearchM (Array Expr × ExprMap Expr) := do
       byType := byType.insert type proof
       facts := facts.push proof
   for declaration in ← getLCtx do
-    if !declaration.isImplementationDetail && !byType.contains declaration.type &&
-        (← isProp declaration.type) &&
-        (← Morew.Elab.Evidence.complete declaration.toExpr) then
-      byType := byType.insert declaration.type declaration.toExpr
-      facts := facts.push declaration.toExpr
+    if declaration.isImplementationDetail || byType.contains declaration.type then continue
+    let proof ←
+      if declaration.type.isAppOfArity ``Fact 1 then
+        mkAppOptM ``Fact.out #[some declaration.type.appArg!, some declaration.toExpr]
+      else if ← isProp declaration.type then pure declaration.toExpr
+      else continue
+    let type ← inferType proof
+    if !byType.contains type && (← Morew.Elab.Evidence.complete proof) then
+      byType := byType.insert type proof
+      facts := facts.push proof
   return (facts, byType)
 
+/-- Reveal the head of a premise alias without unfolding the operands of comparisons. -/
+def premiseShape (type : Expr) (stop : Expr → Bool := fun _ => false) : SearchM Expr :=
+  controlAt MetaM fun run =>
+    withTransparency .default <| whnfHeadPred type fun type => run do
+      if stop type || !type.getAppFn.isConst ||
+          #[``Membership.mem, ``Set.MapsTo, ``Fact, ``LE.le, ``LT.lt, ``Eq, ``Ne,
+            ``Not, ``And, ``Or, ``Iff, ``True, ``False].any type.isAppOf then
+        return false
+      spend
 
 private def scopedProofHead? (type : Expr) : MetaM (Option ScopedProofHead) := do
   let type ← withReducible (whnf type)

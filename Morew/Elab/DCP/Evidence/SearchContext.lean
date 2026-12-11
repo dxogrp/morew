@@ -113,8 +113,8 @@ structure LinearFacts where
   indexSources : Array Expr := #[]
   /-- Non-proof local values available when the collection was prepared. -/
   localValues : Array Expr := #[]
-  /-- The connected comparison pool most recently tried by linear arithmetic. -/
-  focusedArithmetic : Array Expr := #[]
+  /-- The goal and connected proofs most recently tried by linear arithmetic. -/
+  focusedArithmetic? : Option (Expr × Array Expr) := none
 
 /-- The structural or comparison phase of an intrinsic proof attempt. -/
 inductive IntrinsicPass where
@@ -134,8 +134,6 @@ structure IntrinsicEvidence where
 structure Context where
   /-- Supplied proofs available to the current search. -/
   facts : Array Expr
-  /-- Original supplied proofs used to determine allowable indices. -/
-  indexFacts : Array Expr
   /-- The caller's provider for exact obligations. -/
   extra : Expr → MetaM (Option Expr)
   /-- The caller's authority to spend another search step. -/

@@ -177,9 +177,8 @@ private partial def proveIntrinsicPremise (goal : Expr) (depth : Nat)
   let structural :=
     if canDecompose then attempt goal (proveStructural structuralGoal depth)
     else pure none
-  let linear := { intrinsic.linear with focusedArithmetic := #[] }
   let some comparison := comparison? | return ← structural
-  let (proof, linear) ← tryFocusedLinearFacts comparison linear
+  let (proof, linear) ← tryFocusedLinearFacts comparison intrinsic.linear
   if proof.isSome then return proof
   if linear.families.isEmpty then return ← structural
   if structuralPass && canDecompose then
@@ -232,8 +231,6 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
         let (result, linear) ← prepareLinear comparison goal facts depth
         if let some proof := result then return some proof
         linear? := some linear
-    -- Try structural rules before unrestricted fact matching unfolds unrelated
-    -- real-valued expressions. Such comparisons can exhaust the whole allowance.
     let structuralGoal := comparison?.getD goal
     let directStructural := attempt goal <| withComparisonSearch
       (if comparison?.isSome then .direct else search) (proveStructural structuralGoal depth)
@@ -250,9 +247,8 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
     let mode := if comparison?.isSome then .direct else search
     if let some proof ← withComparisonSearch mode (fromRules goal depth) then
       return some proof
-    for fact in facts do
-      if let some proof ← withComparisonSearch mode (fromFact goal fact depth .default) then
-        return some proof
+    if let some proof ← withComparisonSearch mode (fromPremiseAliases goal facts depth) then
+      return some proof
     let some comparison := comparison? | return none
     proveLinear comparison goal facts depth linear?
 
@@ -341,7 +337,8 @@ private partial def tryFocusedLinearFacts (goal : Expr) (linear : LinearFacts)
   if structural && checkThresholds then
     if let some proof ← tryClosedThreshold goal linear.proofs then return (some proof, linear)
   let relevant ← linear.focusedComparisons goal
-  if relevant.isEmpty || relevant == linear.focusedArithmetic then return (none, linear)
+  let trial := some (goal, relevant)
+  if relevant.isEmpty || trial == linear.focusedArithmetic? then return (none, linear)
   -- An isolated bound on the same term is handled above. Use arithmetic when
   -- a bound constrains the variable terms of an affine endpoint in the goal.
   if structural && relevant.size == 1 then
@@ -360,7 +357,7 @@ private partial def tryFocusedLinearFacts (goal : Expr) (linear : LinearFacts)
   let compare : SearchM (Option Expr × LinearFacts) := do
     unless ← spend do return (none, linear)
     let proof ← attemptLinearArithmetic goal relevant
-    return (proof, { linear with focusedArithmetic := relevant })
+    return (proof, { linear with focusedArithmetic? := trial })
   let some intrinsic := (← read).intrinsic? | return ← compare
   let wasConnected ← intrinsic.connectedArithmetic.get
   intrinsic.connectedArithmetic.set true
@@ -581,35 +578,35 @@ private partial def collectGoalSigns (goal : Expr) (initial : LinearFacts) (dept
 -- Read local comparison proofs and the scopes in which their templates apply.
 private partial def localLinearFacts (goal originalGoal : Expr) (facts : Array Expr) (depth : Nat) :
     SearchM LinearFacts := do
-  let provided ← (← read).indexFacts.mapM fun proof => do inferType proof
-  let mut indexSources := #[originalGoal, goal] ++ provided
   let mut localValues := #[]
   for declaration in ← getLCtx do
     unless declaration.isImplementationDetail ||
         !(← Morew.Elab.Evidence.complete declaration.toExpr) do
-      if ← isProp declaration.type then
-        indexSources := indexSources.push declaration.type
-      else
+      unless ← isProp declaration.type do
         localValues := localValues.push declaration.toExpr
-  let mut linear : LinearFacts := { indexSources, localValues }
+  let mut linear : LinearFacts := { localValues }
   let exactProofs ← IO.mkRef ({} : ExactProofs)
   for fact in facts do
     let type ← inferType fact
     if linear.sourceTypes.contains type then continue
-    let indexSource := linear.indexSources.contains type
     linear := { linear with sourceTypes := linear.sourceTypes.insert type }
     let mut family := #[]
     for template in ← linearTemplates fact (exactProofs? := some exactProofs) do
       if template.arity == 0 then
         if let some proof ← completeLinearFact { proof := template.proof } linear.byType depth then
           linear ← linear.add proof
-          if indexSource then
-            linear := { linear with indexSources := linear.indexSources.push (← inferType proof) }
       else
         family := family.push template
     unless family.isEmpty do
       linear := { linear with families := linear.families.push family }
-  return { linear with exactProofs := ← exactProofs.get }
+  let exactProofs ← exactProofs.get
+  let memberships ← exactProofs.byType.toArray.filterMapM fun (type, _) => do
+    let type ← premiseShape type
+    return if type.isAppOfArity ``Membership.mem 5 then some type.appArg! else none
+  let localComparisons ← linear.proofs.mapM fun proof => do inferType proof
+  return { linear with
+    exactProofs
+    indexSources := #[originalGoal, goal] ++ memberships ++ localComparisons }
 
 -- Specialization uses the local sources before any ranges are added.
 private partial def groundLinearFacts (goal : Expr) (initial : LinearFacts) (depth : Nat) :
@@ -808,17 +805,21 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
 
 private partial def solveArguments (goal : Expr) (fact : ScopedFact)
     (depth : Nat) (transparency : TransparencyMode := .reducible) : SearchM (Option Expr) := do
-  -- A scoped fact's index may occur only in a membership premise, rather than
-  -- its conclusion. Infer such indices from complete facts in the current scope.
+  -- An index omitted from the conclusion can come from membership in a fixed support.
   for argument in fact.pending do
     let argument ← instantiateMVars argument
     if !argument.isMVar then continue
     let type ← instantiateMVars (← inferType argument)
     unless type.hasMVar && (← isProp type) do continue
+    let membership ← premiseShape type
+    unless membership.isAppOfArity ``Membership.mem 5 && !membership.appFn!.hasMVar do
+      continue
     for candidate in (← availableFacts).1 do
       if let some result ← visitFact goal { proof := candidate } .complete fun candidate => do
-          unless ← withTransparency transparency
-              (isDefEq (← inferType candidate.proof) (← inferType argument)) do return none
+          let candidateType ← premiseShape (← inferType candidate.proof)
+          unless candidateType.isAppOfArity ``Membership.mem 5 &&
+              (← withTransparency transparency (isDefEq candidateType membership)) do
+            return none
           argument.mvarId!.assign candidate.proof
           solveArguments goal fact depth transparency then
         return some result
@@ -876,6 +877,25 @@ private partial def fromFact (goal fact : Expr) (depth : Nat)
       unless ← withTransparency transparency (isDefEq (← inferType fact.proof) goal) do
         return none
       solveArguments goal fact depth transparency
+
+-- Match ordinary premise aliases only against a goal with the same proposition head.
+private partial def fromPremiseAliases (goal : Expr) (facts : Array Expr)
+    (depth : Nat) : SearchM (Option Expr) := do
+  let shape ← premiseShape goal
+  let sameHead (type : Expr) :=
+    let head := type.getAppFn
+    match shape.getAppFn with
+    | .const name _ => head.isConstOf name
+    | .fvar id => head.isFVar && head.fvarId! == id
+    | _ => shape.isForall && type.isForall
+  for proof in facts do
+    if let some proof ← visitFact goal { proof } .scoped fun fact => do
+        let type ← inferType fact.proof
+        let premise ← premiseShape type sameHead
+        unless sameHead premise && (← isDefEq premise shape) do return none
+        solveArguments goal fact depth .default then
+      return some proof
+  return none
 
 private partial def rule (goal : Expr) (name : Name) (values : Array Expr)
     (depth : Nat) : SearchM (Option Expr) :=
@@ -1169,7 +1189,7 @@ def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[
             denied.set true
             return false
           let (proof?, state) ← ((proveCore goal 0).run
-            { facts, indexFacts := facts, extra, charge, remaining?, rules, ranges, checkedRanges }).run {}
+            { facts, extra, charge, remaining?, rules, ranges, checkedRanges }).run {}
           let some proof := proof? | return .error <|
             if state.exhausted || (← denied.get) then .steps
             else if state.depthLimited then .depth else .unavailable
