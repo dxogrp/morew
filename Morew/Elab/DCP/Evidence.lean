@@ -37,6 +37,11 @@ private def pointIndependent (expr : Expr) : SearchM Bool := do
   let (dependent, unresolved) ← Expr.inspectLocals expr (some point.fvarId!)
   return !dependent && !unresolved
 
+private def literalComparisonLookup? (target index : Expr) : Option Expr := do
+  guard (target.isAppOfArity ``LE.le 4 || target.isAppOfArity ``LT.lt 4)
+  (target.getAppArgs.extract 2 4).find? fun operand =>
+    operand.isAppOfArity ``Matrix.vecCons 5 && operand.appArg! == index
+
 mutual
 
 private partial def fromRules (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
@@ -451,6 +456,33 @@ private partial def proveLinear (goal originalGoal : Expr) (facts : Array Expr)
   if let some proof := result then return some proof
   linearWithRanges goal initial depth
 
+-- Prove a uniform comparison on the entries without reducing a lookup at each index.
+private partial def proveLiteralComparison (goal body lookup : Expr) (depth : Nat) :
+    SearchM (Option Expr) := do
+  let vector := lookup.appFn!
+  if vector.hasLooseBVars then return none
+  let predicate? ← withLocalDeclD `entry body.getAppArgs[0]! fun entry => do
+    let predicate := body.replace fun term => if term == lookup then some entry else none
+    if predicate.hasLooseBVars then return none
+    return some (← mkLambdaFVars #[entry] predicate)
+  let some predicate := predicate? | return none
+  attempt goal do
+    let context ← read
+    let linear? ← if context.intrinsic?.isSome || context.comparisonSearch != .direct then
+        pure none
+      else some <$> localLinearFacts goal goal (← availableFacts).1 depth
+    proveLiteralEntries predicate vector fun entry => do
+      let premise := predicate.beta #[entry]
+      if let some linear := linear? then
+        let linear := { linear with indexSources := linear.indexSources.push premise }
+        let proof ← withReader (fun context => { context with checkedRanges := none }) <|
+          withIntrinsicBudget linear (pass := .structural) do
+            if let some proof ← attempt premise (proveStructural premise (depth + 1)) then
+              return some proof
+            proveCore premise (depth + 1)
+        if proof.isSome then return proof
+      proveCore premise (depth + 1)
+
 private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
   if goal.isAppOfArity ``LT.lt 4 then
     let args := goal.getAppArgs
@@ -493,18 +525,16 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
     let some right ← proveCore args[1]! (depth + 1) | return none
     return some (← mkAppM ``And.intro #[left, right])
   if let .forallE name type body info := reduced then
-    -- An explicit vector needs distinct proofs for its entries.
-    let literalComparison (target index : Expr) :=
-      (target.isAppOfArity ``LE.le 4 || target.isAppOfArity ``LT.lt 4) &&
-      (target.getAppArgs.extract 2 4).any (fun operand =>
-        operand.isAppOfArity ``Matrix.vecCons 5 && operand.appArg! == index)
+    let lookup? := literalComparisonLookup? body (.bvar 0)
+    if let some lookup := lookup? then
+      if let some proof ← proveLiteralComparison goal body lookup depth then return some proof
     let guardedCoordinate := match body with
       | .forallE _ membership target _ =>
         membership.isAppOfArity ``Membership.mem 5 &&
           membership.getAppArgs[1]!.isAppOfArity ``Finset 1 &&
-          membership.appArg! == .bvar 0 && literalComparison target (.bvar 1)
+          membership.appArg! == .bvar 0 && (literalComparisonLookup? target (.bvar 1)).isSome
       | _ => false
-    let literalCoordinate := guardedCoordinate || literalComparison body (.bvar 0)
+    let literalCoordinate := guardedCoordinate || lookup?.isSome
     let concreteCoordinates : SearchM (Option Expr) := do
       let typeShape ← whnf type
       unless typeShape.isAppOfArity ``Fin 1 do return none
@@ -793,21 +823,25 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
     let b : Q(ℝ) := args[5]!
     let mut names : Array Name := #[]
     if head == some ``HAdd.hAdd && (← canonical value q($a + $b) 2) then
+      names := match sign with
+        | .nonneg => #[``nonnegAdd] | .nonpos => #[``nonposAdd]
+        | .positive => #[``positiveAddLeft, ``positiveAddRight]
+        | .negative => #[``negativeAddLeft, ``negativeAddRight]
+      if names.size == 2 && (← pointIndependent b) && !(← pointIndependent a) then
+        names := names.reverse
       if (← read).intrinsic?.any (·.pass == .structural) then
         let swap := isClosedExpression a
         if swap != isClosedExpression b then
+          -- Use a fixed summand's sign before preparing a shifted comparison.
+          if let some proof ← rule goal names[0]! #[a, b] depth then return some proof
+          names := names.extract 1 names.size
           let openTerm : Q(ℝ) := if swap then b else a
           let offset : Q(ℝ) := if swap then a else b
-          -- Compare the open summand with the negated closed offset.
           if let some proof ← attempt goal do
               let comparison := OrderGoal.ofShiftedSign sign openTerm offset
               let some proof ← proveCore comparison.expr (depth + 1) | return none
               return some (← sign.proveShifted openTerm offset swap proof) then
             return some proof
-      names := match sign with
-        | .nonneg => #[``nonnegAdd] | .nonpos => #[``nonposAdd]
-        | .positive => #[``positiveAddLeft, ``positiveAddRight]
-        | .negative => #[``negativeAddLeft, ``negativeAddRight]
     if head == some ``HSub.hSub && (← canonical value q($a - $b) 2) then
       names := match sign with
         | .nonneg => #[``nonnegSub] | .nonpos => #[``nonposSub]

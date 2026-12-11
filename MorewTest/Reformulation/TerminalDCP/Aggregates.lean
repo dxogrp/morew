@@ -161,6 +161,20 @@ def logarithmicMean (n : ℕ) :=
     subject to
       positive : ∀ i, 0 < x i
 
+def listedResourceUtility :=
+  problem (x : Fin 6 → ℝ)
+    maximize Real.log (Fn.geoMean
+      ![Real.sqrt (x 0 + 1), Real.sqrt (x 1 + 1), Real.sqrt (x 2 + 1),
+        Real.sqrt (x 3 + 1), Real.sqrt (x 4 + 1), Real.sqrt (x 5 + 1)])
+    subject to
+      capacity : ∑ i, x i ≤ 30
+      nonnegative : ∀ i, 0 ≤ x i
+
+reformulation certifiedListedResourceUtility : listedResourceUtility := by dcp
+
+example : certifiedListedResourceUtility.dcpForm.data.toProblem = listedResourceUtility :=
+  certifiedListedResourceUtility.dcpForm.represents
+
 def inverseProduct (n : ℕ) :=
   problem (x : Fin n → ℝ)
     minimize Fn.invProd (fun i => 1 + Real.sqrt (x i))

@@ -40,6 +40,12 @@ run_elab do
 run_elab do
   assertDCPOn (← `(fun x : ℝ => Fn.geoMean ![0, Real.sqrt x]))
     (← `(Set.Ici (0 : ℝ))) (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ))) .concave
+  let logMean ← MorewTest.Affine.elaborate
+    (← `(fun x : ℝ => Real.log (Fn.geoMean ![Real.sqrt x, x + 1])))
+  let closed : DomainContext := {
+    domain := q(Set.Ici (0 : ℝ))
+    convexity := q(convex_Ici (𝕜 := ℝ) (0 : ℝ)) }
+  check logMean closed .concave false (some { maxExpansionDepth := 0 })
   assertDCP (← `(fun x : Fin 0 → ℝ => Fn.geoMean x)) .concave
   assertDCP (← `(fun x : Fin 0 → ℝ => Fn.invProd x)) .convex
 

@@ -444,9 +444,8 @@ def proveNumeric (goal : Expr) : SearchM (Option Expr) := do
       return some proof
   return none
 
--- Visit only the entries present in explicit vector notation, using the
--- shared allowance. Each recursive result proves the predicate at every index.
-private partial def proveLiteralEntries (predicate vector : Expr)
+/-- Prove a predicate on explicit vector entries using the caller's proof search. -/
+partial def proveLiteralEntries (predicate vector : Expr)
     (proveEntry : Expr → SearchM (Option Expr)) : SearchM (Option Expr) := do
   unless ← spend do return none
   if vector.isAppOfArity ``Matrix.vecEmpty 1 then
