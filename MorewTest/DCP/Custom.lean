@@ -406,10 +406,12 @@ run_elab do
 
 -- Summation retains custom child ranges under its index and membership binders.
 run_elab do
-  let family ← MorewTest.Affine.elaborate (←
-    `(fun (n : Nat) (s : Finset (Fin n)) (x : Fin n → ℝ) => (∑ i ∈ s, rise (x i)) ^ 2))
-  lambdaBoundedTelescope family 2 fun _ source => do
-    check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
+  for term in #[
+      ← `(fun (n : Nat) (s : Finset (Fin n)) (x : Fin n → ℝ) => (∑ i ∈ s, rise (x i)) ^ 2),
+      ← `(fun (n : Nat) (s : Finset (Fin n)) (x : Fin n → ℝ) => (1 + ∑ i ∈ s, rise (x i)) ^ 2)] do
+    let family ← MorewTest.Affine.elaborate term
+    lambdaBoundedTelescope family 2 fun _ source => do
+      check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
 
 private def uniformSum {n : Nat} (x : Fin n → ℝ) : ℝ := ∑ i, x i
 

@@ -378,5 +378,43 @@ reformulation certifiedNumericWeightedMean : (weightedMean (1 / 3)) := by dcp
 example : certifiedNumericWeightedMean.dcpForm.data.toProblem = weightedMean (1 / 3) :=
   certifiedNumericWeightedMean.dcpForm.represents
 
+def scaledCoordinateUtility (n : ℕ) (α scale : ℝ) :=
+  problem (x y : Fin n → ℝ)
+    maximize ∑ i, Real.log (Real.rpow (1 + x i) α * (y i / scale) ^ (1 - α))
+    subject to
+      firstLower : 0 ≤ x
+      secondLower : 1 ≤ y
+
+section
+variable (n : ℕ) (α scale : ℝ) (positiveWeight : 0 < α) (weightUpperBound : α < 1)
+  (scalePositive : 0 < scale)
+
+include positiveWeight weightUpperBound scalePositive in
+reformulation certifiedScaledCoordinateUtility : (scaledCoordinateUtility n α scale) := by dcp
+
+example : (certifiedScaledCoordinateUtility.dcpForm n α scale
+      positiveWeight weightUpperBound scalePositive).data.toProblem = scaledCoordinateUtility n α scale :=
+  (certifiedScaledCoordinateUtility.dcpForm n α scale
+    positiveWeight weightUpperBound scalePositive).represents
+
+end
+
+def subsetUtility (n : ℕ) (s : Finset (Fin n)) :=
+  problem (x y : Fin n → ℝ)
+    maximize Real.log (1 + ∑ i ∈ s, x i ^ (1 / 3 : ℝ) * y i ^ (1 - 1 / 3 : ℝ))
+    subject to
+      firstLower : ∀ i ∈ s, 0 ≤ x i
+      secondLower : ∀ i ∈ s, 0 ≤ y i
+
+section
+variable (n : ℕ) (s : Finset (Fin n))
+
+reformulation certifiedSubsetUtility : (subsetUtility n s) := by dcp
+
+example : (certifiedSubsetUtility.dcpForm n s).data.toProblem = subsetUtility n s :=
+  (certifiedSubsetUtility.dcpForm n s).represents
+
+end
+
 end
 end MorewTest.Reformulation.TerminalDCP
