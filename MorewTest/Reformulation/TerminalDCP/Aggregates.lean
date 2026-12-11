@@ -183,7 +183,7 @@ example : certifiedBalancedMean.dcpForm.data.toProblem = balancedMean :=
 
 def balancedInverseProduct :=
   problem (x y : ℝ)
-    minimize (Fn.invProd ![x + 1, 2 * y + 3, 5 - x - y, 3 - x, 3 - y]) ^ 2
+    minimize (Fn.invProd ![1 + Real.sqrt x, 2 + Real.sqrt y, 5 - x - y, 3 - x, 3 - y]) ^ 2
     subject to
       lowerX : 0 ≤ x
       lowerY : 0 ≤ y

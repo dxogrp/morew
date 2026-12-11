@@ -140,12 +140,13 @@ private meta def intervalRangeInclusion? (certified required : Expr) : MetaM (Op
     return none
   let strict := certified.appArg!
   let weak := required.appArg!
-  if strict.isAppOf ``Set.Ioi && weak.isAppOf ``Set.Ici then
-    let a : Q(ℝ) := strict.appArg!
+  -- The certified target may still be a projection from the range evidence.
+  if weak.isAppOf ``Set.Ici then
+    let a : Q(ℝ) := weak.appArg!
     if (← isDefEq strict q(Set.Ioi $a)) && (← isDefEq weak q(Set.Ici $a)) then
       return some q(show Set.Ioi $a ⊆ Set.Ici $a from Set.Ioi_subset_Ici_self)
-  if strict.isAppOf ``Set.Iio && weak.isAppOf ``Set.Iic then
-    let a : Q(ℝ) := strict.appArg!
+  if weak.isAppOf ``Set.Iic then
+    let a : Q(ℝ) := weak.appArg!
     if (← isDefEq strict q(Set.Iio $a)) && (← isDefEq weak q(Set.Iic $a)) then
       return some q(show Set.Iio $a ⊆ Set.Iic $a from Set.Iio_subset_Iic_self)
   return none
