@@ -365,7 +365,8 @@ where
         let mut ranges : OutputRanges := none
         for k in [:n] do
           let i ← mkAppM ``Fin.ofNat #[mkNatLit n, mkNatLit k]
-          let (derivation, childRanges) ← deriveAt ctx i
+          let (derivation, childRanges) ← tryCatchThe Expr.Error (deriveAt ctx i) fun specialized =>
+            throwThe Expr.Error (preferUniformEvidenceFailure error specialized)
           values := values.push derivation
           ranges := ranges.join childRanges
         let familyType ← withLocalDeclD `i index fun i => do
@@ -427,25 +428,39 @@ where
         else if leftIndependent then args[4]! else args[5]!
       let value := if division || !leftIndependent then args[4]! else args[5]!
       let scalar : Q(ℝ) := if division then q($coefficient⁻¹) else coefficient
+      let signGoal (nonnegative : Bool) :=
+        if nonnegative then RealOrder.le q(0) scalar else RealOrder.le scalar q(0)
       let scaled : CheckM (Result × Expr) := do
         let mut failure? : Option Expr.Error := none
+        let mut signLimit? : Option (Expr × Evidence.Failure) := none
         -- Zero has both signs; a failed child check must leave the other rule available.
         for nonnegative in #[true, false] do
+          let goal := signGoal nonnegative
           let signed ← attempt ctx body do
-            let goal := if nonnegative then RealOrder.le q(0) scalar else RealOrder.le scalar q(0)
-            let some sign ← proveEvidence? ctx goal | return none
-            let child ← reify ctx point value (if nonnegative then required else required.neg) depth
-            let result ← mkAppM (if nonnegative then ``Morew.DCP.Derivation.smulNonneg
-              else ``Morew.DCP.Derivation.smulNonpos) #[child.derivation, scalar, sign]
-            return some (child, ← instantiateMVars result)
+            match ← proveEvidence ctx goal with
+            | .error failure => return Except.error failure
+            | .ok sign =>
+              let child ← reify ctx point value (if nonnegative then required else required.neg) depth
+              let result ← mkAppM (if nonnegative then ``Morew.DCP.Derivation.smulNonneg
+                else ``Morew.DCP.Derivation.smulNonpos) #[child.derivation, scalar, sign]
+              return .ok (child, ← instantiateMVars result)
           match signed with
-          | .ok (some result) => return result
-          | .ok none => pure ()
+          | .ok (.ok result) => return result
+          | .ok (.error failure) =>
+            if failure != .unavailable && signLimit?.isNone then signLimit? := some (goal, failure)
           | .error error =>
             if failure?.isNone then failure? := some error
         if let some error := failure? then throwThe Expr.Error error
         let curvature := if required == .constant then Curvature.constant else .affine
-        let child ← reify ctx point value curvature depth
+        let child ← tryCatchThe Expr.Error (reify ctx point value curvature depth) fun error => do
+          unless required == .convex || required == .concave do throwThe Expr.Error error
+          let reason := m!"missing scalar sign evidence for {body}. \
+            Supply evidence of {signGoal true} or {signGoal false}."
+          let reason := match signLimit? with
+            | none => reason
+            | some (goal, failure) =>
+              reason ++ m!"\nDCP analysis {ctx.session.evidenceFailure failure} while proving {goal}."
+          throwThe Expr.Error (preferEvidenceFailure error (← scalarSignFailure body reason))
         let result ← mkAppM (if required == .constant then ``Morew.DCP.Derivation.smulConstant
           else ``Morew.DCP.Derivation.smulAffine) #[child.derivation, scalar]
         pure (child, result)

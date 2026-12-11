@@ -117,6 +117,11 @@ meta def proveEvidence? (ctx : Context) (goal : Expr) : MetaM (Option Expr) :=
 
 private def domainEvidenceTag : Name := `morew.dcp.domainEvidence
 private def constantInputPremiseTag : Name := `morew.dcp.constantInputPremise
+private def scalarSignTag : Name := `morew.dcp.scalarSign
+
+/-- Record a sign obligation from a scaling rule after its unsigned fallback fails. -/
+meta def scalarSignFailure (expression : Expr) (reason : MessageData) : MetaM Expr.Error :=
+  return { expression, reason := .tagged scalarSignTag (← addMessageContext reason) }
 
 /-- Record that a missing premise arose before an incompatible atom's input was
 shown to be constant. -/
@@ -125,15 +130,21 @@ meta def markConstantInputPremise (error : Expr.Error) : Expr.Error :=
     { error with reason := .tagged constantInputPremiseTag error.reason }
   else error
 
-/-- Prefer domain obligations and premises of curvature-compatible atoms across
-recognition alternatives. -/
+private def evidencePriority (error : Expr.Error) : Nat :=
+  if error.reason.hasTag (· == domainEvidenceTag) then 4
+  else if error.reason.hasTag (· == constantInputPremiseTag) then 1
+  else if Match.isMissingPremise error.reason then 3
+  else if error.reason.hasTag (· == scalarSignTag) then 2
+  else 0
+
+/-- Prefer concrete evidence obligations across recognition alternatives. -/
 meta def preferEvidenceFailure (preferred other : Expr.Error) : Expr.Error :=
-  let priority (error : Expr.Error) : Nat :=
-    if error.reason.hasTag (· == domainEvidenceTag) then 3
-    else if error.reason.hasTag (· == constantInputPremiseTag) then 1
-    else if Match.isMissingPremise error.reason then 2
-    else 0
-  if priority other > priority preferred then other else preferred
+  if evidencePriority other > evidencePriority preferred then other else preferred
+
+/-- Preserve a uniform obligation when enumeration reports the same kind of missing evidence. -/
+meta def preferUniformEvidenceFailure (uniform specialized : Expr.Error) : Expr.Error :=
+  let priority := evidencePriority uniform
+  if priority != 0 && priority == evidencePriority specialized then uniform else specialized
 
 private meta def mapsTo (ctx : Context) (source argument target : Expr)
     (ranges : OutputRanges := none) : CheckM Expr := do

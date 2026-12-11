@@ -126,6 +126,30 @@ reformulation missingNegativeSemidefinite : (quadraticMaximum Q) := by dcp
 
 end
 
+section
+variable (s : Finset (Fin 2)) (w : Fin 2 → ℝ)
+variable [DecidablePred (fun i => 0 ≤ w i)]
+
+private def filteredPenalty :=
+  problem (x : Fin 2 → ℝ)
+    minimize (∑ i ∈ s.filter (fun i => 0 ≤ w i), w i * (x i) ^ 2) ^ 2
+
+#guard_error_fragments ["objective", "missing scalar sign evidence", "0 ≤ w i", "dcp using"] in
+assert_dcp_atomic%
+reformulation missingFilteredSign : (filteredPenalty s w) := by dcp
+
+section
+variable (hw : ∀ i ∈ s.filter (fun i => 0 ≤ w i), 0 ≤ w i)
+
+include hw in
+reformulation certifiedFilteredPenalty : (filteredPenalty s w) := by dcp
+
+example : (certifiedFilteredPenalty.dcpForm s w hw).data.toProblem = filteredPenalty s w :=
+  (certifiedFilteredPenalty.dcpForm s w hw).represents
+
+end
+end
+
 private def nonnegativeDenominator :=
   problem (x y : ℝ)
     minimize x ^ 2 / y
