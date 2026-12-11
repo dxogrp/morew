@@ -11,7 +11,7 @@ public import Mathlib.Basic.ENNReal.Inv
 public import Mathlib.Tactic.NormNum
 public import Lean.Meta.Check
 
-/-! Parameter and sign evidence from independent hypotheses, conjunction projections,
+/-! Parameter and sign evidence from independent hypotheses, conjunction and `Fact` projections,
 one finite-index specialization, and bounded numeral/rational evaluation.
 Natural bounds include zero and reflexive inequalities. Transport real exponents
 through `ofReal`; exclude decision-dependent premises. -/
@@ -45,10 +45,17 @@ private meta partial def projection? (proof goal : Expr) (index? : Option Expr) 
     MetaM (Option Expr) := do
   let type ← Expr.reduceStructure (← inferType proof)
   if ← isDefEq type goal then return some proof
+  let type ← if type.isAppOfArity ``Membership.mem 5 &&
+      #[``Set.Icc, ``Set.Ico, ``Set.Ioc, ``Set.Ioo].any
+        (type.getAppArgs[3]!.isAppOf ·) then
+    whnf type
+  else pure type
   if type.isAppOfArity ``And 2 then
     if let some result ← projection? (← mkAppM ``And.left #[proof]) goal index? then
       return some result
     return ← projection? (← mkAppM ``And.right #[proof]) goal index?
+  if type.isAppOfArity ``Fact 1 then
+    return ← projection? (← mkAppOptM ``Fact.out #[none, some proof]) goal index?
   if let some index := index? then
     if let .forallE _ domain _ _ := type then
       if ← isDefEq domain (← inferType index) then
