@@ -33,9 +33,12 @@ public import Morew.DCP.Atom
 public import Morew.DCP.Atoms
 public import Morew.DCP.Atoms.Basic
 public import Morew.DCP.Atoms.Exponential
+public import Morew.DCP.Atoms.GeometricMean
 public import Morew.DCP.Atoms.Huber
+public import Morew.DCP.Atoms.Norm
 public import Morew.DCP.Atoms.Power
 public import Morew.DCP.Atoms.Quadratic
+public import Morew.DCP.Atoms.Risk
 public import Morew.DCP.Basic
 public import Morew.DCP.Composition
 public import Morew.DCP.Curvature

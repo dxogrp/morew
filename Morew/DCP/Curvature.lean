@@ -154,6 +154,31 @@ theorem sum {ι : Type v} {f : ι → X → ℝ} (curvature : Curvature) (s : Fi
         (hf i (Finset.mem_insert_self i s)).add
           (ih (fun j hj => hf j (Finset.mem_insert_of_mem hj)))
 
+/-- A finite nonempty supremum of convex functions is convex. -/
+theorem sup' {ι : Type v} {f : ι → X → ℝ} (s : Finset ι) (hs : s.Nonempty)
+    (hDomain : Convex ℝ domain) (hf : ∀ i ∈ s, Curvature.convex.Holds domain (f i)) :
+    Curvature.convex.Holds domain (fun x => s.sup' hs (fun i => f i x)) := by
+  refine ⟨hDomain, ?_⟩
+  intro x hx y hy a b ha hb hab
+  apply Finset.sup'_le
+  intro i hi
+  exact ((hf i hi).2 hx hy ha hb hab).trans <| add_le_add
+    (smul_le_smul_of_nonneg_left (Finset.le_sup' (fun j => f j x) hi) ha)
+    (smul_le_smul_of_nonneg_left (Finset.le_sup' (fun j => f j y) hi) hb)
+
+/-- A finite nonempty infimum of concave functions is concave. -/
+theorem inf' {ι : Type v} {f : ι → X → ℝ} (s : Finset ι) (hs : s.Nonempty)
+    (hDomain : Convex ℝ domain) (hf : ∀ i ∈ s, Curvature.concave.Holds domain (f i)) :
+    Curvature.concave.Holds domain (fun x => s.inf' hs (fun i => f i x)) := by
+  refine ⟨hDomain, ?_⟩
+  intro x hx y hy a b ha hb hab
+  apply Finset.le_inf'
+  intro i hi
+  exact (add_le_add
+    (smul_le_smul_of_nonneg_left (Finset.inf'_le (fun j => f j x) hi) ha)
+    (smul_le_smul_of_nonneg_left (Finset.inf'_le (fun j => f j y) hi) hb)).trans
+      ((hf i hi).2 hx hy ha hb hab)
+
 /-- Curvature restricts to any smaller certified convex domain. -/
 theorem restrict (hf : curvature.Holds domain f) (inclusion : smaller ⊆ domain)
     (hSmaller : Convex ℝ smaller) : curvature.Holds smaller f := by
