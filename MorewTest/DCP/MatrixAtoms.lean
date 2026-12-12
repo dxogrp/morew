@@ -35,9 +35,14 @@ run_elab do
   assertRejected (← `(fun A : SymmMatrix 2 =>
     Fn.lambdaMax (Matrix.fromBlocksFin A.toMatrix 1 0 A.toMatrix))) .convex
   assertRejected (← `(fun A : SymmMatrix 0 => Fn.lambdaMax A.toMatrix)) .convex
+  assertRejected (← `(fun (n : ℕ) (A : SymmMatrix n) => Fn.lambdaMin A.toMatrix)) .concave 1
   assertRejected (← `(fun A : Matrix (Fin 2) (Fin 2) ℝ => Fn.lambdaMin A)) .concave
-  onWithoutExpansion (← `(fun P : Matrix (Fin 2) (Fin 2) ℝ => Real.log P.det))
-    (← `({P : Matrix (Fin 2) (Fin 2) ℝ | P.PosDef})) (← `(convex_posDef (n := 2))) .concave
+  for term in #[← `(fun P : Matrix (Fin 2) (Fin 2) ℝ => Fn.logDet P),
+      ← `(fun P : Matrix (Fin 2) (Fin 2) ℝ => Real.log P.det)] do
+    onWithoutExpansion term (← `({P : Matrix (Fin 2) (Fin 2) ℝ | P.PosDef}))
+      (← `(convex_posDef (n := 2))) .concave
+    onWithoutExpansion term (← `({P : Matrix (Fin 2) (Fin 2) ℝ | P.PosSemidef}))
+      (← `(convex_posSemidef (n := 2))) .concave false
   onWithoutExpansion (← `(fun P : Matrix (Fin 0) (Fin 0) ℝ => Fn.logDet P))
     (← `({P : Matrix (Fin 0) (Fin 0) ℝ | P.PosDef})) (← `(convex_posDef (n := 0))) .concave false
 
@@ -49,6 +54,15 @@ run_elab do
     (x : Fin 2 → ℝ) => Fn.matFrac x P)) .convex 2
   assertDCP (← `(fun (P : Matrix (Fin 2) (Fin 2) ℝ) (_ : (P⁻¹).PosSemidef)
     (x : Fin 2 → ℝ) => x ⬝ᵥ (P⁻¹ *ᵥ x))) .convex 2
+  for term in #[
+      ← `(fun p : (Fin 2 → ℝ) × Matrix (Fin 2) (Fin 2) ℝ => Fn.matFrac p.1 p.2),
+      ← `(fun p : (Fin 2 → ℝ) × Matrix (Fin 2) (Fin 2) ℝ => p.1 ⬝ᵥ (p.2⁻¹ *ᵥ p.1))] do
+    onWithoutExpansion term (← `({p : (Fin 2 → ℝ) × Matrix (Fin 2) (Fin 2) ℝ | p.2.PosDef}))
+      (← `(convex_posDef.linear_preimage (LinearMap.snd ℝ (Fin 2 → ℝ)
+        (Matrix (Fin 2) (Fin 2) ℝ)))) .convex
+    onWithoutExpansion term (← `({p : (Fin 2 → ℝ) × Matrix (Fin 2) (Fin 2) ℝ | p.2.PosSemidef}))
+      (← `(convex_posSemidef.linear_preimage (LinearMap.snd ℝ (Fin 2 → ℝ)
+        (Matrix (Fin 2) (Fin 2) ℝ)))) .convex false
   onWithoutExpansion (← `(fun p : (Fin 0 → ℝ) × Matrix (Fin 0) (Fin 0) ℝ =>
     p.1 ⬝ᵥ (p.2⁻¹ *ᵥ p.1)))
     (← `({p : (Fin 0 → ℝ) × Matrix (Fin 0) (Fin 0) ℝ | p.2.PosDef}))

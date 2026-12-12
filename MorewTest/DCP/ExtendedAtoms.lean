@@ -103,6 +103,25 @@ run_elab do
     let source ← MorewTest.Affine.elaborate term
     check source { domain, convexity } .convex false config
 
+-- A zero numerator is allowed, but a zero denominator is excluded.
+run_elab do
+  let hx := q((convex_Ici (𝕜 := ℝ) (0 : ℝ)).linear_preimage (LinearMap.fst ℝ ℝ ℝ))
+  let hy := q((convex_Ioi (𝕜 := ℝ) (0 : ℝ)).linear_preimage (LinearMap.snd ℝ ℝ ℝ))
+  let hyWeak := q((convex_Ici (𝕜 := ℝ) (0 : ℝ)).linear_preimage (LinearMap.snd ℝ ℝ ℝ))
+  let config := some { maxExpansionDepth := 0 }
+  for source in #[
+      q(fun p : ℝ × ℝ => Fn.relEntr p.1 p.2),
+      q(fun p : ℝ × ℝ => p.1 * Real.log (p.1 / p.2)),
+      q(fun p : ℝ × ℝ => Fn.klDiv p.1 p.2),
+      q(fun p : ℝ × ℝ => p.1 * Real.log (p.1 / p.2) - p.1 + p.2)] do
+    check source {
+      domain := q({p : ℝ × ℝ | 0 ≤ p.1} ∩ {p | 0 < p.2})
+      convexity := q(Convex.inter $hx $hy) } .convex true config
+    check source { domain := q({p : ℝ × ℝ | 0 < p.2}), convexity := q($hy) } .convex false config
+    check source {
+      domain := q({p : ℝ × ℝ | 0 ≤ p.1} ∩ {p | 0 ≤ p.2})
+      convexity := q(Convex.inter $hx $hyWeak) } .convex false config
+
 -- The entropy domain uses the index proof when a vector tail has symbolic length.
 run_elab do
   withLocalDeclDQ `n q(ℕ) fun n => do
@@ -168,28 +187,79 @@ run_elab do
   checkNative (← `(fun x : ℝ => x ^ (1 : ℝ))) .affine
   checkNative (← `(fun (p : ℝ) (_hp : p = 1) (x : ℝ) => Real.rpow (Real.exp x) p)) .convex 2
   checkNative (← `(fun (x : ℝ × ℝ) => Real.rpow x.1 x.2)) .convex 0 false
+  withoutExpansion (← `(fun x : ℝ => Real.rpow x (1 / 2))) .concave false
+  withoutExpansion (← `(fun x : ℝ => x ^ (3 / 2 : ℝ))) .convex false
 
 run_elab do
   let domain := { domain := q(Set.Ici (0 : ℝ)), convexity := q(convex_Ici (𝕜 := ℝ) (0 : ℝ)) }
   let config := some { maxExpansionDepth := 0 }
   for (term, curvature) in #[
       (← `(fun x : ℝ => Real.rpow x (3 / 2)), Curvature.convex),
+      (← `(fun x : ℝ => x ^ (3 / 2 : ℝ)), .convex),
+      (← `(fun x : ℝ => Real.rpow x (1 / 2)), .concave),
       (← `(fun x : ℝ => x ^ (1 / 2 : ℝ)), .concave),
       (← `(fun x : ℝ => Real.rpow (1 + Real.sqrt x) (-2)), .convex),
+      (← `(fun x : ℝ => (1 + Real.sqrt x) ^ (-2 : ℝ)), .convex),
       (← `(fun x : ℝ => (1 + Real.sqrt x)⁻¹), .convex),
       (← `(fun x : ℝ => 1 / (-(1 + Real.sqrt x))), .concave),
-      (← `(fun x : ℝ => Real.sqrt (x ^ (1 / 3 : ℝ) * x ^ (1 - 1 / 3 : ℝ))), .concave),
-      (← `(fun x : ℝ => Real.rpow x (1 / 3) * Real.rpow x (1 - 1 / 3)), .concave),
-      (← `(fun x : ℝ => x ^ (1 / 3 : ℝ) * Real.rpow x (1 - 1 / 3)), .concave)] do
+      (← `(fun x : ℝ => (-Real.exp x) ^ 2 / (1 + Real.sqrt x)), .convex),
+      (← `(fun x : ℝ => Real.sqrt (x ^ (1 / 3 : ℝ) * x ^ (1 - 1 / 3 : ℝ))), .concave)] do
     check (← MorewTest.Affine.elaborate term) domain curvature true config
   for (term, curvature) in #[
       (← `(fun x : ℝ => x ^ (-2 : ℝ)), Curvature.convex),
       (← `(fun x : ℝ => (Real.sqrt x)⁻¹), .convex),
+      (← `(fun x : ℝ => (x ^ 2 - 1) ^ 2 / (1 + Real.sqrt x)), .convex),
       (← `(fun x : ℝ => x ^ (1 / 2 : ℝ) * x ^ (1 / 3 : ℝ)), .concave),
       (← `(fun x : ℝ =>
         letI : HPow ℝ ℝ ℝ := ⟨fun a _ => Real.sin a⟩
         x ^ (3 / 2 : ℝ)), .convex)] do
     check (← MorewTest.Affine.elaborate term) domain curvature false config
+
+-- Both reciprocal spellings require the strict half-line for the requested curvature.
+run_elab do
+  let config := some { maxExpansionDepth := 0 }
+  for source in #[q(fun x : ℝ => x⁻¹), q(fun x : ℝ => 1 / x)] do
+    check source { domain := q(Set.Ioi (0 : ℝ)), convexity := q(convex_Ioi (𝕜 := ℝ) (0 : ℝ)) }
+      .convex true config
+    check source { domain := q(Set.Ici (0 : ℝ)), convexity := q(convex_Ici (𝕜 := ℝ) (0 : ℝ)) }
+      .convex false config
+    check source { domain := q(Set.Iio (0 : ℝ)), convexity := q(convex_Iio (𝕜 := ℝ) (0 : ℝ)) }
+      .concave true config
+    check source { domain := q(Set.Iic (0 : ℝ)), convexity := q(convex_Iic (𝕜 := ℝ) (0 : ℝ)) }
+      .concave false config
+
+-- Either factor may use power notation. The two bases vary independently.
+run_elab do
+  let hx := q((convex_Ici (𝕜 := ℝ) (0 : ℝ)).linear_preimage (LinearMap.fst ℝ ℝ ℝ))
+  let hy := q((convex_Ici (𝕜 := ℝ) (0 : ℝ)).linear_preimage (LinearMap.snd ℝ ℝ ℝ))
+  let config := some { maxExpansionDepth := 0 }
+  for source in #[
+      q(fun p : ℝ × ℝ => Real.rpow p.1 (1 / 3) * Real.rpow p.2 (1 - 1 / 3)),
+      q(fun p : ℝ × ℝ => p.1 ^ (1 / 3 : ℝ) * Real.rpow p.2 (1 - 1 / 3)),
+      q(fun p : ℝ × ℝ => Real.rpow p.1 (1 / 3) * p.2 ^ (1 - 1 / 3 : ℝ)),
+      q(fun p : ℝ × ℝ => p.1 ^ (1 / 3 : ℝ) * p.2 ^ (1 - 1 / 3 : ℝ))] do
+    check source {
+      domain := q({p : ℝ × ℝ | 0 ≤ p.1} ∩ {p | 0 ≤ p.2})
+      convexity := q(Convex.inter $hx $hy) } .concave true config
+    check source { domain := q({p : ℝ × ℝ | 0 ≤ p.1}), convexity := q($hx) } .concave false config
+    check source { domain := q({p : ℝ × ℝ | 0 ≤ p.2}), convexity := q($hy) } .concave false config
+
+-- All vector perspectives require a positive denominator, even at dimension zero.
+run_elab do
+  for n in #[q(0 : ℕ), q(2 : ℕ)] do
+    let scale := q(LinearMap.snd ℝ (Fin $n → ℝ) ℝ)
+    let config := some { maxExpansionDepth := 0 }
+    for source in #[
+        q(fun p : (Fin $n → ℝ) × ℝ => (∑ i, p.1 i ^ 2) / p.2),
+        q(fun p : (Fin $n → ℝ) × ℝ => (p.1 ⬝ᵥ p.1) / p.2),
+        q(fun p : (Fin $n → ℝ) × ℝ => Fn.norm2 p.1 ^ 2 / p.2),
+        q(fun p : (Fin $n → ℝ) × ℝ => ‖WithLp.toLp 2 p.1‖ ^ 2 / p.2)] do
+      check source {
+        domain := q({p : (Fin $n → ℝ) × ℝ | 0 < p.2})
+        convexity := q((convex_Ioi (𝕜 := ℝ) (0 : ℝ)).linear_preimage $scale) } .convex true config
+      check source {
+        domain := q({p : (Fin $n → ℝ) × ℝ | 0 ≤ p.2})
+        convexity := q((convex_Ici (𝕜 := ℝ) (0 : ℝ)).linear_preimage $scale) } .convex false config
 
 -- Norm spellings compose at symbolic dimension with a positive concave denominator.
 run_elab do
