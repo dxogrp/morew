@@ -123,6 +123,7 @@ private def constantInputPremiseTag : Name := `morew.dcp.constantInputPremise
 private def scalarSignTag : Name := `morew.dcp.scalarSign
 private def curvatureTag : Name := `morew.dcp.curvature
 private def operandTag : Name := `morew.dcp.operand
+private def argumentTag : Name := `morew.dcp.argument
 
 private def curvatureName : Curvature → String
   | .constant => "constant"
@@ -139,6 +140,22 @@ meta def rejectCurvature (body : Expr) (required actual : Curvature) : CheckM α
 meta def markOperandFailure (body : Expr) (error : Expr.Error) : Expr.Error :=
   if error.expression == body then error else
     { error with reason := .tagged operandTag error.reason }
+
+/-- Record how many arguments this composition checked before failing. -/
+meta def argumentFailure (checked : Nat) (error : Expr.Error) : Expr.Error :=
+  if checked == 0 then error else
+    { error with reason := .tagged (.num argumentTag checked) error.reason }
+
+private def checkedArguments (error : Expr.Error) : Nat :=
+  match error.reason with
+  | .tagged (.num tag n) _ => if tag == argumentTag then n else 0
+  | _ => 0
+
+/-- Argument positions only compare alternatives for the same application. -/
+meta def clearArgumentFailure (error : Expr.Error) : Expr.Error :=
+  match error.reason with
+  | .tagged (.num tag _) reason => if tag == argumentTag then { error with reason } else error
+  | _ => error
 
 /-- Record a sign obligation from a scaling rule after its unsigned fallback fails. -/
 meta def scalarSignFailure (expression : Expr) (reason : MessageData) : MetaM Expr.Error :=
@@ -171,7 +188,14 @@ meta def preferEvidenceFailure (preferred other : Expr.Error) : Expr.Error :=
   else if preferred.expression == other.expression &&
       other.reason.hasTag (· == curvatureTag) && Match.isMissingPremise preferred.reason then
     other
-  else if evidencePriority other > evidencePriority preferred then other else preferred
+  else
+    let a := evidencePriority preferred
+    let b := evidencePriority other
+    -- Among structural failures, prefer the rule that certified more inputs.
+    -- Concrete evidence obligations still take precedence.
+    if a ≤ 2 && b ≤ 2 && checkedArguments preferred != checkedArguments other then
+      if checkedArguments other > checkedArguments preferred then other else preferred
+    else if b > a then other else preferred
 
 /-- Preserve a uniform obligation when enumeration reports the same kind of missing evidence. -/
 meta def preferUniformEvidenceFailure (uniform specialized : Expr.Error) : Expr.Error :=

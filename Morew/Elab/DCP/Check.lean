@@ -40,7 +40,8 @@ private meta partial def reify (ctx : Check.Context) (point original : Expr) (re
     (depth : Nat := 0) (selection? : Option AtomSelection := none) : CheckM Result := do
   tick ctx original
   ctx.memoize original required selection? <|
-    analyze ctx point original required depth selection?
+    tryCatchThe Expr.Error (analyze ctx point original required depth selection?) fun error =>
+      throwThe Expr.Error (clearArgumentFailure error)
 where
   analyze (ctx : Check.Context) (point original : Expr) (required : Curvature)
       (depth : Nat) (selection? : Option AtomSelection) : CheckM Result := do
@@ -315,7 +316,9 @@ where
           let .ok certificate ← liftM (m := MetaM) (affine ctx firstSource (.expanding depth))
             | reject first "the first argument is not affine"
           pure certificate
-      let second ← reify ctx point (← mkProjection app.argument `snd) .concave depth
+      let second ← tryCatchThe Expr.Error
+          (reify ctx point (← mkProjection app.argument `snd) .concave depth) fun error =>
+        throwThe Expr.Error (argumentFailure 1 error)
       let range ← domainProof second.ranges
       let result ← mkAppM ``Morew.DCP.Derivation.compCertifiedProdAntitone
         #[app.atom, first, second.derivation, range, monoProof]
@@ -384,7 +387,7 @@ where
         for k in [:n] do
           let i ← mkAppM ``Fin.ofNat #[mkNatLit n, mkNatLit k]
           let (derivation, childRanges) ← tryCatchThe Expr.Error (deriveAt ctx i) fun specialized =>
-            throwThe Expr.Error (preferUniformEvidenceFailure error specialized)
+            throwThe Expr.Error (argumentFailure k (preferUniformEvidenceFailure error specialized))
           values := values.push derivation
           ranges := ranges.join childRanges
         let familyType ← withLocalDeclD `i index fun i => do
