@@ -289,7 +289,7 @@ Its linear epigraph representation requires $`k\leq n`.
 
 The sets $`\mathbf{S}^n`, $`\mathbf{S}_+^n`, and $`\mathbf{S}_{++}^n` contain
 the symmetric, positive semidefinite, and positive definite $`n\times n`
-matrices, respectively, with $`n>0`. The order $`A\preceq B` means
+matrices, respectively. The order $`A\preceq B` means
 $`B-A\in\mathbf{S}_+^n`.
 
 :::table (tag := "functions-matrix") +header
@@ -302,13 +302,13 @@ $`B-A\in\mathbf{S}_+^n`.
 *
   * [`Fn.lambdaMax A`](api/Morew/Fn/Matrix.html#Morew.Fn.lambdaMax)
   * $`\lambda_{\max}(A)`
-  * $`A\in\mathbf{S}^n`
+  * $`A\in\mathbf{S}^n`, $`n>0`
   * {functionSymbol convex}[]
   * {functionSymbol increasing}[] under $`\preceq`
 *
   * [`Fn.lambdaMin A`](api/Morew/Fn/Matrix.html#Morew.Fn.lambdaMin)
   * $`\lambda_{\min}(A)`
-  * $`A\in\mathbf{S}^n`
+  * $`A\in\mathbf{S}^n`, $`n>0`
   * {functionSymbol concave}[]
   * {functionSymbol increasing}[] under $`\preceq`
 *
@@ -338,19 +338,30 @@ $`B-A\in\mathbf{S}_+^n`.
 *
   * [`Fn.logDet P`](api/Morew/Fn/Matrix.html#Morew.Fn.logDet)
   * $`\log\det P`
-  * $`P\in\mathbf{S}_{++}^n`
+  * $`P\in\mathbf{S}_{++}^n`, $`n>0`
   * {functionSymbol concave}[]
   * {functionSymbol increasing}[] under $`\preceq`
 :::
 
-For the matrix norm, use `open scoped Matrix.Norms.L2Operator`.
+For the spectral norm, use `open scoped Matrix.Norms.L2Operator`.
 The numbers $`\sigma_i(A)` are the singular values of $`A`.
-`Fn.logDet P` may also be written `Real.log P.det`.
+Both norms are zero when either dimension is zero.
 `Fn.quadForm x Q` is defined for every real square `Q` and is zero on empty vectors.
 
-The constraints `P.PosSemidef` and `P.PosDef` express membership in
-$`\mathbf{S}_+^n` and $`\mathbf{S}_{++}^n`. Both sets are convex; see the
-[matrix constraint API](api/Morew/Conic/PSD.html).
+The matrix fraction is jointly convex in $`x` and $`P`. It can also be written
+`x ⬝ᵥ (P⁻¹ *ᵥ x)`. Both `Fn.logDet P` and `Real.log P.det` require
+`P.PosDef` for the concavity rule. A positive determinant alone is insufficient.
+
+The `dcp` step accepts affine matrix arguments such as $`A_0 + \sum_i x_i A_i`.
+It can prove symmetry from the symmetry of the coefficient matrices, from
+`SymmMatrix.toMatrix`, or from an expression such as $`A + A^T`.
+
+The [matrix constraints](api/Morew/Conic/PSD.html) `P.IsSymm`, `P.PosSemidef`,
+and `P.PosDef` express membership in the convex sets $`\mathbf{S}^n`,
+$`\mathbf{S}_+^n`, and $`\mathbf{S}_{++}^n`, respectively. The checker uses
+$`\mathbf{S}_{++}^n \subseteq \mathbf{S}_+^n \subseteq \mathbf{S}^n`.
+A bound `(P - ε • 1).PosSemidef` with fixed $`\varepsilon>0` also proves
+positive definiteness.
 
 # Other smooth functions
 
