@@ -139,6 +139,7 @@ where
           match ← attempt ctx body (arithmetic phaseCtx point body required depth) with
           | .ok result => return result
           | .error error =>
+            let error := markOperandFailure body error
             phaseFailure? := some (preferEvidenceFailure (phaseFailure?.getD error) error)
           retryNative := (← ctx.constantMarker) != marker
         pending := deferred
@@ -194,8 +195,9 @@ where
     unless (← weakening? app.curvature required).isSome do
       unless ctx.allowConstantInputs do
         ctx.deferConstantInputs
-        reject body "the selected atom has incompatible curvature"
-      return ← composeArguments (constantInputs := true)
+        rejectCurvature body required app.curvature
+      return ← tryCatchThe Expr.Error (composeArguments (constantInputs := true)) fun error =>
+        retainEvidenceFailure (some error) (rejectCurvature body required app.curvature)
     -- PSD-order comparisons on matrix atoms do not authorize nonlinear composition.
     let matrixInput := app.inputType.isAppOf ``Matrix ||
       (app.inputType.isAppOfArity ``Prod 2 && app.inputType.appArg!.isAppOf ``Matrix)
@@ -505,7 +507,6 @@ where
     if (head == some ``Finset.sup' || head == some ``Finset.inf') && args.size == 6 then
       let sup := head == some ``Finset.sup'
       let curvature := if sup then Curvature.convex else .concave
-      unless curvature == required do reject body "the finite extremum has incompatible curvature"
       let set := args[3]!
       let nonempty := args[4]!
       let terms := args[5]!
@@ -513,6 +514,7 @@ where
         #[some (mkConst ``Real), some args[1]!, none, some set, some nonempty, some terms]
       unless (← Expr.operationPrefixMismatch? body expected 3).isNone do
         reject body "unsupported finite extremum instance"
+      unless curvature == required do rejectCurvature body required curvature
       if ← Expr.depends point nonempty then
         reject nonempty "the finite extremum nonemptiness proof depends on a decision"
       let (family, ranges) ← supportFamily ctx point args[1]! set terms curvature depth
