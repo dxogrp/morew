@@ -37,7 +37,8 @@ private meta def retainEvidenceFailure (earlier? : Option Expr.Error)
     throwThe Expr.Error (preferEvidenceFailure error (earlier?.getD error))
 
 private meta partial def reify (ctx : Check.Context) (point original : Expr) (required : Curvature)
-    (depth : Nat := 0) (selection? : Option AtomSelection := none) : CheckM Result := do
+    (depth : Nat := 0) (selection? : Option AtomSelection := none)
+    (expandAfterMatch : Bool := true) : CheckM Result := do
   tick ctx original
   ctx.memoize original required selection? <|
     tryCatchThe Expr.Error (analyze ctx point original required depth selection?) fun error =>
@@ -105,6 +106,7 @@ where
         (cacheReductions := true)
       let mut pending : Array DeferredAtom := candidates.map fun entry => { entry }
       let mut retryNative := true
+      let mut matchedAtom := false
       for allowConstantInputs in phases do
         if pending.isEmpty && !retryNative then break
         let phaseCtx := ctx.withConstantInputs allowConstantInputs
@@ -122,6 +124,7 @@ where
               retainEvidenceFailure failure? <| retainEvidenceFailure phaseFailure? <|
                 tick ctx body .atom
               matchAtom ctx point body (.declaration entry.declaration)
+          if matched.isOk then matchedAtom := true
           let marker ← ctx.constantMarker
           let candidate ← match matched with
             | .error error => pure (.error
@@ -147,6 +150,8 @@ where
         pending := deferred
         if let some error := phaseFailure? then
           failure? := some (preferEvidenceFailure error (failure?.getD error))
+      if matchedAtom && !expandAfterMatch then
+        if let some error := failure? then throwThe Expr.Error error
       let expanded ← retainEvidenceFailure failure? (expand none)
       if let some result := expanded then return result
       -- Nested helpers in native affine operations become available only after ordinary DCP rules.
@@ -327,15 +332,10 @@ where
               | some ``Morew.DCP.Atoms.dotProductSelfDiv =>
                 pure ``Morew.DCP.Derivation.compDotProductSelfDiv
               | _ => reject first "the first argument is not affine"
-            -- Avoid unfolding the generated norm into equivalent native spellings
-            -- after a failed coordinate. Respect scoped changes to its registrations.
+            -- Try all scoped rules, but do not unfold the generated norm into
+            -- equivalent spellings after a matched rule failed to compose.
             let normSource ← mkAppM ``Morew.Fn.norm2 #[first]
-            let candidates ← Registry.candidates normSource
-            let selection? : Option AtomSelection :=
-              if candidates == #[``Morew.DCP.Atoms.norm2] then
-                some (.declaration ``Morew.DCP.Atoms.norm2)
-              else none
-            let norm ← reify ctx point normSource .convex depth selection?
+            let norm ← reify ctx point normSource .convex depth (expandAfterMatch := false)
             let second ← deriveDenominator
             let ranges := norm.ranges.join second.ranges
             let range ← domainProof ranges
