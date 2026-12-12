@@ -33,4 +33,11 @@ namespace MorewTest.Imports.DCPSemantic
 noncomputable example : Morew.DCP.Derivation (Set.univ : Set ℝ) .convex Real.exp :=
   .atom Morew.DCP.Atoms.exp
 
+example {n : ℕ} (hn : 0 < n) :
+    ConcaveOn ℝ {P : Matrix (Fin n) (Fin n) ℝ | P.PosDef} Morew.Fn.logDet :=
+  (Morew.DCP.Atoms.logDet hn).sound
+
+example {m n : ℕ} : ConvexOn ℝ Set.univ (Morew.Fn.normNuc (m := m) (n := n)) :=
+  Morew.DCP.Atoms.normNuc.sound
+
 end MorewTest.Imports.DCPSemantic

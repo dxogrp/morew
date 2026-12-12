@@ -78,6 +78,7 @@ public import MorewTest.DCP.Evidence.Transactions
 public import MorewTest.DCP.Expressions
 public import MorewTest.DCP.ExtendedAtoms
 public import MorewTest.DCP.Form
+public import MorewTest.DCP.MatrixAtoms
 public import MorewTest.DCP.Registry
 public import MorewTest.DCP.Registry.Source
 public import MorewTest.DCP.RiskAtoms
@@ -335,6 +336,7 @@ public import MorewTest.Reformulation.TerminalDCP.Aggregates
 public import MorewTest.Reformulation.TerminalDCP.Basic
 public import MorewTest.Reformulation.TerminalDCP.Composition
 public import MorewTest.Reformulation.TerminalDCP.Domains
+public import MorewTest.Reformulation.TerminalDCP.Matrix
 public import MorewTest.Reformulation.TerminalDCPFailures
 public import MorewTest.Reformulation.TerminalDCPImported
 public import MorewTest.Reformulation.TerminalEvidence

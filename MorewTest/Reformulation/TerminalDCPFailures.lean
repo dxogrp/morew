@@ -150,6 +150,40 @@ example : (certifiedFilteredPenalty.dcpForm s w hw).data.toProblem = filteredPen
 end
 end
 
+private def semidefiniteLogDet :=
+  problem (P : Matrix (Fin 2) (Fin 2) ℝ)
+    maximize Real.log P.det
+    subject to
+      weak : P.PosSemidef
+
+#guard_error_fragments ["objective", "PosDef", "dcp using"] in
+assert_dcp_atomic%
+reformulation missingPositiveDefinite : semidefiniteLogDet := by dcp
+
+private def unguardedEigenvalue :=
+  problem (P : Matrix (Fin 2) (Fin 2) ℝ) minimize Fn.lambdaMax P
+
+#guard_error_fragments ["objective", "IsSymm"] in
+assert_dcp_atomic%
+reformulation missingSymmetry : unguardedEigenvalue := by dcp
+
+private def nonlinearMatrix :=
+  problem (P : Matrix (Fin 2) (Fin 2) ℝ) minimize Fn.normNuc (P.transpose * P)
+
+#guard_error_fragments ["objective", "matrix composition", "affine"] in
+assert_dcp_atomic%
+reformulation nonlinearArgument : nonlinearMatrix := by dcp
+
+private def nonlinearMatrixGuard :=
+  problem (P : Matrix (Fin 2) (Fin 2) ℝ)
+    minimize P.trace
+    subject to
+      gram : (P.transpose * P).PosSemidef
+
+#guard_error_fragments ["constraint `gram`", "affine", "dcp at gram using"] in
+assert_dcp_atomic%
+reformulation nonlinearGuard : nonlinearMatrixGuard := by dcp
+
 private def nonnegativeDenominator :=
   problem (x y : ℝ)
     minimize x ^ 2 / y

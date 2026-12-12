@@ -1,0 +1,67 @@
+/-
+Copyright 2026 Hao Zhu
+SPDX-License-Identifier: Apache-2.0
+-/
+
+module
+
+import Morew.DCP
+import MorewTest.DCP.CheckSupport
+import Mathlib.Analysis.Matrix.Normed
+
+/-! Exact matrix atom domains, dimension assumptions and source instances. -/
+
+namespace MorewTest.DCP.MatrixAtoms
+
+open Matrix Morew Morew.DCP MorewTest.DCP.Check
+
+-- Spectral comparisons are valid on symmetric matrices with nonempty spectrum.
+run_elab do
+  assertDCP (← `(fun (n : ℕ) [NeZero n] (A : SymmMatrix n) =>
+    Fn.lambdaMax A.toMatrix)) .convex 2
+  assertDCP (← `(fun (n : ℕ) [Nonempty (Fin n)] (x : Fin n → ℝ) =>
+    Fn.lambdaMin (Matrix.diagonal x))) .concave 2
+  assertDCP (← `(fun A : Matrix (Fin 3) (Fin 3) ℝ =>
+    Fn.lambdaMax (A + A.transpose))) .convex
+  assertRejected (← `(fun A : SymmMatrix 0 => Fn.lambdaMax A.toMatrix)) .convex
+  assertRejected (← `(fun A : Matrix (Fin 2) (Fin 2) ℝ => Fn.lambdaMin A)) .concave
+  onWithoutExpansion (← `(fun P : Matrix (Fin 2) (Fin 2) ℝ => Real.log P.det))
+    (← `({P : Matrix (Fin 2) (Fin 2) ℝ | P.PosDef})) (← `(convex_posDef (n := 2))) .concave
+  onWithoutExpansion (← `(fun P : Matrix (Fin 0) (Fin 0) ℝ => Fn.logDet P))
+    (← `({P : Matrix (Fin 0) (Fin 0) ℝ | P.PosDef})) (← `(convex_posDef (n := 0))) .concave false
+
+-- Both inputs may vary. A positive determinant alone cannot supply the PD premise.
+run_elab do
+  assertDCP (← `(fun (n : ℕ) (P : Matrix (Fin n) (Fin n) ℝ) (_ : P.PosDef)
+    (x : Fin n → ℝ) => (Fn.matFrac x P) ^ 2)) .convex 3
+  assertRejected (← `(fun (P : Matrix (Fin 2) (Fin 2) ℝ) (_ : 0 < P.det)
+    (x : Fin 2 → ℝ) => Fn.matFrac x P)) .convex 2
+  assertDCP (← `(fun (P : Matrix (Fin 2) (Fin 2) ℝ) (_ : (P⁻¹).PosSemidef)
+    (x : Fin 2 → ℝ) => x ⬝ᵥ (P⁻¹ *ᵥ x))) .convex 2
+  onWithoutExpansion (← `(fun p : (Fin 0 → ℝ) × Matrix (Fin 0) (Fin 0) ℝ =>
+    p.1 ⬝ᵥ (p.2⁻¹ *ᵥ p.1)))
+    (← `({p : (Fin 0 → ℝ) × Matrix (Fin 0) (Fin 0) ℝ | p.2.PosDef}))
+    (← `(convex_posDef.linear_preimage (LinearMap.snd ℝ (Fin 0 → ℝ)
+      (Matrix (Fin 0) (Fin 0) ℝ)))) .convex
+
+private noncomputable def shifted (A : SymmMatrix 3) := A.toMatrix + 1
+
+-- Structural symmetry can use the same charged expansion as the affine proof.
+run_elab do
+  let term ← `(fun A : SymmMatrix 3 => Fn.lambdaMax (shifted A))
+  withoutExpansion term .convex false
+  assertDCP term .convex
+
+open scoped Matrix.Norms.L2Operator in
+run_elab do
+  withoutExpansion (← `(fun A : Matrix (Fin 0) (Fin 2) ℝ => ‖A‖)) .convex
+  assertDCP (← `(fun A : Matrix (Fin 2) (Fin 0) ℝ => (Fn.normNuc A) ^ 2)) .convex
+  assertRejected (← `(fun A : Matrix (Fin 2) (Fin 3) ℝ =>
+    letI : Norm (Matrix (Fin 2) (Fin 3) ℝ) := ⟨fun B => -(B 0 0) ^ 2⟩
+    ‖A‖)) .convex
+
+open scoped Matrix.Norms.Frobenius in
+run_elab do
+  withoutExpansion (← `(fun A : Matrix (Fin 2) (Fin 3) ℝ => ‖A‖)) .convex false
+
+end MorewTest.DCP.MatrixAtoms
