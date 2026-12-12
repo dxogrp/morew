@@ -27,6 +27,12 @@ structure Reduction where
 
 namespace Reduction
 
+private def expansionLimitTag : Name := `morew.dcp.expansionLimit
+
+/-- Recognize a denied helper expansion across composition alternatives. -/
+def isExpansionLimit (reason : MessageData) : Bool :=
+  reason.hasTag (· == expansionLimitTag)
+
 /-- Structural reduction for atom templates and queries outside an analysis session. -/
 def structural (expression : Expr) (check : MetaM Unit := pure ()) : MetaM Expr :=
   Expr.reduceStructure expression (unfoldProblems := false) (reduceSubtypes := true)
@@ -43,7 +49,7 @@ private def run (reduction : Reduction) (action : Expansion.ExpandM α) :
   | .ok value => return .ok value
   | .error error => return .error {
       expression := error.expression
-      reason := ← addMessageContext (error.toMessageData reduction.config.label) }
+      reason := .tagged expansionLimitTag (← addMessageContext (error.toMessageData reduction.config.label)) }
 
 private def checked (reduction : Reduction) (action : Expansion.ExpandM α) : MetaM α := do
   match ← reduction.run action with

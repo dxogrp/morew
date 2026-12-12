@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 module
 
-public import Morew.DCP.Composition
+public import Morew.DCP.Derivation
 public import Morew.Fn.Matrix
 public import Mathlib.Analysis.InnerProductSpace.PiL2
 
@@ -218,3 +218,38 @@ def squareDivNonpos :
 end
 
 end Morew.DCP.Atoms
+
+namespace Morew.DCP.Derivation
+
+open Matrix
+
+variable {X : Type u} [AddCommGroup X] [Module ℝ X] {domain : Set X} {n : ℕ}
+
+/-- Compose the scalar perspective with a nonnegative convex Euclidean norm. -/
+noncomputable def compNorm2SqDiv (v : X → Fin n → ℝ) (t : X → ℝ)
+    (norm : Derivation domain .convex (fun x => Fn.norm2 (v x)))
+    (denom : Derivation domain .concave t)
+    (range : Set.MapsTo (fun x => (v x, t x)) domain {p | 0 < p.2}) :
+    Derivation domain .convex (fun x => Fn.norm2 (v x) ^ 2 / t x) :=
+  .compArgsConvex (g := fun x => ![Fn.norm2 (v x), t x]) Atoms.squareDivNonneg
+    (Fin.cases (motive := fun _ => Monotonicity) .increasing (fun _ => .decreasing))
+    norm.sound.domainConvex (Fin.cons norm (Fin.cons denom (fun i => i.elim0)))
+    (fun x hx => ⟨Fn.norm2_nonneg (v x), range hx⟩) Atoms.squareDivNonneg.monotonicity.sound
+
+/-- Express the perspective of a sum of squares using its Euclidean norm. -/
+noncomputable def compSumSquaresDiv (v : X → Fin n → ℝ) (t : X → ℝ)
+    (norm : Derivation domain .convex (fun x => Fn.norm2 (v x)))
+    (denom : Derivation domain .concave t)
+    (range : Set.MapsTo (fun x => (v x, t x)) domain {p | 0 < p.2}) :
+    Derivation domain .convex (fun x => (∑ i, v x i ^ 2) / t x) :=
+  (compNorm2SqDiv v t norm denom range).transport (fun x => by rw [Fn.norm2_sq_eq_sum])
+
+/-- Express the perspective of a self-dot product as a sum of squares. -/
+noncomputable def compDotProductSelfDiv (v : X → Fin n → ℝ) (t : X → ℝ)
+    (norm : Derivation domain .convex (fun x => Fn.norm2 (v x)))
+    (denom : Derivation domain .concave t)
+    (range : Set.MapsTo (fun x => (v x, t x)) domain {p | 0 < p.2}) :
+    Derivation domain .convex (fun x => (v x ⬝ᵥ v x) / t x) :=
+  (compSumSquaresDiv v t norm denom range).transport (fun x => by simp only [dotProduct, pow_two])
+
+end Morew.DCP.Derivation

@@ -54,7 +54,7 @@ private meta structure Session where
   denials : Nat := 0
   deferredConstants : Nat := 0
   active : Array (Expr × Curvature) := #[]
-  pointwiseTheorems? : Option SimpTheorems := none
+  guards? : Option Evidence.Search.DomainFacts := none
 
 initialize registerTraceClass `morew.dcp.search
 
@@ -84,20 +84,30 @@ meta def AnalysisSession.finiteInstances (session : AnalysisSession) (domain : E
   session.finiteInventory.finiteInstances domain
 
 /-- Read the fixed simp theorems for scalar coordinates of pointwise constraints. -/
-meta def AnalysisSession.pointwiseTheorems (session : AnalysisSession) : MetaM SimpTheorems := do
-  if let some theorems := (← session.state.get).pointwiseTheorems? then return theorems
-  let mut theorems : SimpTheorems := {}
-  for name in #[``Pi.zero_apply, ``Pi.one_apply, ``Pi.ofNat_apply, ``Pi.natCast_apply, ``Pi.intCast_apply,
-      ``Pi.neg_apply, ``Pi.inv_apply, ``Pi.add_apply, ``Pi.sub_apply, ``Pi.mul_apply, ``Pi.div_apply,
-      ``Pi.pow_apply, ``Pi.smul_apply, ``Pi.smul_apply'] do
-    theorems ← theorems.addConst name
-  session.state.modify fun state => { state with pointwiseTheorems? := some theorems }
-  return theorems
+meta def AnalysisSession.pointwiseTheorems (_session : AnalysisSession) : MetaM SimpTheorems :=
+  Evidence.Comparison.coordinateTheorems
 
-/-- Form a canonical domain intersection while sharing its finite-index inventory. -/
+/-- Use only the index belonging to the current evaluation domain. -/
+meta def AnalysisSession.domainFacts? (session : AnalysisSession) (domain : Expr) :
+    MetaM (Option Evidence.Search.DomainFacts) := do
+  return (← session.state.get).guards?.filter (·.domain == domain)
+
+/-- Index each independently admitted guard, resetting on a change of domain. -/
 meta def AnalysisSession.intersectDomain (session : AnalysisSession) (left right : Expr) :
-    MetaM Expr :=
-  session.finiteInventory.intersect left right
+    MetaM Expr := do
+  let domain ← session.finiteInventory.intersect left right
+  if domain.hasMVar then return domain
+  let guards := (← session.domainFacts? left).getD
+    { domain := left, hasBase := !left.isAppOf ``Set.univ }
+  let guards ← guards.admit domain right
+  session.state.modify fun state => { state with guards? := some guards }
+  return domain
+
+/-- Project an exact guard from membership in this domain. -/
+meta def AnalysisSession.guardProjection? (session : AnalysisSession)
+    (domain source target : Expr) : MetaM (Option Expr) := do
+  let some guards ← session.domainFacts? domain | return none
+  guards.projection? source target
 
 /-- The remaining shared search steps for this analysis. -/
 meta def AnalysisSession.remaining (session : AnalysisSession) : MetaM Nat :=

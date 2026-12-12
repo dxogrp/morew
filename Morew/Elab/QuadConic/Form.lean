@@ -7,6 +7,7 @@ module
 public import Morew.Elab.QuadConic.Objective
 public import Morew.Elab.Cone.Rows
 public import Morew.Elab.Cone.Finite
+public meta import Morew.Elab.Affine.DecisionSpace
 public meta import Morew.Elab.Expr
 public meta import Morew.Elab.State
 
@@ -45,7 +46,7 @@ private def buildFormCore (presentation : PresentationState) (objective? : Optio
   let rows ← match ← Morew.Elab.Cone.buildRows presentation provider certifiedRows with
     | .error error => return .error error
     | .ok result => pure result
-  let form ← Morew.Elab.Cone.Space.withCanonicalDomain presentation.domainType do
+  let form ← Affine.DecisionSpace.withCanonicalDomain presentation.domainType do
     let sense := mkConst <| match presentation.sense with
       | .minimize => ``Morew.ObjectiveSense.minimize
       | .maximize => ``Morew.ObjectiveSense.maximize
@@ -64,8 +65,8 @@ private def buildFormCore (presentation : PresentationState) (objective? : Optio
     checkWithKernel form
     return form
   -- Expose domain aliases in canonical instance types so persisted forms support field notation.
-  let domain ← Morew.Elab.Cone.Space.structuralDomain presentation.domainType
-  let publicType ← Morew.Elab.Cone.Space.withCanonicalDomain domain do
+  let domain ← Affine.DecisionSpace.structuralDomain presentation.domainType
+  let publicType ← Affine.DecisionSpace.withCanonicalDomain domain do
     mkAppOptM ``Morew.QuadConic.Form #[some domain, none, none, none, some canonical]
   let form ← mkAppOptM ``id #[some publicType, some form]
   checkWithKernel form

@@ -22,7 +22,7 @@ private def terminalDCPAdapter : TerminalAdapter :=
     (formDescription := "DCP.Form") (description := "DCP")
     (formSuffix := `dcpForm) (propertySuffix := `isDCP)
 
-private def elabDCPCertificate (term : Term) (expected : Expr) : TermElabM Expr :=
+private def elabDCPCertificate (term : Term) (expected : Expr) (label : String) : TermElabM Expr :=
   withRef term do
     let args := expected.getAppArgs
     -- Match the form builder's real scalar and selected decision algebra.
@@ -30,11 +30,12 @@ private def elabDCPCertificate (term : Term) (expected : Expr) : TermElabM Expr 
       [q(inferInstance : AddCommGroup ℝ), q(inferInstance : Module ℝ ℝ),
         args[1]!, args[2]!] do
       let proof ← elabTermEnsuringType term (some expected)
+        (errorMsgHeader? := some s!"Invalid DCP certificate for {label}")
       synthesizeSyntheticMVarsNoPostponing
       if (← getThe Core.State).messages.hasErrors then throwAbortTerm
       let proof ← instantiateMVars proof
       unless ← Morew.Elab.Evidence.complete proof do
-        throwError "explicit DCP certificate contains unresolved terms or placeholders"
+        throwError "DCP certificate for {label} contains unresolved terms or placeholders"
       return proof
 
 private def elabManualCertificates (presentation : PresentationState)
@@ -42,10 +43,11 @@ private def elabManualCertificates (presentation : PresentationState)
   if objective?.isNone && rows.isEmpty then return {}
   let predicates := rows.map fun (index, _) => presentation.constraints[index]!.predicate
   let (objectiveType, rowTypes) ← DCP.manualCertificateTypes presentation predicates
-  let objective? ← objective?.mapM (elabDCPCertificate · objectiveType)
+  let objective? ← objective?.mapM (elabDCPCertificate · objectiveType "objective")
   let mut constraints := Array.replicate presentation.constraints.size none
   for ((index, term), expected) in rows.zip rowTypes do
-    let proof ← elabDCPCertificate term expected
+    let label := presentation.constraints[index]!.name
+    let proof ← elabDCPCertificate term expected s!"constraint `{label}`"
     constraints := constraints.set! index (some proof)
   return { objective?, constraints }
 

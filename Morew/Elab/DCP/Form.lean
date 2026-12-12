@@ -5,10 +5,11 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.DCP.Basic
+public meta import Morew.Elab.Affine.DecisionSpace
 public meta import Morew.Elab.DCP.Domain
-public meta import Morew.Elab.Cone.Space
 public meta import Morew.Elab.Reformulation.Presentation
 public meta import Morew.Elab.Rewrite.Decomposition
+public meta import Morew.Elab.State
 
 /-! Assemble a DCP form for an exact typed presentation. Named constraints remain
 whole rows; auxiliary domain guards neither replace nor add original constraints. -/
@@ -64,14 +65,6 @@ private meta def checkAt {α : Type} (expression : Expr) (description : MessageD
 private meta def inConstraint {α : Type} (entry : ConstraintEntry) (action : MetaM α) : FormM α :=
   checkAt entry.predicate (constraintDescription entry) action
 
-private meta def withInstances (name : Name) (instances : List Expr)
-    (action : FormM Expr) : FormM Expr := do
-  match instances with
-  | [] => instantiateMVars (← action)
-  | inst :: rest =>
-    mapLetDeclZeta name (← inferType inst) inst fun _ =>
-      withInstances name rest action
-
 private meta def objectiveCertificateKind : ObjectiveSense → Name
   | .minimize => ``Morew.DCP.CertifiedMin
   | .maximize => ``Morew.DCP.CertifiedMax
@@ -84,10 +77,10 @@ private meta def presentationFiniteInstances (presentation : PresentationState) 
 -- Build on the original domain. Expose aliases consistently in both the domain and
 -- its instances for inline certificates and field notation on the stored form.
 private meta def selectFormDataTypes (domain : Expr) : MetaM (Expr × Expr) := do
-  let canonical := fun input => Cone.Space.withCanonicalDomain input <|
+  let canonical := fun input => Affine.DecisionSpace.withCanonicalDomain input <|
     mkAppOptM ``Morew.DCP.Data #[some input, none, none, none]
   let (dataType, structuralDomain?) ← try
-      pure (← canonical domain, some (← Cone.Space.structuralDomain domain))
+      pure (← canonical domain, some (← Affine.DecisionSpace.structuralDomain domain))
     catch error =>
       if error.isInterrupt || error.isMaxRecDepth || error.isMaxHeartbeat then throw error
       pure (← mkAppOptM ``Morew.DCP.Data #[some domain, none, none, none], none)
@@ -239,9 +232,11 @@ private meta def buildWithAlgebra (presentation : PresentationState)
   let sense := mkConst <| match presentation.sense with
     | .minimize => ``Morew.ObjectiveSense.minimize
     | .maximize => ``Morew.ObjectiveSense.maximize
-  let form ← mkAppM ``Morew.DCP.Form.ofRows #[canonical, sense, inferred.domain.domain,
-    inferred.domain.convexity, objective, table, feasibleIff, inferred.included]
-  let form ← instantiateMVars form
+  let builder ← mkAppM ``Morew.DCP.Form.ofRows #[canonical, sense, inferred.domain.domain,
+    inferred.domain.convexity, objective, table, feasibleIff]
+  -- All implicit arguments are fixed. Let the kernel check inclusion below,
+  -- avoiding a second traversal of the nested domain by the unifier.
+  let form ← instantiateMVars (mkApp builder inferred.included)
   let expected ← mkAppM ``Morew.DCP.Form #[canonical]
   unless (← isDefEq (← inferType form) expected) && (← Morew.Elab.Evidence.complete form) do
     throwError "DCP form contains incomplete evidence or does not represent the exact original problem"
@@ -274,11 +269,11 @@ private meta def buildFormCore (presentation : PresentationState)
   let session ← AnalysisSession.create config? evidence
   try
     let instances ← presentationFiniteInstances presentation
-    withInstances `_dcpFinite instances do
+    State.withInstances `_dcpFinite instances do
       -- Choose once. Failure inside form construction must not select different algebra.
       let (dataType, publicDataType) ← selectFormDataTypes presentation.domainType
       let args := dataType.getAppArgs
-      let form ← withInstances `_dcpFormAlgebra
+      let form ← State.withInstances `_dcpFormAlgebra
         [q(inferInstance : AddCommGroup ℝ), q(inferInstance : Module ℝ ℝ),
           args[1]!, args[2]!, args[3]!] <|
         buildWithAlgebra presentation manual session canonical

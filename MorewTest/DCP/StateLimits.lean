@@ -72,6 +72,141 @@ private noncomputable def divisionAffineHelper (c : ℝ) (hc : c ≠ 0) (x : ℝ
 
 private opaque inventorySpace (ι : Type) (_finite : Finite ι) : Type := ι → ℝ
 
+section
+open Morew.DCP
+
+private def coordinate (_ x : Fin 64 → ℝ) : ℝ := x 0
+
+private def coordinateAtom (a : Fin 64 → ℝ) :
+    Atom Set.univ .affine (fun x => coordinate a x) where
+  sound := Curvature.Holds.affineMap (AffineMap.proj 0 : (Fin 64 → ℝ) →ᵃ[ℝ] ℝ) convex_univ
+
+private def conditionalAtom (a : Fin 64 → ℝ) (_ : False) :
+    Atom Set.univ .affine (fun x => coordinate a x) :=
+  coordinateAtom a
+
+private def repeatedAtom : Atom Set.univ .affine (fun x => coordinate x x) :=
+  coordinateAtom 0
+
+attribute [local morew_dcp] conditionalAtom coordinateAtom
+attribute [local irreducible] coordinate
+
+-- Neither a missing premise nor mismatched whole inputs require coordinate holes.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : Fin 64 → ℝ => coordinate 0 x))
+  lambdaTelescope source fun xs body => do
+    for name in #[``conditionalAtom, ``repeatedAtom] do
+      let charged ← IO.mkRef false
+      let .error _ ← Match.declaration name xs[0]! body (fun _ => pure none)
+          (chargeCoordinates := fun _ => do charged.set true; return true)
+        | throwError "invalid whole-input match"
+      if ← charged.get then throwError "whole-input failure allocated coordinate holes"
+  -- The unconditional atom remains reachable at the coordinate allocation threshold.
+  let domain ← univDomain source
+  for limit in #[67, 68, 69] do
+    check source domain .affine true (some { maxExpansionDepth := 0, maxSearchSteps := limit })
+
+-- A genuine coordinate template still needs the allowance for both coordinates.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => max x (x + 1)))
+  lambdaTelescope source fun xs body => do
+    for limit in #[1, 2] do
+      let result ← Match.declaration ``Atoms.maximum xs[0]! body (fun _ => pure none)
+        (chargeCoordinates := fun count => pure (count ≤ limit))
+      unless result.isOk == (limit == 2) do
+        throwError "coordinate reconstruction ignored the remaining allowance"
+
+-- Explicit and automatic selection both charge one expression and one atom attempt.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => Real.exp x))
+  let domain ← univDomain source
+  for selection? in #[none, some (AtomSelection.declaration ``Atoms.exp),
+      some (.certificate (mkConst ``Atoms.exp))] do
+    check source domain .convex false (some { maxSearchSteps := 1 }) (selection? := selection?)
+    check source domain .convex true (some { maxSearchSteps := 2 }) (selection? := selection?)
+
+end
+
+-- A missing guard should leave a budget for later obligations. A new
+-- intersection can supply that guard, and resetting the domain must drop it.
+open Qq in
+run_elab do
+  let session ← AnalysisSession.create (some { maxSearchSteps := 128 })
+  let base := q(Set.univ : Set (Fin 32 → ℝ))
+  let mut domain := base
+  for i in [:31] do
+    let k : Q(Fin 32) := toExpr (Fin.ofNat 32 (i + 1))
+    domain ← session.intersectDomain domain q(Set.ofPred (fun x : Fin 32 → ℝ => 1 ≤ x $k))
+  let query (domain : Expr) := do
+    let goal ← mkAppM ``Set.MapsTo #[q(fun x : Fin 32 → ℝ => x 0), domain, q(Set.Ioi (0 : ℝ))]
+    Evidence.Search.prove goal {
+      domainFacts? := ← session.domainFacts? domain
+      facts := #[], charge := Check.charge session .evidence, remaining? := some session.remaining
+      extra := fun _ => pure none, rules := fun _ _ _ => pure none, ranges := none, checkedRanges := none }
+  let .error .unavailable ← query domain | throwError "expected a missing coordinate guard"
+  domain ← session.intersectDomain domain q(Set.ofPred (fun x : Fin 32 → ℝ => 1 ≤ x 0))
+  let .ok proof ← query domain | throwError "missed a newly admitted lower bound"
+  MorewTest.checkCompleteWithKernel proof "incomplete lower bound proof"
+  let reset ← session.intersectDomain base q(Set.ofPred (fun x : Fin 32 → ℝ => 0 ≤ x 0))
+  let .error .unavailable ← query reset | throwError "retained a guard from a different domain"
+  unless (← Check.denialMarker session) == 0 do throwError "guard lookup exhausted the shared budget"
+
+section
+open Morew Morew.DCP
+
+private noncomputable def normFive : Atom Set.univ .convex (Fn.norm2 (n := 5)) := Atoms.norm2
+
+attribute [local morew_dcp] normFive
+
+-- A registration for a different dimension must not trigger expansion of a failed norm.
+run_elab do
+  let domain ← MorewTest.Affine.elaborate (← `({p : ℝ × ℝ | 1 ≤ p.2}))
+  let convexity ← MorewTest.Affine.elaborate (← `((convex_Ici (𝕜 := ℝ) (1 : ℝ)).linear_preimage
+    (LinearMap.snd ℝ ℝ ℝ)))
+  for term in #[
+      ← `(fun p : ℝ × ℝ => let v := ![Real.exp p.1, 1 - p.1 ^ 2]; dotProduct v v / p.2),
+      ← `(fun p : ℝ × ℝ => let v := ![Real.exp p.1, 1 - p.1 ^ 2]; (∑ i, v i ^ 2) / p.2)] do
+    let source ← MorewTest.Affine.elaborate term
+    let session ← AnalysisSession.create (some { maxSearchSteps := 2048 })
+    let .error error ← session.derive source { domain, convexity } .convex
+      | throwError "accepted a coordinate without the required sign"
+    unless (← Check.denialMarker session) == 0 &&
+        error.reason.hasTag (· == `morew.dcp.domainEvidence) do
+      throwError "expected a coordinate sign failure within the search budget: {error.reason}"
+
+private noncomputable def basicNormFive : Atom Set.univ .convex (Fn.norm2 (n := 5)) where
+  sound := Atoms.norm2.sound
+
+attribute [-morew_dcp] Atoms.norm2
+attribute [local morew_dcp] basicNormFive
+
+-- Both local rules match dimension five, but only the second supplies monotonicity.
+-- Other dimensions need expansion when the default rule is disabled.
+run_elab do
+  let domain ← MorewTest.Affine.elaborate (← `({p : ℝ × ℝ | 1 ≤ p.2}))
+  let convexity ← MorewTest.Affine.elaborate (← `((convex_Ici (𝕜 := ℝ) (1 : ℝ)).linear_preimage
+    (LinearMap.snd ℝ ℝ ℝ)))
+  let source ← MorewTest.Affine.elaborate (← `(fun (n : ℕ) (p : ℝ × ℝ) =>
+    (∑ _i : Fin n, Real.exp p.1 ^ 2) / p.2))
+  for n in #[2, 5] do
+    let body := source.beta #[mkNatLit n]
+    check body { domain, convexity } .convex (n == 5) (some { maxExpansionDepth := 0 })
+    check body { domain, convexity } .convex true
+end
+
+-- A failed perspective composition retains the nested helper's resource limit.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : Fin 3 → ℝ =>
+    (∑ i, nestedHelper (x i) ^ 2) / (1 + x 0)))
+  let domain ← MorewTest.Affine.elaborate (← `({x : Fin 3 → ℝ | 0 ≤ x 0}))
+  let convexity ← MorewTest.Affine.elaborate (← `((convex_Ici (𝕜 := ℝ) (0 : ℝ)).linear_preimage
+    (LinearMap.proj 0 : (Fin 3 → ℝ) →ₗ[ℝ] ℝ)))
+  let .error error ← derive source { domain, convexity } .convex (some { maxExpansionDepth := 1 })
+    | throwError "nested vector helper exceeded its expansion depth"
+  unless Reduction.isExpansionLimit error.reason do
+    throwError "lost the expansion limit: {error.reason}"
+  check source { domain, convexity } .convex true
+
 -- Intersection inventories retain scoped input-type evidence before operand evidence.
 run_elab do
   withLocalDeclD `ι (mkSort (Level.succ Level.zero)) fun index => do
@@ -425,6 +560,55 @@ run_elab do
   assertRejected (← `(fun x : ℝ =>
     letI : HAdd ℝ ℝ ℝ := ⟨fun a b => a - b⟩
     dotProduct ![(1 : ℝ), 2] ![affineHelper x + x, x])) .affine
+
+section
+open Morew Morew.DCP
+
+private abbrev MatrixInput := Matrix (Fin 2) (Fin 2) ℝ
+private abbrev FractionInput := (Fin 2 → ℝ) × MatrixInput
+
+private noncomputable def aliasedNorm :
+    Atom Set.univ .convex (fun X : MatrixInput => Fn.normNuc X) := Atoms.normNuc
+
+private noncomputable def aliasedFraction :
+    Atom {p : FractionInput | p.2.PosDef} .convex
+      (fun p => Fn.matFrac p.1 p.2) := Atoms.matFrac
+
+private noncomputable def conditionalFraction (_ : False) :
+    Atom {p : FractionInput | p.2.PosDef} .convex
+      (fun p => Fn.matFrac p.1 p.2) := aliasedFraction
+
+private noncomputable def shiftedMatrix (X : MatrixInput) := X + 1
+private noncomputable def doubledVector (x : Fin 2 → ℝ) := x + x
+
+-- Once both projections determine the pair, a missing premise cannot benefit from rebuilding it.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun p : FractionInput => Fn.matFrac p.1 p.2))
+  lambdaTelescope source fun xs body => do
+    let charged ← IO.mkRef false
+    let .error error ← Match.declaration ``conditionalFraction xs[0]! body (fun _ => pure none)
+        (chargeCoordinates := fun _ => do charged.set true; return true)
+      | throwError "missing matrix fraction premise was accepted"
+    unless Match.isMissingPremise error.reason && !(← charged.get) do
+      throwError "missing independent premise triggered product reconstruction"
+
+-- Aliased matrix and product inputs use the same charged affine composition as the native types.
+run_elab do
+  let norm ← MorewTest.Affine.elaborate (← `(fun X : MatrixInput => Fn.normNuc (shiftedMatrix X)))
+  let fraction ← MorewTest.Affine.elaborate
+    (← `(fun p : FractionInput => Fn.matFrac (doubledVector p.1) p.2))
+  let domain ← MorewTest.Affine.elaborate (← `({p : FractionInput | p.2.PosDef}))
+  let convexity ← MorewTest.Affine.elaborate (← `(convex_posDef.linear_preimage
+    (LinearMap.snd ℝ (Fin 2 → ℝ) MatrixInput)))
+  for (source, context, name) in #[(norm, ← univDomain norm, ``aliasedNorm),
+      (fraction, { domain, convexity }, ``aliasedFraction)] do
+    let selection? := some (AtomSelection.declaration name)
+    check source context .convex false (some { maxExpansionSteps := 0 }) (selection? := selection?)
+    check source context .convex true (some { maxExpansionSteps := 1 }) (selection? := selection?)
+  withoutExpansion (← `(fun X : MatrixInput => Fn.normNuc (X * X))) .convex false
+    (some (.declaration ``aliasedNorm))
+
+end
 
 -- Nested helper evidence remains independent of the decision point and inside its original scope.
 run_elab do

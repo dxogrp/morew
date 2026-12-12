@@ -6,6 +6,7 @@ module
 
 public import Morew.Elab.Cone.Constraint
 public import Morew.Elab.Rewrite.Plan
+public meta import Morew.Elab.Affine.DecisionSpace
 public meta import Morew.Elab.Expr
 public meta import Morew.Elab.State
 
@@ -147,14 +148,15 @@ meta def buildRows (presentation : PresentationState) (provider : Affine.Evidenc
     blocks := blocks.push { predicates, decomposition, rows : RowBlock }
   let predicates := blocks.flatMap (·.predicates)
   let rows := blocks.flatMap (·.rows)
-  let (constraints, feasibleIff) ← Space.withCanonicalDomainPair presentation.domainType do
-    let (constraints, rowsIff) ← assembleRows presentation.domainType predicates rows
-    let decomposition ← assembleDecomposition presentation.domainType blocks
-    let feasibleIff ← withLocalDeclD `point presentation.domainType fun point => do
-      let proof ← mkAppM ``Iff.trans #[mkApp rowsIff point,
-        ← mkAppM ``Iff.symm #[mkApp decomposition point]]
-      mkLambdaFVars #[point] proof
-    return (constraints, feasibleIff)
+  let (constraints, feasibleIff) ←
+    Affine.DecisionSpace.withCanonicalDomainPair presentation.domainType do
+      let (constraints, rowsIff) ← assembleRows presentation.domainType predicates rows
+      let decomposition ← assembleDecomposition presentation.domainType blocks
+      let feasibleIff ← withLocalDeclD `point presentation.domainType fun point => do
+        let proof ← mkAppM ``Iff.trans #[mkApp rowsIff point,
+          ← mkAppM ``Iff.symm #[mkApp decomposition point]]
+        mkLambdaFVars #[point] proof
+      return (constraints, feasibleIff)
   return .ok { count := rows.size, constraints, feasibleIff }
 
 end Morew.Elab.Cone

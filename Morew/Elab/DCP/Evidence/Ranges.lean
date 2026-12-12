@@ -174,6 +174,7 @@ def checkedRangeSign? (goal : Expr)
   let context ← read
   unless context.checkedRanges.isSome do return none
   let some (point, domain) := context.evaluation? | return none
+  unless goal.containsFVar point.fvarId! do return none
   let some (sign, value) ← signView? goal | return none
   unless value.containsFVar point.fvarId! do return none
   let (facts, byType) ← localFacts

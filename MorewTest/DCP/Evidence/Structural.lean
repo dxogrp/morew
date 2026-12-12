@@ -111,6 +111,8 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     0 < y - (x + a * b)))
   checkEvidence (← `(fun (x w : ℝ) (_ : 1 ≤ x + (1 / 2 : ℝ)) (_ : 1 ≤ w) =>
     0 < Real.sqrt x + w - 1))
+  checkEvidence (← `(fun (x w v : ℝ) (_ : v ≤ x) (_ : 1 + 1 / 2 ≤ v) (_ : 3 ≤ w)
+    (_ : x + w ≤ 10) => 0 < Real.sqrt (x - 1) + w - 3))
   checkEvidence (← `(fun (x y w : ℝ) (_ : x ≤ y) (_ : 2 ≤ w) =>
     2 < Real.sqrt (y + 1 - (x + 1 / 2)) + w))
   checkEvidence (← `(fun (x y w : ℝ) (_ : x ≤ y) (_ : 2 ≤ w) =>

@@ -28,6 +28,19 @@ def withInstances {m : Type → Type} [Monad m] [MonadControlT MetaM m]
       mapLetDeclZeta name (← inferType inst) inst fun _ =>
         withInstances name rest action
 
+/-- Install instances once for a pair of expressions and close both over the same values. -/
+def withInstancesPair (name : Name) (instances : List Expr)
+    (action : MetaM (Expr × Expr)) : MetaM (Expr × Expr) := do
+  match instances with
+  | [] =>
+      let (value, proof) ← action
+      return (← instantiateMVars value, ← instantiateMVars proof)
+  | inst :: rest =>
+      withLetDecl name (← inferType inst) inst fun binding => do
+        let (value, proof) ← withInstancesPair name rest action
+        return (← value.replaceFVarsM #[binding] #[inst],
+          ← proof.replaceFVarsM #[binding] #[inst])
+
 /-- Run recognition with fixed caller metavariables and retain declarations only on success.
 Keep name generators advanced to avoid collisions. Instantiate assigned metavariables
 in temporary local types for kernel checking. Restore failed environments through

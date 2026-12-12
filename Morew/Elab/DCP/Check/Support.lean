@@ -104,10 +104,13 @@ meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr := #[])
     (ranges : OutputRanges := none) (point? : Option Expr := none) :
     MetaM (Except Evidence.Failure Expr) := do
   let denials := (← denialMarker ctx.session)
-  let result ← Evidence.proveWithBudget goal (charge ctx.session .evidence) facts
-    ctx.session.evidence.prove?
-    (remaining? := some ctx.session.remaining) (checkedRanges := ranges.map (·.useRelevant))
-    (evaluation? := point?.map (·, ctx.domain.domain))
+  let domainFacts? ← if goal.isAppOf ``Set.MapsTo then ctx.session.domainFacts? ctx.domain.domain
+    else pure none
+  let result ← Evidence.Search.prove goal {
+    facts, domainFacts?, extra := ctx.session.evidence.prove?
+    charge := charge ctx.session .evidence, remaining? := some ctx.session.remaining
+    checkedRanges := ranges.map (·.useRelevant), evaluation? := point?.map (·, ctx.domain.domain)
+    rules := fun _ _ _ => pure none, ranges := none }
   match result with
   | .ok proof => return .ok proof
   | .error failure =>
@@ -121,6 +124,41 @@ private def domainEvidenceTag : Name := `morew.dcp.domainEvidence
 private def matrixAffineTag : Name := `morew.dcp.matrixAffine
 private def constantInputPremiseTag : Name := `morew.dcp.constantInputPremise
 private def scalarSignTag : Name := `morew.dcp.scalarSign
+private def curvatureTag : Name := `morew.dcp.curvature
+private def operandTag : Name := `morew.dcp.operand
+private def argumentTag : Name := `morew.dcp.argument
+
+private def curvatureName : Curvature → String
+  | .constant => "constant"
+  | .affine => "affine"
+  | .convex => "convex"
+  | .concave => "concave"
+
+/-- Report curvature only after matching the complete typed application. -/
+meta def rejectCurvature (body : Expr) (required actual : Curvature) : CheckM α :=
+  reject body (.tagged curvatureTag m!"expected {curvatureName required} curvature, \
+    but the matched rule proves {curvatureName actual} curvature")
+
+/-- The final affine probe can fail on a sibling already certified by a nonlinear rule. -/
+meta def markOperandFailure (body : Expr) (error : Expr.Error) : Expr.Error :=
+  if error.expression == body then error else
+    { error with reason := .tagged operandTag error.reason }
+
+/-- Record how many arguments this composition checked before failing. -/
+meta def argumentFailure (checked : Nat) (error : Expr.Error) : Expr.Error :=
+  if checked == 0 then error else
+    { error with reason := .tagged (.num argumentTag checked) error.reason }
+
+private def checkedArguments (error : Expr.Error) : Nat :=
+  match error.reason with
+  | .tagged (.num tag n) _ => if tag == argumentTag then n else 0
+  | _ => 0
+
+/-- Argument positions only compare alternatives for the same application. -/
+meta def clearArgumentFailure (error : Expr.Error) : Expr.Error :=
+  match error.reason with
+  | .tagged (.num tag _) reason => if tag == argumentTag then { error with reason } else error
+  | _ => error
 
 /-- Record a sign obligation from a scaling rule after its unsigned fallback fails. -/
 meta def scalarSignFailure (expression : Expr) (reason : MessageData) : MetaM Expr.Error :=
@@ -134,21 +172,35 @@ meta def markConstantInputPremise (error : Expr.Error) : Expr.Error :=
   else error
 
 private def evidencePriority (error : Expr.Error) : Nat :=
-  if error.reason.hasTag (· == matrixAffineTag) then 5
-  else if error.reason.hasTag (· == domainEvidenceTag) then 4
+  if error.reason.hasTag (· == matrixAffineTag) then 6
+  else if error.reason.hasTag (· == domainEvidenceTag) then 5
   else if error.reason.hasTag (· == constantInputPremiseTag) then 1
-  else if Match.isMissingPremise error.reason then 3
-  else if error.reason.hasTag (· == scalarSignTag) then 2
+  else if Match.isMissingPremise error.reason then 4
+  else if error.reason.hasTag (· == scalarSignTag) then 3
+  else if Reduction.isExpansionLimit error.reason then 3
+  else if error.reason.hasTag (· == curvatureTag) then 2
+  else if error.reason.hasTag (· == operandTag) then 1
   else 0
 
 /-- Prefer concrete evidence obligations across recognition alternatives. -/
 meta def preferEvidenceFailure (preferred other : Expr.Error) : Expr.Error :=
-  if evidencePriority other > evidencePriority preferred then other else preferred
+  let a := evidencePriority preferred
+  let b := evidencePriority other
+  -- Among structural failures, prefer the rule that certified more inputs.
+  -- Concrete evidence obligations still take precedence.
+  if a ≤ 2 && b ≤ 2 && checkedArguments preferred != checkedArguments other then
+    if checkedArguments other > checkedArguments preferred then other else preferred
+  else if b > a then other else preferred
 
-/-- Preserve a uniform obligation when enumeration reports the same kind of missing evidence. -/
+/-- Retain a symbolic premise for the same operand. Domain obligations can have
+different targets even for the same operand, so keep the concrete obligation. -/
 meta def preferUniformEvidenceFailure (uniform specialized : Expr.Error) : Expr.Error :=
-  let priority := evidencePriority uniform
-  if priority != 0 && priority == evidencePriority specialized then uniform else specialized
+  let sameTag (tag : Name) :=
+    uniform.reason.hasTag (· == tag) && specialized.reason.hasTag (· == tag)
+  if sameTag scalarSignTag || sameTag matrixAffineTag ||
+      (Match.isMissingPremise uniform.reason && Match.isMissingPremise specialized.reason) then
+    uniform
+  else specialized
 
 /-- Prove that the supplied function maps the evaluation domain into an atom's domain. -/
 meta def mapsTo (ctx : Context) (goal argument : Expr)
@@ -160,12 +212,19 @@ meta def mapsTo (ctx : Context) (goal argument : Expr)
   if let .lam _ _ (.bvar 0) _ := source then
     if target == domain then
       return ← mkAppM ``Set.mapsTo_id #[target]
-  match ← proveEvidence ctx goal (ranges := ranges) with
+  let result ← match ← ctx.session.guardProjection? domain source target with
+    | some proof => do
+      if ← charge ctx.session .evidence then return proof
+      pure (.error Evidence.Failure.steps)
+    | none => proveEvidence ctx goal (ranges := ranges)
+  match result with
   | .ok proof => return proof
   | .error failure =>
+    trace[morew.dcp.search] "unproved domain obligation: {goal}"
+    let obligation := m!"Set.MapsTo {source} (evaluation domain) {target}"
     let reason := match failure with
-      | .unavailable => m!"missing domain evidence: {goal}"
-      | failure => m!"{ctx.session.evidenceFailure failure} while proving {goal}"
+      | .unavailable => m!"missing domain evidence: {obligation}"
+      | failure => m!"{ctx.session.evidenceFailure failure} while proving {obligation}"
     reject argument (.tagged domainEvidenceTag reason)
 
 -- A different composition rule can bring new input ranges. Repeating the same
@@ -183,15 +242,6 @@ meta def inputRange (ctx : Context) (source : Expr) (app : Match.Application) :
       unless ← ranges.mayHaveFact do failure.set (some error)
     ExceptT.mk (pure result)
 
-/-- Install source finite-index evidence while closing generated lets. -/
-meta def withInstances (name : Name) (instances : List Expr)
-    (action : CheckM Expr) : CheckM Expr := do
-  match instances with
-  | [] => action
-  | inst :: rest =>
-    mapLetDeclZeta name (← inferType inst) inst fun _ =>
-      withInstances name rest action
-
 /-- Internal choice between direct affine recognition and charged helper expansion. -/
 meta inductive AffineMode where
   /-- Recognize the source without unfolding helpers. -/
@@ -202,7 +252,7 @@ meta inductive AffineMode where
 /-- Run affine recognition with the selected helper-expansion policy. -/
 meta def affine (ctx : Context) (source : Expr) (mode : AffineMode) :
     MetaM (Except Expr.Error Expr) :=
-  (withInstances `_dcpFinite ctx.finiteInstances do
+  (withInstances (m := CheckM) `_dcpFinite ctx.finiteInstances do
     let reductionPolicy := fun (reduction : Reduction) => ({
       reduce := fun point expression preserve => reduction.reduce point expression preserve
       substituteLet := fun _ => reduction.substituteLet } : Affine.SourceReduction)

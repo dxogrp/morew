@@ -37,10 +37,12 @@ private meta def retainEvidenceFailure (earlier? : Option Expr.Error)
     throwThe Expr.Error (preferEvidenceFailure error (earlier?.getD error))
 
 private meta partial def reify (ctx : Check.Context) (point original : Expr) (required : Curvature)
-    (depth : Nat := 0) (selection? : Option AtomSelection := none) : CheckM Result := do
+    (depth : Nat := 0) (selection? : Option AtomSelection := none)
+    (expandAfterMatch : Bool := true) : CheckM Result := do
   tick ctx original
   ctx.memoize original required selection? <|
-    analyze ctx point original required depth selection?
+    tryCatchThe Expr.Error (analyze ctx point original required depth selection?) fun error =>
+      throwThe Expr.Error (clearArgumentFailure error)
 where
   analyze (ctx : Check.Context) (point original : Expr) (required : Curvature)
       (depth : Nat) (selection? : Option AtomSelection) : CheckM Result := do
@@ -74,19 +76,22 @@ where
       let phases := if ctx.allowConstantInputs then #[false, true] else #[false]
       let mut failure? : Option Expr.Error := none
       if let some selection := selection? then
+        tick ctx body .atom
         match ← matchAtom ctx point body selection with
         | .error error => failure? := some error
         | .ok matched =>
           let marker ← ctx.constantMarker
           for allowConstantInputs in phases do
             if allowConstantInputs && (← ctx.constantMarker) == marker then break
+            let denials ← denialMarker ctx.session
             let candidate ← attempt ctx body do
               setEnv matched.environment
               compose (ctx.withConstantInputs allowConstantInputs) point body required depth matched.application
             match candidate with
             | .ok result => return result
             | .error error =>
-              failure? := some (preferEvidenceFailure error (failure?.getD error))
+              failure? := some (if (← denialMarker ctx.session) != denials then
+                preferEvidenceFailure error (failure?.getD error) else error)
         -- Field selection retains the explicitly chosen atom through charged container unfolding.
         let head := body.getAppFn
         if head.isConstOf ``Morew.Problem.objective || head.isConstOf ``Morew.Problem.feasible ||
@@ -103,8 +108,18 @@ where
         (cacheReductions := true)
       let mut pending : Array DeferredAtom := candidates.map fun entry => { entry }
       let mut retryNative := true
+      -- A complete match fixes the parameter regime for this application.
+      -- Competing rules can require false premises, even when composition
+      -- fails on a different expression inside a matched argument.
+      let mut matchedAtom := false
+      let mut matchFailure? : Option Expr.Error := none
+      -- A retry can match a child's parameter regime and invalidate the first
+      -- diagnosis. Keep provisional failures only if the retry runs out of steps.
+      let mut provisional? : Option Expr.Error := none
       for allowConstantInputs in phases do
         if pending.isEmpty && !retryNative then break
+        let canRetry := ctx.allowConstantInputs && !allowConstantInputs
+        let denials ← denialMarker ctx.session
         let phaseCtx := ctx.withConstantInputs allowConstantInputs
         let mut phaseFailure? : Option Expr.Error := none
         let mut deferred : Array DeferredAtom := #[]
@@ -117,33 +132,52 @@ where
                 continue
           let matched ← if let some matched := matched? then pure (.ok matched)
             else do
-              retainEvidenceFailure failure? <| retainEvidenceFailure phaseFailure? <|
+              retainEvidenceFailure matchFailure? <| retainEvidenceFailure failure? <|
+                retainEvidenceFailure phaseFailure? <| retainEvidenceFailure provisional? <|
                 tick ctx body .atom
               matchAtom ctx point body (.declaration entry.declaration)
-          let marker ← ctx.constantMarker
-          let candidate ← match matched with
-            | .error error => pure (.error
-                (if requiresConstantInputs then markConstantInputPremise error else error))
-            | .ok matched => attempt ctx body do
+          match matched with
+          | .error error =>
+            unless matchedAtom do
+              let error := if requiresConstantInputs then markConstantInputPremise error else error
+              matchFailure? := some (preferEvidenceFailure (matchFailure?.getD error) error)
+          | .ok matched =>
+            matchedAtom := true
+            matchFailure? := none
+            let marker ← ctx.constantMarker
+            let candidate ← attempt ctx body do
               setEnv matched.environment
               compose (phaseCtx.withSkipCompoundAffine false)
                 point body required depth matched.application
-          match candidate with
-          | .ok result => return result
-          | .error error =>
-            phaseFailure? := some (preferEvidenceFailure (phaseFailure?.getD error) error)
-            if !allowConstantInputs && (← ctx.constantMarker) != marker then
-              deferred := deferred.push { entry, matched? := matched.toOption }
+            match candidate with
+            | .ok result => return result
+            | .error error =>
+              if canRetry && (← ctx.constantMarker) != marker then
+                deferred := deferred.push { entry, matched? := some matched }
+                provisional? := some (preferEvidenceFailure (provisional?.getD error) error)
+              else
+                phaseFailure? := some (preferEvidenceFailure (phaseFailure?.getD error) error)
         if retryNative then
           let marker ← ctx.constantMarker
           match ← attempt ctx body (arithmetic phaseCtx point body required depth) with
           | .ok result => return result
           | .error error =>
-            phaseFailure? := some (preferEvidenceFailure (phaseFailure?.getD error) error)
-          retryNative := (← ctx.constantMarker) != marker
+            let error := markOperandFailure body error
+            retryNative := canRetry && (← ctx.constantMarker) != marker
+            if retryNative then
+              provisional? := some (preferEvidenceFailure (provisional?.getD error) error)
+            else
+              phaseFailure? := some (preferEvidenceFailure (phaseFailure?.getD error) error)
         pending := deferred
+        if allowConstantInputs && (← denialMarker ctx.session) != denials then
+          if let some error := provisional? then
+            phaseFailure? := some (preferEvidenceFailure (phaseFailure?.getD error) error)
         if let some error := phaseFailure? then
           failure? := some (preferEvidenceFailure error (failure?.getD error))
+      if let some error := matchFailure? then
+        failure? := some (preferEvidenceFailure error (failure?.getD error))
+      if matchedAtom && !expandAfterMatch then
+        if let some error := failure? then throwThe Expr.Error error
       let expanded ← retainEvidenceFailure failure? (expand none)
       if let some result := expanded then return result
       -- Nested helpers in native affine operations become available only after ordinary DCP rules.
@@ -194,11 +228,14 @@ where
     unless (← weakening? app.curvature required).isSome do
       unless ctx.allowConstantInputs do
         ctx.deferConstantInputs
-        reject body "the selected atom has incompatible curvature"
-      return ← composeArguments (constantInputs := true)
+        rejectCurvature body required app.curvature
+      return ← tryCatchThe Expr.Error (composeArguments (constantInputs := true)) fun error =>
+        retainEvidenceFailure (some error) (rejectCurvature body required app.curvature)
     -- PSD-order comparisons on matrix atoms do not authorize nonlinear composition.
-    let matrixInput := app.inputType.isAppOf ``Matrix ||
-      (app.inputType.isAppOfArity ``Prod 2 && app.inputType.appArg!.isAppOf ``Matrix)
+    let input ← whnfHeadPred app.inputType fun type => pure (!type.isAppOf ``Matrix)
+    let matrixInput ← if input.isAppOfArity ``Prod 2 then do
+        pure (← whnfUntil input.appArg! ``Matrix).isSome
+      else pure (input.isAppOf ``Matrix)
     -- Constant outer atoms need only domain evidence; otherwise try exact affine inputs.
     let direct ← attempt ctx body do
       let (certificate, range) ← if app.curvature == .constant then
@@ -209,7 +246,7 @@ where
         else if (← ctx.reduction.reduce point app.argument) == point then
           let range ← domainProof none
           let smaller ← withLocalDeclD `x (← inferType point) fun x => do
-            let membership ← mkAppM ``Membership.mem #[ctx.domain.domain, x]
+            let membership ← mkAppM ``Set.Mem #[ctx.domain.domain, x]
             withLocalDeclD `hx membership fun hx => do
               mkLambdaFVars #[x, hx] (mkApp2 range x hx)
           let certificate ← mkAppM ``Morew.DCP.Derivation.restrict
@@ -304,13 +341,36 @@ where
         reject app.argument "expected monotonicity in the second argument with the first fixed"
       let first ← mkProjection app.argument `fst
       let firstSource ← mkLambdaFVars #[point] first
+      let denominator ← mkProjection app.argument `snd
+      let deriveDenominator : CheckM Result :=
+        tryCatchThe Expr.Error (reify ctx point denominator .concave depth) fun error =>
+          throwThe Expr.Error (argumentFailure 1 error)
       let first ← match ← liftM (m := MetaM) (affine ctx firstSource .direct) with
         | .ok certificate => pure certificate
         | .error _ =>
-          let .ok certificate ← liftM (m := MetaM) (affine ctx firstSource (.expanding depth))
-            | reject first "the first argument is not affine"
-          pure certificate
-      let second ← reify ctx point (← mkProjection app.argument `snd) .concave depth
+          if let .ok certificate ← liftM (m := MetaM) (affine ctx firstSource (.expanding depth)) then
+            pure certificate
+          else
+            -- Only these matched templates identify their numerator with the
+            -- squared norm. Reify the norm once, without retrying the quotient.
+            let adapter ← match app.atom.getAppFn.constName? with
+              | some ``Morew.DCP.Atoms.sumSquaresDiv => pure ``Morew.DCP.Derivation.compSumSquaresDiv
+              | some ``Morew.DCP.Atoms.dotProductSelfDiv =>
+                pure ``Morew.DCP.Derivation.compDotProductSelfDiv
+              | _ => reject first "the first argument is not affine"
+            -- Try all scoped rules, but do not unfold the generated norm into
+            -- equivalent spellings after a matched rule failed to compose.
+            let normSource ← mkAppM ``Morew.Fn.norm2 #[first]
+            let norm ← reify ctx point normSource .convex depth (expandAfterMatch := false)
+            let second ← deriveDenominator
+            let ranges := norm.ranges.join second.ranges
+            let range ← domainProof ranges
+            let result ← mkAppM adapter #[firstSource, ← mkLambdaFVars #[point] denominator,
+              norm.derivation, second.derivation, range]
+            return {
+              derivation := ← finish ctx point body result required
+              ranges := (← outputRanges ctx point body source app range).join ranges }
+      let second ← deriveDenominator
       let range ← domainProof second.ranges
       let result ← mkAppM ``Morew.DCP.Derivation.compCertifiedProdAntitone
         #[app.atom, first, second.derivation, range, monoProof]
@@ -363,9 +423,11 @@ where
   indexedFamily (ctx : Check.Context) (argument index : Expr) (motiveAt : Expr → MetaM Expr)
       (deriveAt : Check.Context → Expr → CheckM (Expr × OutputRanges)) :
       CheckM (Expr × OutputRanges) := do
-    let uniform ← attempt ctx argument <| withLocalDeclD `i index fun i => do
-      let (derivation, ranges) ← deriveAt (← ctx.enterBinder) i
-      return (← mkLambdaFVars #[i] derivation, ← ranges.bind (mkLambdaFVars #[i] ·))
+    let (symbolic, uniform) ← withLocalDeclD `i index fun i => do
+      let result ← attempt ctx argument do
+        let (derivation, ranges) ← deriveAt (← ctx.enterBinder) i
+        return (← mkLambdaFVars #[i] derivation, ← ranges.bind (mkLambdaFVars #[i] ·))
+      return (i, result)
     match uniform with
       | .ok result => return result
       | .error error =>
@@ -378,8 +440,12 @@ where
         let mut ranges : OutputRanges := none
         for k in [:n] do
           let i ← mkAppM ``Fin.ofNat #[mkNatLit n, mkNatLit k]
-          let (derivation, childRanges) ← tryCatchThe Expr.Error (deriveAt ctx i) fun specialized =>
-            throwThe Expr.Error (preferUniformEvidenceFailure error specialized)
+          let (derivation, childRanges) ← tryCatchThe Expr.Error (deriveAt ctx i) fun specialized => do
+            -- A symbolic failure on one operand can disappear at a concrete index.
+            let failure := if error.expression.replaceFVar symbolic i != specialized.expression then
+                specialized
+              else preferUniformEvidenceFailure error specialized
+            throwThe Expr.Error (argumentFailure k failure)
           values := values.push derivation
           ranges := ranges.join childRanges
         let familyType ← withLocalDeclD `i index fun i => do
@@ -505,7 +571,6 @@ where
     if (head == some ``Finset.sup' || head == some ``Finset.inf') && args.size == 6 then
       let sup := head == some ``Finset.sup'
       let curvature := if sup then Curvature.convex else .concave
-      unless curvature == required do reject body "the finite extremum has incompatible curvature"
       let set := args[3]!
       let nonempty := args[4]!
       let terms := args[5]!
@@ -513,6 +578,7 @@ where
         #[some (mkConst ``Real), some args[1]!, none, some set, some nonempty, some terms]
       unless (← Expr.operationPrefixMismatch? body expected 3).isNone do
         reject body "unsupported finite extremum instance"
+      unless curvature == required do rejectCurvature body required curvature
       if ← Expr.depends point nonempty then
         reject nonempty "the finite extremum nonemptiness proof depends on a decision"
       let (family, ranges) ← supportFamily ctx point args[1]! set terms curvature depth

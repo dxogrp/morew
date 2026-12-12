@@ -119,14 +119,151 @@ def minLogForm := dcp_form_for%
 def strictLogForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => 0 < x⟩)
 
+-- Exact guard projections use the original set membership and share evidence charges.
+open Qq in
+run_elab do
+  let predicate : Q(ℝ → Prop) := q(fun x : ℝ => 0 < x)
+  let target := q(Set.ofPred $predicate)
+  for steps in #[0, 1] do
+    let session ← AnalysisSession.create (some { maxSearchSteps := steps })
+    let domain ← session.intersectDomain q(Set.univ : Set ℝ) target
+    let mapsTo ← mkAppM ``Set.MapsTo #[q(fun x : ℝ => x), domain, q(Set.Ioi (0 : ℝ))]
+    let convexity := q((convex_univ (𝕜 := ℝ)).inter (convex_Ioi (0 : ℝ)))
+    let ctx ← Check.Context.create session { domain, convexity }
+    withLocalDecl `other .instImplicit q(Membership ℝ (Set ℝ)) fun _ => do
+      match ← (Check.mapsTo ctx mapsTo predicate).run with
+      | .ok proof =>
+        unless steps > 0 && (← isDefEq (← inferType proof) mapsTo) do
+          throwError "expected the exact domain projection"
+        MorewTest.checkCompleteWithKernel proof "incomplete guard projection"
+      | .error error =>
+        unless steps == 0 && error.reason.hasTag (· == `morew.dcp.domainEvidence) do
+          throwError "guard failure lost its domain obligation {error.reason}"
+
+-- Exact guards remain usable in either order, even with many unrelated rows.
+open Qq in
+run_elab do
+  for (size, first) in #[(48, false), (128, true)] do
+    let rows ← (Array.range (size - 1)).mapM fun i => do
+      let k : Q(ℕ) := mkNatLit (i + 1)
+      pure q(fun x : ℝ => x ≤ ($k : ℝ))
+    let rows := rows.push q(fun x : ℝ => 0 < x)
+    let rows := if first then rows.reverse else rows
+    let presentation ← presentationFor (mkConst ``logProblem) .maximize (some rows)
+    discard <| requireForm presentation
+
+-- A positive margin suffices even among many upper bounds on the same variable.
+open Qq in
+run_elab do
+  let caps ← (Array.range 47).mapM fun i => do
+    let k : Q(ℕ) := mkNatLit (i + 2)
+    pure q(fun x : ℝ => x ≤ ($k : ℝ))
+  let rows := caps.push q(fun x : ℝ => x ≥ 1)
+  for ordered in #[rows, rows.reverse] do
+    let presentation ← presentationFor (mkConst ``logProblem) .maximize (some ordered)
+    discard <| requireForm presentation (config? := some { maxSearchSteps := 256 })
+
+-- Uniform analysis may fail before coordinate enumeration. The probe must
+-- leave enough of the shared budget to check every concrete log and root.
+open Qq in
+run_elab do
+  let source ← Affine.elaborate (← `(show Problem ((Fin 10 → ℝ) × (Fin 10 → ℝ)) (OrderDual ℝ) from
+    ⟨fun p => ∑ i, (Real.log (p.1 i) + Real.sqrt (p.2 i)), fun _ => True⟩))
+  let mut rows := #[]
+  for i in [:10] do
+    let k : Q(Fin 10) := toExpr (Fin.ofNat 10 i)
+    rows := rows.push q(fun p : (Fin 10 → ℝ) × (Fin 10 → ℝ) => 0 < p.1 $k)
+    rows := rows.push q(fun p : (Fin 10 → ℝ) × (Fin 10 → ℝ) => 0 ≤ p.2 $k)
+  discard <| requireForm (← presentationFor source .maximize (some rows))
+
+-- Shared parameters should not connect every coordinate before trying transitivity.
+open Qq in
+run_elab do
+  let source ← Affine.elaborate (← `(show Problem (Fin 16 → ℝ) (OrderDual ℝ) from
+    ⟨fun x => ∑ i, Real.log (x i), fun _ => True⟩))
+  withLocalDeclD `δ q(ℝ) fun (δ : Q(ℝ)) => do
+    let rows ← (Array.range 16).mapM fun i => do
+      let k : Q(Fin 16) := toExpr (Fin.ofNat 16 i)
+      pure q(fun x : Fin 16 → ℝ => $δ ≤ x $k)
+    let verify (rows : Array Expr) : MetaM Unit := do
+      discard <| requireForm (← presentationFor source .maximize (some rows))
+        (config? := some { maxSearchSteps := 1024 })
+    withLocalDeclD `hδ q($δ ≥ 1) fun _ => verify rows
+    verify (rows.push q(fun _ : Fin 16 → ℝ => 1 ≤ $δ))
+
+private abbrev entry (x : Fin 4 → ℝ × ℝ) (i : Fin 4) := x i
+
+-- Coordinate changes can occur below a nonlinear head or a product projection.
+private def pointwiseLogForm := max_dcp_form_for%
+  (show Problem ((Fin 4 → ℝ × ℝ) × (Fin 4 → ℝ × ℝ)) (OrderDual ℝ) from
+    ⟨fun p => ∑ i, Real.log ((entry p.1 i).1 + (p.2 i).1),
+      fun p => ∀ i, 0 < ((p.1 + p.2) i).1⟩)
+
+private def diagonalLogForm := max_dcp_form_for%
+  (show Problem (SymmMatrix 4) (OrderDual ℝ) from
+    ⟨fun P => Real.log (Real.sqrt (P.toMatrix.diag (Fin.last 3))),
+      fun P => 0 ≤ P.toMatrix 3 3 ∧ 1 ≤ Real.sqrt (P.toMatrix.transpose 3 3)⟩)
+
+private def shiftedDiagonalLogForm := max_dcp_form_for%
+  (show Problem (SymmMatrix 3) (OrderDual ℝ) from
+    ⟨fun P => Real.log ((P.toMatrix + 1).diag 0), fun P => 1 ≤ P.toMatrix 0 0 + 1⟩)
+
+private opaque price : ℝ := 2
+
+private opaque rates : Fin 3 → ℝ := fun _ => 2
+
+private def closedRateForm := dcp_form_for%
+  (show Problem ℝ ℝ from ⟨fun x => x ^ 2 / rates 0, fun _ => ∀ i, 1 ≤ rates i⟩)
+
+private opaque counts : Fin 3 → ℕ := fun _ => 2
+
+private def closedCountForm := dcp_form_for%
+  (show Problem ℝ ℝ from ⟨fun x => x ^ 2 / (counts 0 : ℝ), fun _ => ∀ i, 1 ≤ (counts i : ℝ)⟩)
+
+private def closedPriceForm := dcp_form_for%
+  (show Problem ℝ ℝ from ⟨fun x => x ^ 2 / price, fun _ => price = 2⟩)
+
+private def closedMarginForm := max_dcp_form_for%
+  (show Problem (Fin 3 → ℝ) (OrderDual ℝ) from
+    ⟨fun x => ∑ i, Real.log (x i), fun x => 1 ≤ price ∧ ∀ i, price ≤ x i⟩)
+
+-- Each logarithm needs a different projection from the common domain.
+open Qq in
+run_elab do
+  let mut objective : Q(ℝ → ℝ) := q(fun x => Real.log x)
+  let mut rows := #[q(fun x : ℝ => 0 < x)]
+  for i in [:20] do
+    let k : Q(ℕ) := mkNatLit (i + 1)
+    objective := q(fun x : ℝ => $objective x + Real.log (x + ($k : ℝ)))
+    rows := rows.push (if i % 2 == 0 then q(fun x : ℝ => x + ($k : ℝ) > 0)
+      else q(fun x : ℝ => x + ($k : ℝ) ∈ Set.Ioi 0))
+  let presentation ← presentationFor (mkConst ``logProblem) .maximize (some rows)
+  discard <| requireForm { presentation with objective }
+
+-- Coordinate enumeration and written literals can use different Fin constructors.
+open Qq in
+run_elab do
+  let session ← AnalysisSession.create
+  let base := q(Set.univ : Set ((Fin 3 → ℝ) × ℝ))
+  let predicate : Q(((Fin 3 → ℝ) × ℝ) → Prop) := q(fun p => p.1 1 > 0)
+  let domain ← session.intersectDomain base q(Set.ofPred $predicate)
+  let target := q(Set.Ioi (0 : ℝ))
+  for source in #[q(fun p : (Fin 3 → ℝ) × ℝ => p.1 (Fin.ofNat 3 1)),
+      q(fun p : (Fin 3 → ℝ) × ℝ => (fun x : Fin 3 → ℝ => x ⟨1, by decide⟩) p.1)] do
+    let some proof ← session.guardProjection? domain source target
+      | throwError "missed a definitionally equal coordinate guard"
+    unless ← isDefEq (← inferType proof) (← mkAppM ``Set.MapsTo #[source, domain, target]) do
+      throwError "the guard projection changed the coordinate"
+    MorewTest.checkCompleteWithKernel proof "incomplete coordinate guard projection"
+  let other := q(fun p : (Fin 3 → ℝ) × ℝ => p.1 2)
+  unless (← session.guardProjection? domain other target).isNone do
+    throwError "the guard projection crossed coordinates"
+
 def reversedMarginLogForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => x ≥ 1⟩)
 
 def equalityLogForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => x = 1⟩)
-
-def infeasibleLogForm := max_dcp_form_for%
-  (show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun _ => 1 ≤ (0 : ℝ)⟩)
 
 def marginLogForm (a : ℝ) (_ha : 0 < a) := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => a ≤ x⟩)
@@ -149,6 +286,12 @@ def supportedLogForm (n : Nat) (s : Finset (Fin n)) := max_dcp_form_for%
   (show Problem (Fin n → ℝ) (OrderDual ℝ) from
     ⟨fun x => ∑ i ∈ s, Real.log (x i),
       fun x => ∀ i, let support := s; i ∈ support → 1 ≤ x i ∧ 0 ≤ Real.log (x i)⟩)
+
+-- The first root can vanish. Strict positivity comes from the second one.
+private def twoRootLogForm (n : ℕ) (s : Finset (Fin n)) := max_dcp_form_for%
+  (show Problem (((Fin n → ℝ) × (Fin n → ℝ)) × (Fin n → ℝ)) (OrderDual ℝ) from
+    ⟨fun x => ∑ i ∈ s, Real.log (Real.sqrt (x.1.1 i - 1) + Real.sqrt (x.1.2 i - 1) + x.2 i - 3),
+      fun x => (∀ i ∈ s, 1 ≤ x.1.1 i) ∧ (∀ i ∈ s, 2 ≤ x.1.2 i) ∧ ∀ i ∈ s, 3 ≤ x.2 i⟩)
 
 def finiteSumArgumentLogForm (n : ℕ) (s : Fin n → Finset (Fin n)) (a b : ℝ)
     (_h : b ≤ a ∧ 1 ≤ b) := max_dcp_form_for%
@@ -201,6 +344,22 @@ example (x : Fin 2 → ℝ) :
 def finiteTransitiveLogForm := max_dcp_form_for%
   (show Problem ((Fin 2 → ℝ) × ℝ) (OrderDual ℝ) from
     ⟨fun x => Real.log x.2, fun x => (∀ i, 1 ≤ x.1 i) ∧ x.1 0 ≤ x.2⟩)
+
+-- A quantified link can expose a ground bound connected by a local hypothesis.
+def specializedBridgeForm (a b : ℝ) (_h : b ≤ a) := max_dcp_form_for%
+  (show Problem ((Fin 2 → ℝ) × (Fin 2 → ℝ)) (OrderDual ℝ) from
+    ⟨fun p => ∑ i, Real.log (p.1 i),
+      fun p => (∀ i, p.2 i ≤ p.1 i) ∧ 1 ≤ b ∧ a ≤ p.2 0 ∧ p.2 1 = p.2 0⟩)
+
+-- Projection after indexing retains both the family and the selected component.
+def projectedBridgeForm := max_dcp_form_for%
+  (show Problem ((Fin 2 → ℝ × ℝ) × ℝ) (OrderDual ℝ) from
+    ⟨fun p => Real.log (p.1 0).1, fun p => 1 ≤ p.2 ∧ ∀ i, p.2 ≤ (p.1 i).1⟩)
+
+-- The structural product rule needs the coordinate guard inside the affine sum.
+def weightedLogForm (a : ℝ) (_ha : 0 ≤ a) := max_dcp_form_for%
+  (show Problem (Fin 3 → ℝ) (OrderDual ℝ) from
+    ⟨fun x => ∑ i, Real.log (a * x i + 1), fun x => ∀ i, 0 ≤ x i⟩)
 
 -- The complete bridge supplies the index used to specialize the lower bound.
 def reindexedLogForm (j : Fin 2 → Fin 3) := max_dcp_form_for%
@@ -336,7 +495,10 @@ example (n : ℕ) : (aliasForm n).data.rowCount = 0 := rfl
 run_elab do
   for term in #[
       ← `(show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun _ => True⟩),
+      ← `(show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun _ => 1 ≤ (0 : ℝ)⟩),
       ← `(show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => 0 ≤ x⟩),
+      ← `(show Problem (ℝ × ℝ) (OrderDual ℝ) from
+        ⟨fun p => Real.log p.1, fun p => p.1 ≤ p.2 ∧ p.2 ≤ p.1 ∧ 0 ≤ p.2⟩),
       ← `(show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => 0 ≤ Real.log x⟩),
       ← `(show Problem ℝ (OrderDual ℝ) from ⟨Real.sqrt, fun x => 0 ≤ Real.sqrt x⟩),
       ← `(show Problem ℝ (OrderDual ℝ) from ⟨fun _ => 0, fun x => x ≠ 0⟩)] do
