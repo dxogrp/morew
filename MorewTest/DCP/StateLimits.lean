@@ -127,6 +127,19 @@ run_elab do
 
 end
 
+-- A failed perspective composition retains the nested helper's resource limit.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : Fin 3 → ℝ =>
+    (∑ i, nestedHelper (x i) ^ 2) / (1 + x 0)))
+  let domain ← MorewTest.Affine.elaborate (← `({x : Fin 3 → ℝ | 0 ≤ x 0}))
+  let convexity ← MorewTest.Affine.elaborate (← `((convex_Ici (𝕜 := ℝ) (0 : ℝ)).linear_preimage
+    (LinearMap.proj 0 : (Fin 3 → ℝ) →ₗ[ℝ] ℝ)))
+  let .error error ← derive source { domain, convexity } .convex (some { maxExpansionDepth := 1 })
+    | throwError "nested vector helper exceeded its expansion depth"
+  unless Reduction.isExpansionLimit error.reason do
+    throwError "lost the expansion limit: {error.reason}"
+  check source { domain, convexity } .convex true
+
 -- Intersection inventories retain scoped input-type evidence before operand evidence.
 run_elab do
   withLocalDeclD `ι (mkSort (Level.succ Level.zero)) fun index => do

@@ -157,6 +157,7 @@ private def evidencePriority (error : Expr.Error) : Nat :=
   else if error.reason.hasTag (· == constantInputPremiseTag) then 1
   else if Match.isMissingPremise error.reason then 4
   else if error.reason.hasTag (· == scalarSignTag) then 3
+  else if Reduction.isExpansionLimit error.reason then 3
   else if error.reason.hasTag (· == curvatureTag) then 2
   else if error.reason.hasTag (· == operandTag) then 1
   else 0
