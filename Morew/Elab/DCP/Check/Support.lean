@@ -166,10 +166,15 @@ private def evidencePriority (error : Expr.Error) : Nat :=
 meta def preferEvidenceFailure (preferred other : Expr.Error) : Expr.Error :=
   if evidencePriority other > evidencePriority preferred then other else preferred
 
-/-- Preserve a uniform obligation when enumeration reports the same kind of missing evidence. -/
+/-- Keep a symbolic obligation only when the same evidence is missing at a
+specific index. A syntax or curvature error belongs to the failing coordinate. -/
 meta def preferUniformEvidenceFailure (uniform specialized : Expr.Error) : Expr.Error :=
-  let priority := evidencePriority uniform
-  if priority != 0 && priority == evidencePriority specialized then uniform else specialized
+  let sameTag (tag : Name) :=
+    uniform.reason.hasTag (· == tag) && specialized.reason.hasTag (· == tag)
+  if sameTag domainEvidenceTag || sameTag scalarSignTag || sameTag matrixAffineTag ||
+      (Match.isMissingPremise uniform.reason && Match.isMissingPremise specialized.reason) then
+    uniform
+  else specialized
 
 /-- Prove that the supplied function maps the evaluation domain into an atom's domain. -/
 meta def mapsTo (ctx : Context) (goal argument : Expr)

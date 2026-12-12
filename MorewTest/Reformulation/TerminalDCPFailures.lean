@@ -46,6 +46,8 @@ private def minimum :=
 private def maximum := problem (x : ℝ) maximize x
 
 private def sine := problem (x : ℝ) minimize Real.exp x + Real.sin x
+private def sineCoordinate :=
+  problem (x : ℝ) minimize ∑ i : Fin 2, (Real.exp x + ![Real.exp x, Real.sin x] i)
 private def exponential := problem (x : ℝ) maximize Real.exp x
 private def determinant :=
   problem (P : Matrix (Fin 2) (Fin 2) ℝ)
@@ -61,6 +63,10 @@ private def squareBound :=
 #guard_error_fragments ["objective", "Real.sin", "unsupported"] in
 assert_dcp_atomic%
 reformulation unsupportedSine : sine := by dcp
+
+#guard_error_fragments ["objective", "Real.sin", "unsupported"] in
+assert_dcp_atomic%
+reformulation unsupportedCoordinate : sineCoordinate := by dcp
 
 #guard_error_fragments ["objective", "Real.exp", "expected concave", "proves convex"] in
 assert_dcp_atomic%
