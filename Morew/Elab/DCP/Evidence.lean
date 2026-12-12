@@ -10,12 +10,8 @@ public import Morew.Elab.Evidence
 public import Mathlib.Data.Fin.VecNotation
 public import Mathlib.Tactic.Linarith
 
-public meta import Morew.Elab.DCP.Evidence.Comparison
-public meta import Morew.Elab.Finite
-public meta import Morew.Elab.RealOrder
-public meta import Morew.Elab.DCP.Evidence.Facts
 public meta import Morew.Elab.DCP.Evidence.Ranges
-public meta import Morew.Elab.Evidence.Matrix
+public meta import Morew.Elab.Finite
 
 /-! Bounded proof search for DCP domain obligations.
 
@@ -30,13 +26,6 @@ public meta section
 namespace Morew.Elab.DCP.Evidence
 
 open Lean Lean.Meta Qq Comparison Search
-
-private def pointIndependent (expr : Expr) : SearchM Bool := do
-  let some (point, _) := (← read).evaluation? | return isClosedExpression expr
-  if expr.hasMVar || expr.hasLooseBVars || expr.containsFVar point.fvarId! then
-    return false
-  let (dependent, unresolved) ← Expr.inspectLocals expr (some point.fvarId!)
-  return !dependent && !unresolved
 
 private def literalComparisonLookup? (target index : Expr) : Option Expr := do
   guard (target.isAppOfArity ``LE.le 4 || target.isAppOfArity ``LT.lt 4)
@@ -299,35 +288,11 @@ private partial def specializeLocalComparisons (goal : Expr) (initialTargets : A
       if (← get).exhausted then break
     return (none, linear)
 
--- Subtraction and negation reverse the sign that helps at an operand.
-private partial def preferredTermSign (term source : Expr) (negative : Bool) : Option Bool := do
-  if source == term then return negative
-  let (head, operands) ← arithmeticApplication? source
-  for index in [:operands.size] do
-    let reverse := head == ``Neg.neg || (head == ``HSub.hSub && index == 1)
-    if let some sign := preferredTermSign term operands[index]! (negative != reverse) then
-      return sign
-  none
-
 -- Prove signs from the fixed local pool. The resulting proofs are only inputs
 -- to comparison search, so one sign request cannot cause other requests to retry.
 private partial def collectGoalSigns (goal : Expr) (initial : LinearFacts) (depth : Nat) :
     SearchM (Option Expr × LinearFacts) := do
-  let connected ← initial.focusedComparisons goal
-  let comparisons := #[goal] ++ (← connected.mapM fun proof => do inferType proof)
-  let mut seen : ExprSet := {}
-  let mut terms : Array (Expr × Bool) := #[]
-  for comparison in comparisons do
-    let order? ← signSearchOrder comparison
-    for term in ← comparisonTerms comparison (opaqueNonlinear := true) do
-      if seen.contains term then continue
-      seen := seen.insert term
-      unless hasNonnegativeSignRule term || hasGeneralSignRule term do continue
-      unless ← isDefEq (← inferType term) q(ℝ) do continue
-      let negative := (order?.bind fun order =>
-        (preferredTermSign term order.left true).orElse fun _ =>
-          preferredTermSign term order.right false).getD false
-      terms := terms.push (term, hasGeneralSignRule term && negative)
+  let terms ← signTargets goal initial
   if terms.isEmpty then return (none, initial)
   let checkpoint ← IO.mkRef (initial, ← (saveState : MetaM SavedState))
   let collected? ← withIntrinsicBudget initial do
@@ -857,17 +822,10 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
   if value != source then
     if let some proof ← proveCore (signGoal sign value) (depth + 1) then return some proof
   if let some proof ← proveLiteralCoordinateSign goal sign value then return some proof
-  let function := value.getAppFn
+  let mut rules ← simpleSignRules sign value
   let args := value.getAppArgs
-  let head := function.constName?
-  let mut rules : Array (Name × Array Expr) := #[]
-  if head == some ``Neg.neg && args.size == 3 then
-    let a : Q(ℝ) := args[2]!
-    if ← canonical value q(-$a) 1 then
-      rules := #[((match sign with
-        | .nonneg => ``nonnegNeg | .nonpos => ``nonposNeg
-        | .positive => ``positiveNeg | .negative => ``negativeNeg), #[a])]
-  if args.size == 6 then
+  let head := value.getAppFn.constName?
+  if args.size == 6 && (head == some ``HAdd.hAdd || head == some ``HSub.hSub) then
     let a : Q(ℝ) := args[4]!
     let b : Q(ℝ) := args[5]!
     let mut names : Array Name := #[]
@@ -903,90 +861,7 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
           if let some proof ← withComparisonSearch .direct (rule goal name #[a, b] depth) then
             return some proof
       if let some proof ← proveDifferenceSign sign a b depth then return some proof
-    if (head == some ``HMul.hMul && (← canonical value q($a * $b) 2)) ||
-        (head == some ``HSMul.hSMul && (← canonical value q($a • $b) 2)) then
-      names := match sign with
-        | .nonneg => #[``nonnegMul, ``nonnegMulNegative]
-        | .nonpos => #[``nonposMulLeft, ``nonposMulRight]
-        | .positive => #[``positiveMul, ``positiveMulNegative]
-        | .negative => #[``negativeMulLeft, ``negativeMulRight]
-    if head == some ``HDiv.hDiv && (← canonical value q($a / $b) 2) then
-      names := match sign with
-        | .nonneg => #[``nonnegDiv, ``nonnegDivNegative]
-        | .nonpos => #[``nonposDivLeft, ``nonposDivRight]
-        | .positive => #[``positiveDiv, ``positiveDivNegative]
-        | .negative => #[``negativeDivLeft, ``negativeDivRight]
     rules := rules ++ names.map (fun name => (name, (#[a, b] : Array Expr)))
-    if head == some ``HPow.hPow && (← canonical value q($a ^ (2 : ℕ)) 2) &&
-        (← isDefEq args[5]! q((2 : ℕ))) then
-      if sign == .nonneg then rules := rules.push (``nonnegSquare, #[a])
-      if sign == .positive then rules := rules.push (``positiveSquare, #[a])
-  if head == some ``Inv.inv && args.size == 3 then
-    let a : Q(ℝ) := args[2]!
-    if ← canonical value q($a⁻¹) 1 then
-      rules := rules.push ((match sign with
-        | .nonneg => ``nonnegInv | .nonpos => ``nonposInv
-        | .positive => ``positiveInv | .negative => ``negativeInv), #[a])
-  if head == some ``abs && args.size == 4 then
-    let a : Q(ℝ) := args[3]!
-    if ← canonical value q(|$a|) 1 then
-      if sign == .nonneg then rules := rules.push (``nonnegAbs, #[a])
-      if sign == .positive then rules := rules.push (``positiveAbs, #[a])
-  if head == some ``PosPart.posPart && args.size == 3 then
-    let a : Q(ℝ) := args[2]!
-    if ← canonical value q($a⁺) 1 then
-      if sign == .nonneg then rules := rules.push (``nonnegPosPart, #[a])
-      if sign == .positive then rules := rules.push (``positivePosPart, #[a])
-  if args.size == 4 then
-    let a : Q(ℝ) := args[2]!
-    let b : Q(ℝ) := args[3]!
-    let mut names : Array Name := #[]
-    if head == some ``Max.max && (← canonical value q(max $a $b) 2) then
-      names := match sign with
-        | .nonneg => #[``nonnegMaxLeft, ``nonnegMaxRight]
-        | .nonpos => #[``nonposMax]
-        | .positive => #[``positiveMaxLeft, ``positiveMaxRight]
-        | .negative => #[``negativeMax]
-    if head == some ``Min.min && (← canonical value q(min $a $b) 2) then
-      names := match sign with
-        | .nonneg => #[``nonnegMin]
-        | .nonpos => #[``nonposMinLeft, ``nonposMinRight]
-        | .positive => #[``positiveMin]
-        | .negative => #[``negativeMinLeft, ``negativeMinRight]
-    if names.size == 2 && (← pointIndependent b) && !(← pointIndependent a) then
-      names := names.reverse
-    rules := rules ++ names.map (fun name => (name, (#[a, b] : Array Expr)))
-  if head == some ``Real.exp && args.size == 1 then
-    if sign == .nonneg then rules := rules.push (``nonnegExp, #[args[0]!])
-    if sign == .positive then rules := rules.push (``positiveExp, #[args[0]!])
-  if head == some ``Real.sqrt && args.size == 1 then
-    if sign == .nonneg then rules := rules.push (``nonnegSqrt, #[args[0]!])
-    if sign == .positive then rules := rules.push (``positiveSqrt, #[args[0]!])
-  if head == some ``Morew.Fn.geoMean && args.size == 2 then
-    if sign == .nonneg then rules := rules.push (``Morew.Fn.geoMean_nonneg, #[args[1]!])
-    if sign == .positive then rules := rules.push (``Morew.Fn.geoMean_pos, #[args[1]!])
-  if sign == .nonneg && args.size == 3 then
-    if head == some ``Morew.Fn.sumLargest then
-      rules := rules.push (``Morew.DCP.Atoms.sumLargest_nonneg, #[args[1]!, args[2]!])
-    if head == some ``Morew.Fn.cvar then
-      rules := rules.push (``Morew.DCP.Atoms.cvar_nonneg, #[args[1]!, args[2]!])
-  if sign == .nonneg || sign == .positive then
-    let powerArgs? ←
-      if head == some ``Real.rpow && args.size == 2 then pure (some args)
-      else if head == some ``HPow.hPow && args.size == 6 then do
-        let base : Q(ℝ) := args[4]!
-        if ← canonical value q($base ^ (1 : ℝ)) 2 then pure (some #[base, args[5]!])
-        else pure none
-      else pure none
-    if let some operands := powerArgs? then
-      rules := rules.push ((if sign == .nonneg then ``nonnegRpow else ``positiveRpow), operands)
-  if head == some ``Finset.sum && args.size == 5 then
-    if sign == .nonneg then
-      rules := rules ++ #[( ``nonnegEmptySum, #[args[3]!, args[4]!]),
-        (``nonnegSum, #[args[3]!, args[4]!])]
-    if sign == .nonpos then
-      rules := rules ++ #[( ``nonposEmptySum, #[args[3]!, args[4]!]),
-        (``nonposSum, #[args[3]!, args[4]!])]
   if (head == some ``Finset.sup' || head == some ``Finset.inf') && args.size == 6 then
     let sup := head == some ``Finset.sup'
     let operands := args.extract 3 6

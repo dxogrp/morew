@@ -158,6 +158,10 @@ structure Context where
 /-- Evidence search with a scoped context and resource-failure state. -/
 abbrev SearchM := ReaderT Context (StateRefT SearchState MetaM)
 
+/-- Check that an expression uses the expected operation and instances. -/
+def canonical (source expected : Expr) (operands : Nat) : MetaM Bool := do
+  return (← Expr.operationPrefixMismatch? source expected operands).isNone
+
 /-- Restrict comparison search without disabling structural rules or supplied proofs. -/
 def withComparisonSearch (mode : ComparisonSearch) (action : SearchM α) : SearchM α :=
   withReader (fun context => { context with comparisonSearch := mode }) action
