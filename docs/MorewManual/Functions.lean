@@ -290,7 +290,6 @@ Its linear epigraph representation requires $`k\leq n`.
 The sets $`\mathbf{S}^n`, $`\mathbf{S}_+^n`, and $`\mathbf{S}_{++}^n` contain
 the symmetric, positive semidefinite, and positive definite $`n\times n`
 matrices, respectively. The order $`A\preceq B` means $`B-A\in\mathbf{S}_+^n`.
-The eigenvalue and log-determinant rules require $`n>0`.
 
 :::table (tag := "functions-matrix") +header
 *
@@ -349,7 +348,6 @@ The numbers $`\sigma_i(A)` are the singular values of $`A`.
 `x ⬝ᵥ (P⁻¹ *ᵥ x)` and `Real.log P.det`, respectively.
 `Fn.quadForm x Q` is defined for every real square `Q` and is zero on empty vectors.
 
-The `dcp` step accepts affine matrix arguments such as $`A_0 + \sum_i x_i A_i`.
 The [matrix constraints](api/Morew/Conic/PSD.html) `P.IsSymm`, `P.PosSemidef`,
 and `P.PosDef` express membership in the convex sets $`\mathbf{S}^n`,
 $`\mathbf{S}_+^n`, and $`\mathbf{S}_{++}^n`, respectively.
