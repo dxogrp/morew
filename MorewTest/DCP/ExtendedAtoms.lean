@@ -39,6 +39,26 @@ run_elab do
     unless error.reason.hasTag (· == `morew.dcp.curvature) do
       throwError "lost the matched curvature for {source}: {error.reason}"
 
+-- A matched outer rule must report its failing input, even if a different
+-- parameter regime would admit a stronger rule for the same operation.
+run_elab do
+  for source in #[
+      q(fun x : ℝ => Fn.sumLargest 1 ![Real.exp x, -x ^ 2]),
+      q(fun x : ℝ => Fn.cvar (1 / 2) ![Real.exp x, -x ^ 2]),
+      q(fun x : ℝ => Real.rpow (-x ^ 2) 3)] do
+    let .error error ← Morew.Elab.DCP.derive source (← univDomain source) .convex
+      | throwError "unexpected convexity for {source}"
+    unless error.reason.hasTag (· == `morew.dcp.curvature) &&
+        error.expression.isAppOfArity ``HPow.hPow 6 do
+      throwError "lost the input curvature for {source}: {error.reason}"
+  withLocalDeclDQ `M q(ℝ) fun M => do
+    let source := q(fun x : ℝ => Fn.sumLargest 1 ![Real.exp x, Fn.huber $M x])
+    let .error error ← Morew.Elab.DCP.derive source (← univDomain source) .convex
+      | throwError "accepted an unknown Huber threshold"
+    unless Morew.Elab.DCP.Match.isMissingPremise error.reason &&
+        error.expression.isAppOf ``Fn.huber do
+      throwError "lost the Huber threshold premise: {error.reason}"
+
 run_elab do
   assertDCP (← `(fun x : ℝ => Fn.huber 0 x)) .convex
   assertDCP (← `(fun (M : ℝ) (_hM : 0 ≤ M) (x : ℝ) => Fn.huber M (x ^ 2))) .convex 2
