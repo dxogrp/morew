@@ -309,13 +309,30 @@ where
         reject app.argument "expected monotonicity in the second argument with the first fixed"
       let first ← mkProjection app.argument `fst
       let firstSource ← mkLambdaFVars #[point] first
+      let denominator ← mkProjection app.argument `snd
       let first ← match ← liftM (m := MetaM) (affine ctx firstSource .direct) with
         | .ok certificate => pure certificate
         | .error _ =>
-          let .ok certificate ← liftM (m := MetaM) (affine ctx firstSource (.expanding depth))
-            | reject first "the first argument is not affine"
-          pure certificate
-      let second ← reify ctx point (← mkProjection app.argument `snd) .concave depth
+          if let .ok certificate ← liftM (m := MetaM) (affine ctx firstSource (.expanding depth)) then
+            pure certificate
+          else
+            -- Only these matched templates identify their numerator with the
+            -- squared norm. Reify the norm once, without retrying the quotient.
+            let adapter ← match app.atom.getAppFn.constName? with
+              | some ``Morew.DCP.Atoms.sumSquaresDiv => pure ``Morew.DCP.Derivation.compSumSquaresDiv
+              | some ``Morew.DCP.Atoms.dotProductSelfDiv =>
+                pure ``Morew.DCP.Derivation.compDotProductSelfDiv
+              | _ => reject first "the first argument is not affine"
+            let norm ← reify ctx point (← mkAppM ``Morew.Fn.norm2 #[first]) .convex depth
+            let second ← reify ctx point denominator .concave depth
+            let ranges := norm.ranges.join second.ranges
+            let range ← domainProof ranges
+            let result ← mkAppM adapter #[firstSource, ← mkLambdaFVars #[point] denominator,
+              norm.derivation, second.derivation, range]
+            return {
+              derivation := ← finish ctx point body result required
+              ranges := (← outputRanges ctx point body source app range).join ranges }
+      let second ← reify ctx point denominator .concave depth
       let range ← domainProof second.ranges
       let result ← mkAppM ``Morew.DCP.Derivation.compCertifiedProdAntitone
         #[app.atom, first, second.derivation, range, monoProof]
