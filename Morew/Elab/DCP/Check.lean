@@ -83,13 +83,15 @@ where
           let marker ← ctx.constantMarker
           for allowConstantInputs in phases do
             if allowConstantInputs && (← ctx.constantMarker) == marker then break
+            let denials ← denialMarker ctx.session
             let candidate ← attempt ctx body do
               setEnv matched.environment
               compose (ctx.withConstantInputs allowConstantInputs) point body required depth matched.application
             match candidate with
             | .ok result => return result
             | .error error =>
-              failure? := some (preferEvidenceFailure error (failure?.getD error))
+              failure? := some (if (← denialMarker ctx.session) != denials then
+                preferEvidenceFailure error (failure?.getD error) else error)
         -- Field selection retains the explicitly chosen atom through charged container unfolding.
         let head := body.getAppFn
         if head.isConstOf ``Morew.Problem.objective || head.isConstOf ``Morew.Problem.feasible ||
@@ -111,8 +113,13 @@ where
       -- fails on a different expression inside a matched argument.
       let mut matchedAtom := false
       let mut matchFailure? : Option Expr.Error := none
+      -- A retry can match a child's parameter regime and invalidate the first
+      -- diagnosis. Keep provisional failures only if the retry runs out of steps.
+      let mut provisional? : Option Expr.Error := none
       for allowConstantInputs in phases do
         if pending.isEmpty && !retryNative then break
+        let canRetry := ctx.allowConstantInputs && !allowConstantInputs
+        let denials ← denialMarker ctx.session
         let phaseCtx := ctx.withConstantInputs allowConstantInputs
         let mut phaseFailure? : Option Expr.Error := none
         let mut deferred : Array DeferredAtom := #[]
@@ -126,7 +133,7 @@ where
           let matched ← if let some matched := matched? then pure (.ok matched)
             else do
               retainEvidenceFailure matchFailure? <| retainEvidenceFailure failure? <|
-                retainEvidenceFailure phaseFailure? <|
+                retainEvidenceFailure phaseFailure? <| retainEvidenceFailure provisional? <|
                 tick ctx body .atom
               matchAtom ctx point body (.declaration entry.declaration)
           match matched with
@@ -145,18 +152,26 @@ where
             match candidate with
             | .ok result => return result
             | .error error =>
-              phaseFailure? := some (preferEvidenceFailure (phaseFailure?.getD error) error)
-              if !allowConstantInputs && (← ctx.constantMarker) != marker then
+              if canRetry && (← ctx.constantMarker) != marker then
                 deferred := deferred.push { entry, matched? := some matched }
+                provisional? := some (preferEvidenceFailure (provisional?.getD error) error)
+              else
+                phaseFailure? := some (preferEvidenceFailure (phaseFailure?.getD error) error)
         if retryNative then
           let marker ← ctx.constantMarker
           match ← attempt ctx body (arithmetic phaseCtx point body required depth) with
           | .ok result => return result
           | .error error =>
             let error := markOperandFailure body error
-            phaseFailure? := some (preferEvidenceFailure (phaseFailure?.getD error) error)
-          retryNative := (← ctx.constantMarker) != marker
+            retryNative := canRetry && (← ctx.constantMarker) != marker
+            if retryNative then
+              provisional? := some (preferEvidenceFailure (provisional?.getD error) error)
+            else
+              phaseFailure? := some (preferEvidenceFailure (phaseFailure?.getD error) error)
         pending := deferred
+        if allowConstantInputs && (← denialMarker ctx.session) != denials then
+          if let some error := provisional? then
+            phaseFailure? := some (preferEvidenceFailure (phaseFailure?.getD error) error)
         if let some error := phaseFailure? then
           failure? := some (preferEvidenceFailure error (failure?.getD error))
       if let some error := matchFailure? then
