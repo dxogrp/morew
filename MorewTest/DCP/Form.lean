@@ -176,6 +176,30 @@ run_elab do
     rows := rows.push q(fun p : (Fin 10 → ℝ) × (Fin 10 → ℝ) => 0 ≤ p.2 $k)
   discard <| requireForm (← presentationFor source .maximize (some rows))
 
+-- Shared parameters should not connect every coordinate before trying transitivity.
+open Qq in
+run_elab do
+  let source ← Affine.elaborate (← `(show Problem (Fin 16 → ℝ) (OrderDual ℝ) from
+    ⟨fun x => ∑ i, Real.log (x i), fun _ => True⟩))
+  withLocalDeclD `δ q(ℝ) fun (δ : Q(ℝ)) =>
+    withLocalDeclD `hδ q($δ > 0) fun _ => do
+      let rows ← (Array.range 16).mapM fun i => do
+        let k : Q(Fin 16) := toExpr (Fin.ofNat 16 i)
+        pure q(fun x : Fin 16 → ℝ => $δ ≤ x $k)
+      discard <| requireForm (← presentationFor source .maximize (some rows))
+        (config? := some { maxSearchSteps := 1024 })
+
+private abbrev entry (x : Fin 4 → ℝ) (i : Fin 4) := x i
+
+-- Guards and domain obligations use the same coordinates before and after specialization.
+private def pointwiseLogForm := max_dcp_form_for%
+  (show Problem ((Fin 4 → ℝ) × (Fin 4 → ℝ)) (OrderDual ℝ) from
+    ⟨fun p => ∑ i, Real.log (entry p.1 i + p.2 i), fun p => ∀ i, 0 < (p.1 + p.2) i⟩)
+
+private def diagonalLogForm := max_dcp_form_for%
+  (show Problem (Matrix (Fin 4) (Fin 4) ℝ) (OrderDual ℝ) from
+    ⟨fun P => Real.log (P.diag (Fin.last 3)), fun P => 0 < P.transpose 3 3⟩)
+
 -- Each logarithm needs a different projection from the common domain.
 open Qq in
 run_elab do
@@ -213,9 +237,6 @@ def reversedMarginLogForm := max_dcp_form_for%
 
 def equalityLogForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => x = 1⟩)
-
-def infeasibleLogForm := max_dcp_form_for%
-  (show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun _ => 1 ≤ (0 : ℝ)⟩)
 
 def marginLogForm (a : ℝ) (_ha : 0 < a) := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => a ≤ x⟩)
@@ -441,6 +462,7 @@ example (n : ℕ) : (aliasForm n).data.rowCount = 0 := rfl
 run_elab do
   for term in #[
       ← `(show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun _ => True⟩),
+      ← `(show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun _ => 1 ≤ (0 : ℝ)⟩),
       ← `(show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => 0 ≤ x⟩),
       ← `(show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => 0 ≤ Real.log x⟩),
       ← `(show Problem ℝ (OrderDual ℝ) from ⟨Real.sqrt, fun x => 0 ≤ Real.sqrt x⟩),
