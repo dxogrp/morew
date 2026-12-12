@@ -7,6 +7,9 @@ module
 
 import Morew.Reformulation.NLP
 
+assert_not_imported Morew.Reformulation.DCP
+assert_not_imported Morew.Elab.DCP.Registry
+assert_not_imported Morew.Elab.Reformulation.DCP.Terminal
 assert_not_imported Morew.Elab.Cone.Plan
 assert_not_imported Morew.Elab.Cone.Terminal
 assert_not_imported Morew.Elab.Conic.Objective
@@ -57,6 +60,9 @@ reformulation missingTargeted : source := by conic at bound
 /-- error: reformulation step is unavailable; import Morew.Reformulation.Conic -/
 #guard_msgs in
 reformulation missingQuadratic : source := by qconic
-assert_not_exists missingTerminal missingTargeted missingQuadratic
+/-- error: reformulation step is unavailable; import Morew.Reformulation.DCP -/
+#guard_msgs in
+reformulation missingDCP : source := by dcp
+assert_not_exists missingTerminal missingTargeted missingQuadratic missingDCP
 end
 end MorewTest.Imports.NLP

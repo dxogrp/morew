@@ -5,12 +5,13 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.Conic.Basic
-public import Morew.Elab.Affine.Space
+public import Morew.Elab.Affine.DecisionSpace
 public meta import Morew.Elab.Expr
+public meta import Morew.Elab.State
 public import Lean.Meta.Basic
 public import Qq
 
-/-! Canonical algebra for decision spaces and normed structures for cone coordinates. -/
+/-! Canonical normed and ordered structures for cone coordinates. -/
 
 public section
 
@@ -18,75 +19,18 @@ namespace Morew.Elab.Cone.Space
 
 open Lean Lean.Meta Qq
 
-/-- Canonical finite-dimensional algebra for a form's decision domain. -/
-structure Domain (X : Type*) where
-  /-- Exactly the algebra used by certified affine maps. -/
-  algebra : Affine.Space.Structure X
-  /-- Finite dimension for this additive group and scalar multiplication. -/
-  finite : @FiniteDimensional ℝ X inferInstance algebra.group algebra.module
+-- Keep the original names available to callers importing cone spaces.
+export Morew.Elab.Affine.DecisionSpace
+  (Domain structuralDomain withCanonicalDomain withCanonicalDomainPair)
 
 namespace Domain
 
-/-- Standard real algebra and its finite dimension. -/
-abbrev real : Domain ℝ := ⟨Affine.Space.Structure.real, inferInstance⟩
-
-/-- Standard finite Euclidean algebra. -/
-abbrev euclidean (n : ℕ) : Domain (EuclideanSpace ℝ (Fin n)) :=
-  ⟨Affine.Space.Structure.euclidean n, inferInstance⟩
-
-/-- Algebra on the named symmetric-matrix submodule. -/
-abbrev symmetricMatrix (n : ℕ) : Domain (Morew.SymmMatrix n) :=
-  ⟨Affine.Space.Structure.symmetricMatrix n, inferInstance⟩
-
-/-- Product algebra with finiteness proved for the supplied component structures. -/
-abbrev prod {X Y : Type*} (a : Domain X) (b : Domain Y) :
-    Domain (X × Y) where
-  algebra := Affine.Space.Structure.prod a.algebra b.algebra
-  finite := by
-    let := a.algebra.group
-    let := a.algebra.module
-    let := a.finite
-    let := b.algebra.group
-    let := b.algebra.module
-    let := b.finite
-    exact inferInstance
-
-/-- Finite function-space algebra requires no enumeration or ambient norm. -/
-abbrev pi (ι : Type*) [Finite ι] {Y : Type*} (a : Domain Y) :
-    Domain (ι → Y) where
-  algebra := Affine.Space.Structure.pi ι a.algebra
-  finite := by
-    let := a.algebra.group
-    let := a.algebra.module
-    let := a.finite
-    exact inferInstance
+export Morew.Elab.Affine.DecisionSpace.Domain
+  (mk algebra finite real euclidean symmetricMatrix prod pi
+   rec recOn casesOn ctorIdx noConfusion noConfusionType
+   mk.inj mk.injEq mk.noConfusion mk.sizeOf_spec)
 
 end Domain
-
-private meta def finishDomain (type data : Expr) : MetaM Expr := do
-  let dataType ← mkAppM ``Domain #[type]
-  mkAppOptM ``id #[some dataType, some data]
-
-private meta partial def buildDomain (type : Expr) : MetaM Expr := do
-  if let some n ← Expr.symmetricMatrixDimension? type then
-    return ← finishDomain type (← mkAppM ``Domain.symmetricMatrix #[n])
-  let shape ← whnf type
-  if shape.isConstOf ``Real then
-    finishDomain type (mkConst ``Domain.real)
-  else if let some n ← Expr.euclideanDimension? shape then
-    finishDomain type (← mkAppM ``Domain.euclidean #[n])
-  else if shape.isAppOfArity ``Prod 2 then
-    let left ← buildDomain shape.getAppArgs[0]!
-    let right ← buildDomain shape.getAppArgs[1]!
-    finishDomain type (← mkAppM ``Domain.prod #[left, right])
-  else if let .forallE _ index body _ := shape then
-    let body ← Core.betaReduce (← whnf body)
-    if body.hasLooseBVars || (← isProp index) then
-      throwError "affine rows require a nondependent function space, got {type}"
-    let target ← buildDomain body
-    finishDomain type (← mkAppM ``Domain.pi #[index, target])
-  else
-    throwError "unsupported affine row domain {type}"
 
 /-- The canonical normed structures chosen for cone coordinates. -/
 structure Structure (X : Type*) where
@@ -165,27 +109,6 @@ private meta partial def buildSpace (type : Expr) : MetaM Expr := do
   else
     throwError "unsupported affine row domain {type}"
 
-/-- Expose decision-space aliases in persisted instance types for typeclass synthesis. -/
-meta partial def structuralDomain (type : Expr) : MetaM Expr := do
-  if let some n ← Expr.symmetricMatrixDimension? type then
-    return ← mkAppM ``Morew.SymmMatrix #[n]
-  let shape ← whnf type
-  if shape.isConstOf ``Real then
-    return shape
-  if let some dimension ← Expr.euclideanDimension? shape then
-    let n : Q(Nat) := dimension
-    return q(EuclideanSpace ℝ (Fin $n))
-  if shape.isAppOfArity ``Prod 2 then
-    return ← mkAppM ``Prod #[← structuralDomain shape.getAppArgs[0]!,
-      ← structuralDomain shape.getAppArgs[1]!]
-  if let .forallE _ index body _ := shape then
-    let body ← Core.betaReduce (← whnf body)
-    if body.hasLooseBVars || (← isProp index) then
-      throwError "affine rows require a nondependent function space, got {type}"
-    -- Index aliases can carry their own finiteness evidence. Preserve that spelling.
-    return ← mkArrow index (← structuralDomain body)
-  throwError "unsupported affine row domain {type}"
-
 private meta def realInstances : Array Expr := #[
   q(inferInstance : NormedAddCommGroup ℝ),
   q(inferInstance : NormedSpace ℝ ℝ),
@@ -212,25 +135,13 @@ private meta def targetInstances (type : Expr) : MetaM (Array Expr) := do
     q(inferInstance : IsOrderedAddMonoid (Fin $n → ℝ)),
     q(inferInstance : PosSMulMono ℝ (Fin $n → ℝ))]
 
-private meta def installInstances (remaining : List Expr)
-    (action : MetaM (Expr × Expr)) : MetaM (Expr × Expr) := do
-  match remaining with
-  | [] =>
-      let (row, proof) ← action
-      return (← instantiateMVars row, ← instantiateMVars proof)
-  | inst :: rest =>
-      withLetDecl `_rowCanonical (← inferType inst) inst fun binding => do
-        let (row, proof) ← installInstances rest action
-        return (← row.replaceFVarsM #[binding] #[inst],
-          ← proof.replaceFVarsM #[binding] #[inst])
-
 /-- Construct a row with canonical decision algebra and normed, ordered targets.
 Substitute temporary instances into the result. -/
 meta def withCanonicalSpaces (domain target : Expr)
     (action : MetaM (Expr × Expr)) : MetaM (Expr × Expr) := do
   let (group, module) ← Affine.Space.canonicalSpace domain
   let instances := realInstances ++ #[group, module] ++ (← targetInstances target)
-  installInstances instances.toList action
+  State.withInstancesPair `_rowCanonical instances.toList action
 
 /-- Construct a cone-membership row using canonical normed structures on its
 coordinate space. Cone coordinates need no order structure. -/
@@ -243,25 +154,6 @@ meta def withCanonicalConeSpaces (domain target : Expr)
     ← mkAppM ``Structure.group #[targetData],
     ← mkAppM ``Structure.space #[targetData],
     ← mkAppM ``Structure.finite #[targetData]]
-  installInstances instances.toList action
-
-/-- Build data and its proof using canonical finite-dimensional decision structures. -/
-meta def withCanonicalDomainPair (domain : Expr)
-    (action : MetaM (Expr × Expr)) : MetaM (Expr × Expr) := do
-  let data ← buildDomain domain
-  let algebra ← mkAppM ``Domain.algebra #[data]
-  let instances := #[
-    q(inferInstance : AddCommGroup ℝ), q(inferInstance : Module ℝ ℝ),
-    ← mkAppM ``Affine.Space.Structure.group #[algebra],
-    ← mkAppM ``Affine.Space.Structure.module #[algebra],
-    ← mkAppM ``Domain.finite #[data]]
-  installInstances instances.toList action
-
-/-- Build a form using the affine maps' canonical finite-dimensional structures. -/
-meta def withCanonicalDomain (domain : Expr) (action : MetaM Expr) : MetaM Expr := do
-  let (result, _) ← withCanonicalDomainPair domain do
-    let result ← action
-    return (result, result)
-  return result
+  State.withInstancesPair `_rowCanonical instances.toList action
 
 end Morew.Elab.Cone.Space

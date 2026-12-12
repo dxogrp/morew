@@ -4,28 +4,17 @@ SPDX-License-Identifier: Apache-2.0
 -/
 module
 
-public import Morew.Elab.DCP.Evidence.Rules
-public import Morew.Elab.Evidence
-public import Morew.Fn.Cvar
-public import Mathlib.Data.Fin.VecNotation
 public import Mathlib.Tactic.Linarith
+public meta import Morew.Elab.DCP.Evidence.Matrix
+public meta import Morew.Elab.DCP.Evidence.Signs
 
-public meta import Morew.Elab.DCP.Evidence.Comparison
-public meta import Morew.Elab.Finite
-public meta import Morew.Elab.RealOrder
-public meta import Morew.Elab.DCP.Evidence.SearchContext
-
-/-! Prepare scoped facts and typed comparison indexes for DCP evidence search. -/
+/-! Prepare scoped facts and try linear arithmetic on connected comparisons. -/
 
 public meta section
 
 namespace Morew.Elab.DCP.Evidence.Search
 
 open Lean Lean.Meta Qq Comparison
-
-/-- Check that an expression uses the expected operation and instances. -/
-def canonical (source expected : Expr) (operands : Nat) : MetaM Bool := do
-  return (← Expr.operationPrefixMismatch? source expected operands).isNone
 
 -- Preprocessing can create auxiliary lemmas. Keep the rules in the same
 -- environment as their declarations and respect their export visibility.
@@ -51,10 +40,6 @@ def membershipContext : MetaM Simp.Context := do
       pure theorems
   Simp.mkContext (config := { zeta := false, contextual := false })
     (simpTheorems := #[theorems])
-
-/-- Preserve matrix predicates as whole obligations, including their operation instances. -/
-def isMatrixPredicate (type : Expr) : Bool :=
-  type.isAppOf ``Matrix.IsSymm || type.isAppOf ``Matrix.PosSemidef || type.isAppOf ``Matrix.PosDef
 
 /-- Projected certificate domains may not match the membership simp rules.
 Expose their predicates without reducing the instances of real comparisons. -/
@@ -103,55 +88,6 @@ def premiseShape (type : Expr) (stop : Expr → Bool := fun _ => false) : Search
             ``Not, ``And, ``Or, ``Iff, ``True, ``False].any type.isAppOf then
         return false
       spend
-
-/-- Match a PSD lower bound and return the scalar to check after specialization.
-The sign remains a premise of the same scoped proof. -/
-private def positiveMargin? (matrix premise : Expr) (fact : ScopedFact) :
-    SearchM (Option (ScopedFact × Option Expr)) := do
-  let bound ← Expr.reduceStructure premise.appArg!
-  unless bound.isAppOfArity ``HSub.hSub 6 do return none
-  unless ← isDefEq bound.getAppArgs[4]! matrix do return none
-  let some dimension ← Expr.squareRealMatrixDimension? (← inferType matrix) | return none
-  let lower ← Expr.reduceStructure bound.appArg!
-  let unitMargin := q(fun (n : ℕ) (P : Matrix (Fin n) (Fin n) ℝ) => P - 1)
-  let expectedBound := unitMargin.beta #[dimension, matrix]
-  unless ← canonical bound expectedBound 2 do return none
-  if lower.isAppOf ``OfNat.ofNat then
-    unless ← isDefEq lower expectedBound.appArg! do return none
-    let proof ← mkAppM ``posDefOfUnitMargin #[matrix, fact.proof]
-    return some ({ fact with proof }, none)
-  unless lower.isAppOfArity ``HSMul.hSMul 6 do return none
-  let epsilon : Q(ℝ) ← instantiateMVars lower.getAppArgs[4]!
-  unless ← isDefEq (← inferType epsilon) q(ℝ) do return none
-  let scale := q(fun (n : ℕ) (ε : ℝ) => ε • (1 : Matrix (Fin n) (Fin n) ℝ))
-  let expected := scale.beta #[dimension, epsilon]
-  unless (← canonical lower expected 2) && (← isDefEq lower expected) do return none
-  let positive ← mkFreshExprMVar q(0 < $epsilon)
-  let proof ← mkAppM ``Morew.Elab.Evidence.MatrixRules.posDefOfMargin
-    #[matrix, epsilon, positive, fact.proof]
-  return some ({ proof, pending := fact.pending.push positive }, some epsilon)
-
-/-- Use a guard on the entire matrix before looking for symmetry of its parts.
-The guard can be a membership proof whose predicate was exposed by reduction. -/
-def matrixImplication? (goal premise : Expr) (fact : ScopedFact) :
-    SearchM (Option (ScopedFact × Option Expr)) := do
-  let matrix := goal.appArg!
-  if goal.isAppOf ``Matrix.PosDef && premise.isAppOf ``Matrix.PosSemidef then
-    return ← positiveMargin? matrix premise fact
-  unless goal.isAppOf ``Matrix.IsSymm do return none
-  let (bound, margin?) ← if premise.isAppOf ``Matrix.PosDef then
-      unless ← isDefEq premise.appArg! matrix do return none
-      pure (fact, none)
-    else
-      unless premise.isAppOf ``Matrix.PosSemidef do return none
-      if ← isDefEq premise.appArg! matrix then
-        let proof ← mkAppM ``isSymmOfPosSemidef #[matrix, fact.proof]
-        return some ({ fact with proof }, none)
-      let some bound ← positiveMargin? matrix premise fact | return none
-      pure bound
-  let psd ← mkAppM ``Matrix.PosDef.posSemidef #[bound.proof]
-  let proof ← mkAppM ``isSymmOfPosSemidef #[matrix, psd]
-  return some ({ bound with proof }, margin?)
 
 private def scopedProofHead? (type : Expr) : MetaM (Option ScopedProofHead) := do
   let type ← withReducible (whnf type)
@@ -307,11 +243,6 @@ def scopedExactProof (goal : Expr) (facts : LinearFacts) : SearchM (Option Expr)
       return some proof
   return none
 
-/-- Read the two operands of a recognized comparison. -/
-def comparisonEndpoints (comparison : Expr) : Array Expr :=
-  let args := comparison.getAppArgs
-  #[args[args.size - 2]!, args[args.size - 1]!]
-
 private def linearArithmetic (goal : Expr) (facts : Array Expr) : MetaM Expr :=
   State.withInstances `_dcpLinear
     [q(inferInstance : Field ℝ), q(inferInstance : LinearOrder ℝ),
@@ -328,304 +259,6 @@ private def linearArithmetic (goal : Expr) (facts : Array Expr) : MetaM Expr :=
 def attemptLinearArithmetic (goal : Expr) (facts : Array Expr) : SearchM (Option Expr) :=
   attempt goal do
     return some (← linearArithmetic goal facts)
-
-/-- Whole-expression bounds can avoid recursive sign searches for operands. -/
-def tryLinearBeforeSignRules (goal : Expr) : MetaM Bool := do
-  let some (sign, value) ← signView? goal | return false
-  let function := value.getAppFn
-  return value.isProj || (value.isApp && (function.isFVar || function.isProj)) ||
-    function.isConstOf ``HAdd.hAdd || function.isConstOf ``HSub.hSub ||
-    (function.isConstOf ``Real.sqrt && sign == .positive)
-
--- Closed applications can supply an index for an offered range. Arithmetic
--- endpoints can supply several indices through their operands.
-private partial def hasClosedRangeAnchor (term : Expr) : Bool :=
-  if let some (_, operands) := arithmeticApplication? term then
-    operands.any hasClosedRangeAnchor
-  else
-    term.isProj || (term.isApp && !term.isAppOfArity ``OfNat.ofNat 3 && !isNumeralCast term)
-
-/-- Keep projections and function applications intact as arithmetic terms. -/
-def comparisonTerms (comparison : Expr) (seen : ExprSet := {})
-    (opaqueNonlinear : Bool := false) (closedRangeAnchors : Bool := false) :
-    MetaM (Array Expr) := do
-  let mut pending := (comparisonEndpoints comparison).toList
-  let mut visited := seen
-  let mut terms := #[]
-  while let value :: rest := pending do
-    pending := rest
-    let openTerm := value.hasFVar || value.hasMVar
-    if !(openTerm || closedRangeAnchors) || visited.contains value then continue
-    visited := visited.insert value
-    Core.checkSystem "DCP comparison terms"
-    if let some (head, operands) := arithmeticApplication? value then
-      let varies := fun (operand : Expr) => operand.hasFVar || operand.hasMVar
-      let keepTerm := opaqueNonlinear && match head with
-        | ``HMul.hMul | ``HSMul.hSMul => operands.all varies
-        | ``HDiv.hDiv => varies operands[1]!
-        | _ => false
-      unless keepTerm do
-        pending := operands.toList ++ pending
-        continue
-    let term ← if opaqueNonlinear then Expr.reduceStructure value (preserveLets := true)
-      else pure value
-    if openTerm || hasClosedRangeAnchor term then
-      terms := terms.push term
-  return terms
-
-/-- Collect typed endpoints and terms for matching scoped comparison templates. -/
-def comparisonTargets (comparisons : Array Expr) (closedRangeAnchors : Bool := false) :
-    MetaM (Array Expr) := do
-  let mut seen : ExprSet := {}
-  let mut targets := #[]
-  for comparison in comparisons do
-    let endpoints := (comparisonEndpoints comparison).filter fun term =>
-      term.hasFVar || (closedRangeAnchors && hasClosedRangeAnchor term)
-    let terms ← comparisonTerms comparison (opaqueNonlinear := true)
-      (closedRangeAnchors := closedRangeAnchors)
-    for term in endpoints ++ terms do
-      unless seen.contains term do
-        seen := seen.insert term
-        targets := targets.push term
-  return targets
-
-/-- Recognize a term headed by a local variable or projection. -/
-def hasLocalHead (term : Expr) : Bool :=
-  let head := term.getAppFn
-  head.isFVar || head.isProj
-
-private def ComparisonGraph.add (graph : ComparisonGraph) (comparison : Expr) :
-    MetaM ComparisonGraph := do
-  let terms : Array ComparisonTerm :=
-    (← comparisonTerms comparison (opaqueNonlinear := true)).map fun term =>
-      ⟨term, comparisonTermKey term⟩
-  let index := graph.terms.size
-  let mut occurrences := graph.occurrences
-  for term in terms do
-    let key := term.key
-    occurrences := occurrences.insert key ((occurrences[key]?.getD #[]).push index)
-  return { graph with terms := graph.terms.push terms, occurrences }
-
-/-- A range callback can change how structural projections and matchers reduce. -/
-def comparisonGraphView? : MetaM (Option (UInt64 × Bool)) := do
-  let context ← readThe Meta.Context
-  -- Custom unfolding predicates and selected local lets have no configuration key.
-  if context.customCanUnfoldPredicate?.isSome || !context.zetaDeltaSet.isEmpty then return none
-  return some (context.configKey, (← getEnv).isExporting)
-
-/-- Reuse the comparison index when its reduction view agrees with the caller. -/
-def LinearFacts.comparisonGraph (facts : LinearFacts) (view? : Option (UInt64 × Bool)) :
-    MetaM ComparisonGraph := do
-  if view?.isSome && view? == facts.graph.view? then return facts.graph
-  let mut graph : ComparisonGraph := { view? }
-  for proof in facts.proofs do
-    graph ← graph.add (← inferType proof)
-  return graph
-
-/-- Insert a new comparison proof and update its typed connectivity index. -/
-def LinearFacts.add (facts : LinearFacts) (proof : Expr) : MetaM LinearFacts := do
-  let type ← inferType proof
-  if facts.byType.contains type then return facts
-  let view? ← comparisonGraphView?
-  let graph ← if view?.isSome then (← facts.comparisonGraph view?).add type
-    else pure {}
-  return { facts with
-    proofs := facts.proofs.push proof, byType := facts.byType.insert type proof, graph }
-
-/-- Admit a complete proof of an already recognized comparison. -/
-def LinearFacts.addGroundComparison (facts : LinearFacts) (proof type comparison : Expr) :
-    SearchM LinearFacts := do
-  let comparison ← normalizeComparisonOperands comparison spend
-  if facts.byType.contains comparison then return facts
-  let proof ← if type == comparison then pure proof
-    else mkAppOptM ``id #[some comparison, some proof]
-  facts.add proof
-
-/-- Comparisons can establish a bound through intermediate terms. Follow shared
-terms without entering the arguments of opaque nonlinear expressions. -/
-def LinearFacts.focusedComparisons (facts : LinearFacts) (goal : Expr) :
-    MetaM (Array Expr) := do
-  let graph ← facts.comparisonGraph (← comparisonGraphView?)
-  let mut relevant : Std.HashSet Nat := {}
-  for index in [:facts.proofs.size] do
-    if graph.terms[index]!.isEmpty then relevant := relevant.insert index
-  let terms ← comparisonTerms goal (opaqueNonlinear := true)
-  let mut pending := terms.toList.map comparisonTermKey
-  let mut seen : ExprSet := {}
-  while let key :: rest := pending do
-    pending := rest
-    if seen.contains key then continue
-    seen := seen.insert key
-    Core.checkSystem "DCP comparison relevance"
-    for index in graph.occurrences[key]?.getD #[] do
-      if relevant.contains index then continue
-      relevant := relevant.insert index
-      pending := graph.terms[index]!.toList.map (·.key) ++ pending
-  let mut selected := #[]
-  for index in [:facts.proofs.size] do
-    if relevant.contains index then selected := selected.push facts.proofs[index]!
-  return selected
-
-/-- Estimate the initial batch size from distinct terms without an existing bound. -/
-def comparisonWidth (goal : Expr) (proofs : Array Expr) : MetaM Nat := do
-  let mut bounded : ExprSet := {}
-  for proof in proofs do
-    let args := (← inferType proof).getAppArgs
-    bounded := (bounded.insert args[args.size - 2]!).insert args[args.size - 1]!
-  return (← comparisonTerms goal bounded).size
-
-/-- Recognize expressions with a fixed nonnegativity rule. -/
-def hasNonnegativeSignRule (value : Expr) : Bool :=
-  #[``Real.exp, ``Real.sqrt, ``Real.rpow, ``abs, ``PosPart.posPart, ``HPow.hPow,
-    ``Morew.Fn.geoMean, ``Morew.Fn.sumLargest, ``Morew.Fn.cvar].any
-    (value.getAppFn.isConstOf ·)
-
-/-- Recognize arithmetic expressions with sign-dependent structural rules. -/
-def hasGeneralSignRule (value : Expr) : Bool :=
-  #[``HMul.hMul, ``HSMul.hSMul, ``HDiv.hDiv, ``Inv.inv, ``Min.min, ``Max.max,
-    ``Finset.sum, ``Finset.sup', ``Finset.inf'].any (value.getAppFn.isConstOf ·)
-
-/-- Prove a closed numerical proposition after resolving local lets. -/
-def proveNumeric (goal : Expr) : SearchM (Option Expr) := do
-  -- Numeric evaluation requires a closed proposition after resolving local lets.
-  let numericGoal ← zetaReduce goal (beta := false)
-  if !numericGoal.hasFVar then
-    if let some proof ← attempt goal do
-        let proof ← RealOrder.withInstances do
-          let ⟨true, proof⟩ ← Mathlib.Meta.NormNum.deriveBool numericGoal
-            | throwError "closed numerical evidence was not established"
-          return proof
-        pure (some proof) then
-      return some proof
-  return none
-
-/-- Prove a predicate on explicit vector entries using the caller's proof search. -/
-partial def proveLiteralEntries (predicate vector : Expr)
-    (proveEntry : Expr → SearchM (Option Expr)) : SearchM (Option Expr) := do
-  unless ← spend do return none
-  if vector.isAppOfArity ``Matrix.vecEmpty 1 then
-    let indexType := mkApp (mkConst ``Fin) (mkNatLit 0)
-    return some (← withLocalDeclD `i indexType fun i => do
-      let proof ← mkAppOptM ``Fin.elim0 #[some (mkApp predicate (mkApp vector i)), some i]
-      mkLambdaFVars #[i] proof)
-  unless vector.isAppOfArity ``Matrix.vecCons 4 do return none
-  let args := vector.getAppArgs
-  let some head ← proveEntry args[2]! | return none
-  let some tail ← proveLiteralEntries predicate args[3]! proveEntry | return none
-  return some (← mkAppOptM ``vecConsProperty
-    #[some args[0]!, some args[1]!, some predicate, some args[2]!, some args[3]!,
-      some head, some tail])
-
--- Subsequent indices, as in a matrix lookup, are handled in each selected row.
-private partial def proveLiteralSign (sign : Sign) (value : Expr) : SearchM (Option Expr) := do
-  let value ← Expr.reduceStructure value
-  if let some lookup := matrixOfLookup? value then
-    unless ← spend do return none
-    return ← proveLiteralSign sign lookup
-  let args := value.getAppArgs
-  let vectorArity := if value.isAppOf ``Matrix.vecCons then 4
-    else if value.isAppOf ``Matrix.vecEmpty then 1 else 0
-  if vectorArity == 0 || args.size ≤ vectorArity then
-    return ← proveNumeric (signGoal sign value)
-  unless ← spend do return none
-  if let some coordinate ← Expr.literalVectorCoordinate? value then
-    return ← proveLiteralSign sign coordinate
-  let remaining := args.extract (vectorArity + 1) args.size
-  let predicate ← withLocalDeclD `entry args[0]! fun entry =>
-    mkLambdaFVars #[entry] (signGoal sign (mkAppN entry remaining))
-  let vector := mkAppN value.getAppFn (args.extract 0 vectorArity)
-  let some proof ← proveLiteralEntries predicate vector
-    (fun entry => proveLiteralSign sign (mkAppN entry remaining)) | return none
-  return some (mkApp proof args[vectorArity]!)
-
-/-- Prove a sign of an explicit numerical vector or matrix lookup. A known index
-selects one entry, while a symbolic index requires the sign at every entry. -/
-def proveLiteralCoordinateSign (goal : Expr) (sign : Sign) (value : Expr) :
-    SearchM (Option Expr) := do
-  unless value.isAppOf ``Matrix.vecCons || value.isAppOf ``Matrix.vecEmpty ||
-      (matrixOfLookup? value).isSome do return none
-  attempt goal (proveLiteralSign sign value)
-
-/-- Check that an expression contains no free variables or unresolved arguments. -/
-def isClosedExpression (value : Expr) : Bool :=
-  !value.hasFVar && !value.hasMVar && !value.hasLooseBVars
-
-/-- Express a difference sign as an order between its operands. -/
-def differenceOrder (sign : Sign) (a b : Expr) : OrderGoal :=
-  match sign with
-  | .nonneg => ⟨b, a, false⟩
-  | .positive => ⟨b, a, true⟩
-  | .nonpos => ⟨a, b, false⟩
-  | .negative => ⟨a, b, true⟩
-
-/-- Determine which side of a comparison needs a sign, including signs of differences. -/
-def signSearchOrder (goal : Expr) : MetaM (Option OrderGoal) := do
-  if let some (sign, value) ← signView? goal then
-    if let some (``HSub.hSub, operands) := arithmeticApplication? value then
-      let a : Q(ℝ) := operands[0]!
-      let b : Q(ℝ) := operands[1]!
-      if ← canonical value q($a - $b) 2 then return some (differenceOrder sign a b)
-  return OrderGoal.ofComparison? goal
-
--- Match the coefficient-free operand in the same structural view as local
--- comparison discovery. Its proof is checked separately.
-private def closedScale? (value endpoint : Expr) : MetaM (Option (Expr × Bool)) := do
-  let some (head, operands) := arithmeticApplication? value | return none
-  unless head == ``HMul.hMul || head == ``HSMul.hSMul do return none
-  let a := operands[0]!
-  let b := operands[1]!
-  if isClosedExpression a && (← Expr.reduceStructure b (preserveLets := true)) == endpoint then
-    return some (a, true)
-  if isClosedExpression b && (← Expr.reduceStructure a (preserveLets := true)) == endpoint then
-    return some (b, false)
-  return none
-
-private def removeClosedScale (bound : OrderGoal) (proof endpoint : Expr) (lower : Bool) :
-    SearchM (Option (OrderGoal × Expr)) := do
-  let (_, normalized) ← normalizeArithmeticComparisons bound.expr #[proof]
-  let proof := normalized[0]!
-  let some bound := OrderGoal.ofComparison? (← inferType proof) | return none
-  let value := bound.endpoint (!lower)
-  unless value.isAppOf ``HMul.hMul do return none
-  let some (factor, factorLeft) ← closedScale? value endpoint | return none
-  let some positive ← proveNumeric (signGoal .positive factor) | return none
-  return some (← bound.cancelPositiveFactor proof endpoint factor positive lower factorLeft)
-
-/-- Strengthen a known bound by comparing its closed endpoint with the requested
-threshold. Keep general arithmetic for comparisons that need more facts. -/
-def tryClosedThreshold (goal : Expr) (proofs : Array Expr) : SearchM (Option Expr) := do
-  let some target := OrderGoal.ofComparison? goal | return none
-  let lower := isClosedExpression target.left
-  if lower == isClosedExpression target.right then return none
-  let shared := !lower
-  let endpoint := target.endpoint shared
-  for proof in proofs do
-    Core.checkSystem "DCP closed comparison bounds"
-    let some bound := OrderGoal.ofComparison? (← inferType proof) | continue
-    unless isClosedExpression (bound.endpoint lower) do continue
-    let value := bound.endpoint shared
-    let unscaled ← if endpoint == value then pure true else do
-      pure ((← Expr.reduceStructure endpoint (preserveLets := true)) ==
-        (← Expr.reduceStructure value (preserveLets := true)))
-    if unscaled && target.strict && !bound.strict && target.endpoint lower == bound.endpoint lower then
-      continue
-    let normalized ← if unscaled then pure endpoint else
-      Expr.reduceStructure endpoint (preserveLets := true)
-    unless unscaled || (← closedScale? value normalized).isSome do continue
-    unless ← spend do return none
-    if let some result ← attempt goal do
-        let candidate ← if unscaled then pure (some (bound, proof))
-          else removeClosedScale bound proof normalized lower
-        let some (bound, proof) := candidate | return none
-        let residual := { target.replace shared (bound.endpoint lower)
-          with strict := target.strict && !bound.strict }
-        if residual.strict && residual.left == residual.right then return none
-        let some numerical ← proveNumeric residual.expr | return none
-        if lower then
-          residual.transProof bound numerical proof target.strict
-        else bound.transProof residual proof numerical target.strict then
-      return some result
-  return none
 
 /-- Try arithmetic on the connected comparisons and record completed trials. -/
 def tryFocusedLinearFacts (goal : Expr) (linear : LinearFacts)

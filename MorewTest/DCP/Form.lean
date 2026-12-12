@@ -119,6 +119,71 @@ def minLogForm := dcp_form_for%
 def strictLogForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => 0 < x⟩)
 
+-- Exact guard projections use the original set membership and share evidence charges.
+open Qq in
+run_elab do
+  let predicate : Q(ℝ → Prop) := q(fun x : ℝ => 0 < x)
+  let target := q(Set.ofPred $predicate)
+  for steps in #[0, 1] do
+    let session ← AnalysisSession.create (some { maxSearchSteps := steps })
+    let domain ← session.intersectDomain q(Set.univ : Set ℝ) target
+    let mapsTo ← mkAppM ``Set.MapsTo #[q(fun x : ℝ => x), domain, q(Set.Ioi (0 : ℝ))]
+    let convexity := q((convex_univ (𝕜 := ℝ)).inter (convex_Ioi (0 : ℝ)))
+    let ctx ← Check.Context.create session { domain, convexity }
+    withLocalDecl `other .instImplicit q(Membership ℝ (Set ℝ)) fun _ => do
+      match ← (Check.mapsTo ctx mapsTo predicate).run with
+      | .ok proof =>
+        unless steps > 0 && (← isDefEq (← inferType proof) mapsTo) do
+          throwError "expected the exact domain projection"
+        MorewTest.checkCompleteWithKernel proof "incomplete guard projection"
+      | .error error =>
+        unless steps == 0 && error.reason.hasTag (· == `morew.dcp.domainEvidence) do
+          throwError "guard failure lost its domain obligation {error.reason}"
+
+-- Exact guards remain usable in either order, even with many unrelated rows.
+open Qq in
+run_elab do
+  for (size, first) in #[(48, false), (128, true)] do
+    let rows ← (Array.range (size - 1)).mapM fun i => do
+      let k : Q(ℕ) := mkNatLit (i + 1)
+      pure q(fun x : ℝ => x ≤ ($k : ℝ))
+    let rows := rows.push q(fun x : ℝ => 0 < x)
+    let rows := if first then rows.reverse else rows
+    let presentation ← presentationFor (mkConst ``logProblem) .maximize (some rows)
+    discard <| requireForm presentation
+
+-- Each logarithm needs a different projection from the common domain.
+open Qq in
+run_elab do
+  let mut objective : Q(ℝ → ℝ) := q(fun x => Real.log x)
+  let mut rows := #[q(fun x : ℝ => 0 < x)]
+  for i in [:20] do
+    let k : Q(ℕ) := mkNatLit (i + 1)
+    objective := q(fun x : ℝ => $objective x + Real.log (x + ($k : ℝ)))
+    rows := rows.push (if i % 2 == 0 then q(fun x : ℝ => x + ($k : ℝ) > 0)
+      else q(fun x : ℝ => x + ($k : ℝ) ∈ Set.Ioi 0))
+  let presentation ← presentationFor (mkConst ``logProblem) .maximize (some rows)
+  discard <| requireForm { presentation with objective }
+
+-- Coordinate enumeration and written literals can use different Fin constructors.
+open Qq in
+run_elab do
+  let session ← AnalysisSession.create
+  let base := q(Set.univ : Set ((Fin 3 → ℝ) × ℝ))
+  let predicate : Q(((Fin 3 → ℝ) × ℝ) → Prop) := q(fun p => p.1 1 > 0)
+  let domain ← session.intersectDomain base q(Set.ofPred $predicate)
+  let target := q(Set.Ioi (0 : ℝ))
+  for source in #[q(fun p : (Fin 3 → ℝ) × ℝ => p.1 (Fin.ofNat 3 1)),
+      q(fun p : (Fin 3 → ℝ) × ℝ => (fun x : Fin 3 → ℝ => x ⟨1, by decide⟩) p.1)] do
+    let some proof ← session.guardProjection? domain source target
+      | throwError "missed a definitionally equal coordinate guard"
+    unless ← isDefEq (← inferType proof) (← mkAppM ``Set.MapsTo #[source, domain, target]) do
+      throwError "the guard projection changed the coordinate"
+    MorewTest.checkCompleteWithKernel proof "incomplete coordinate guard projection"
+  let other := q(fun p : (Fin 3 → ℝ) × ℝ => p.1 2)
+  unless (← session.guardProjection? domain other target).isNone do
+    throwError "the guard projection crossed coordinates"
+
 def reversedMarginLogForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => x ≥ 1⟩)
 

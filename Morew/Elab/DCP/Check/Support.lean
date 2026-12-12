@@ -203,7 +203,12 @@ meta def mapsTo (ctx : Context) (goal argument : Expr)
   if let .lam _ _ (.bvar 0) _ := source then
     if target == domain then
       return ← mkAppM ``Set.mapsTo_id #[target]
-  match ← proveEvidence ctx goal (ranges := ranges) with
+  let result ← match ← ctx.session.guardProjection? domain source target with
+    | some proof => do
+      if ← charge ctx.session .evidence then return proof
+      pure (.error Evidence.Failure.steps)
+    | none => proveEvidence ctx goal (ranges := ranges)
+  match result with
   | .ok proof => return proof
   | .error failure =>
     trace[morew.dcp.search] "unproved domain obligation: {goal}"
@@ -228,15 +233,6 @@ meta def inputRange (ctx : Context) (source : Expr) (app : Match.Application) :
       unless ← ranges.mayHaveFact do failure.set (some error)
     ExceptT.mk (pure result)
 
-/-- Install source finite-index evidence while closing generated lets. -/
-meta def withInstances (name : Name) (instances : List Expr)
-    (action : CheckM Expr) : CheckM Expr := do
-  match instances with
-  | [] => action
-  | inst :: rest =>
-    mapLetDeclZeta name (← inferType inst) inst fun _ =>
-      withInstances name rest action
-
 /-- Internal choice between direct affine recognition and charged helper expansion. -/
 meta inductive AffineMode where
   /-- Recognize the source without unfolding helpers. -/
@@ -247,7 +243,7 @@ meta inductive AffineMode where
 /-- Run affine recognition with the selected helper-expansion policy. -/
 meta def affine (ctx : Context) (source : Expr) (mode : AffineMode) :
     MetaM (Except Expr.Error Expr) :=
-  (withInstances `_dcpFinite ctx.finiteInstances do
+  (withInstances (m := CheckM) `_dcpFinite ctx.finiteInstances do
     let reductionPolicy := fun (reduction : Reduction) => ({
       reduce := fun point expression preserve => reduction.reduce point expression preserve
       substituteLet := fun _ => reduction.substituteLet } : Affine.SourceReduction)

@@ -11,6 +11,7 @@ import Morew.Reformulation.DCP
 
 assert_not_imported Morew.Reformulation.Conic
 assert_not_imported Morew.Reformulation.NLP
+assert_not_imported Morew.Elab.Cone.Space
 assert_not_imported Morew.Elab.Cone.Plan
 assert_not_imported Morew.Elab.Cone.Rules
 assert_not_imported Morew.Elab.Cone.Terminal

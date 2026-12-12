@@ -243,7 +243,7 @@ where
         else if (← ctx.reduction.reduce point app.argument) == point then
           let range ← domainProof none
           let smaller ← withLocalDeclD `x (← inferType point) fun x => do
-            let membership ← mkAppM ``Membership.mem #[ctx.domain.domain, x]
+            let membership ← mkAppM ``Set.Mem #[ctx.domain.domain, x]
             withLocalDeclD `hx membership fun hx => do
               mkLambdaFVars #[x, hx] (mkApp2 range x hx)
           let certificate ← mkAppM ``Morew.DCP.Derivation.restrict

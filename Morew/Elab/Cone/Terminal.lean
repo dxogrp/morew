@@ -8,6 +8,7 @@ public import Morew.Elab.Cone.Rewrite
 public import Morew.Elab.Rewrite.Decomposition
 public import Morew.Elab.Cone.Normalize
 public import Morew.Elab.Reformulation.Replace
+public meta import Morew.Elab.Affine.DecisionSpace
 public meta import Morew.Elab.Expr
 public meta import Morew.Elab.State
 
@@ -92,8 +93,8 @@ private meta def certifyPredicateDetailed (predicate : Expr) (provider : Affine.
 -- Compose accepted affine maps with the product projection to retain local evidence.
 private meta def pullbackRow (domain auxiliary : Expr) (row : RowResult) : MetaM RowResult := do
   let nextDomain ← mkAppM ``Prod #[domain, auxiliary]
-  let constraint ← Space.withCanonicalDomain domain do
-    Space.withCanonicalDomain auxiliary do
+  let constraint ← Affine.DecisionSpace.withCanonicalDomain domain do
+    Affine.DecisionSpace.withCanonicalDomain auxiliary do
       instantiateMVars (← mkAppOptM ``pullbackConstraint
         #[some domain, some auxiliary, none, none, none, none, some row.constraint])
   let pointwiseIff ← withLocalDeclD `point nextDomain fun point => do

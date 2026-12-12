@@ -51,6 +51,7 @@ public import Morew.DCP.Derivation
 public import Morew.DCP.Matrix
 public import Morew.DCP.Rules
 public import Morew.Elab.Affine
+public import Morew.Elab.Affine.DecisionSpace
 public import Morew.Elab.Affine.Expansion
 public import Morew.Elab.Affine.Space
 public import Morew.Elab.Atom
@@ -78,10 +79,13 @@ public import Morew.Elab.DCP.Constraint
 public import Morew.Elab.DCP.Domain
 public import Morew.Elab.DCP.Evidence
 public import Morew.Elab.DCP.Evidence.Comparison
+public import Morew.Elab.DCP.Evidence.ComparisonIndex
 public import Morew.Elab.DCP.Evidence.Facts
+public import Morew.Elab.DCP.Evidence.Matrix
 public import Morew.Elab.DCP.Evidence.Ranges
 public import Morew.Elab.DCP.Evidence.Rules
 public import Morew.Elab.DCP.Evidence.SearchContext
+public import Morew.Elab.DCP.Evidence.Signs
 public import Morew.Elab.DCP.Form
 public import Morew.Elab.DCP.Match
 public import Morew.Elab.DCP.Reduction
