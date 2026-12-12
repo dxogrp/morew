@@ -152,6 +152,30 @@ run_elab do
     let presentation ← presentationFor (mkConst ``logProblem) .maximize (some rows)
     discard <| requireForm presentation
 
+-- A positive margin suffices even among many upper bounds on the same variable.
+open Qq in
+run_elab do
+  let caps ← (Array.range 47).mapM fun i => do
+    let k : Q(ℕ) := mkNatLit (i + 2)
+    pure q(fun x : ℝ => x ≤ ($k : ℝ))
+  let rows := caps.push q(fun x : ℝ => x ≥ 1)
+  for ordered in #[rows, rows.reverse] do
+    let presentation ← presentationFor (mkConst ``logProblem) .maximize (some ordered)
+    discard <| requireForm presentation (config? := some { maxSearchSteps := 256 })
+
+-- Uniform analysis may fail before coordinate enumeration. The probe must
+-- leave enough of the shared budget to check every concrete log and root.
+open Qq in
+run_elab do
+  let source ← Affine.elaborate (← `(show Problem ((Fin 10 → ℝ) × (Fin 10 → ℝ)) (OrderDual ℝ) from
+    ⟨fun p => ∑ i, (Real.log (p.1 i) + Real.sqrt (p.2 i)), fun _ => True⟩))
+  let mut rows := #[]
+  for i in [:10] do
+    let k : Q(Fin 10) := toExpr (Fin.ofNat 10 i)
+    rows := rows.push q(fun p : (Fin 10 → ℝ) × (Fin 10 → ℝ) => 0 < p.1 $k)
+    rows := rows.push q(fun p : (Fin 10 → ℝ) × (Fin 10 → ℝ) => 0 ≤ p.2 $k)
+  discard <| requireForm (← presentationFor source .maximize (some rows))
+
 -- Each logarithm needs a different projection from the common domain.
 open Qq in
 run_elab do
@@ -266,6 +290,22 @@ example (x : Fin 2 → ℝ) :
 def finiteTransitiveLogForm := max_dcp_form_for%
   (show Problem ((Fin 2 → ℝ) × ℝ) (OrderDual ℝ) from
     ⟨fun x => Real.log x.2, fun x => (∀ i, 1 ≤ x.1 i) ∧ x.1 0 ≤ x.2⟩)
+
+-- A quantified link can expose a ground bound connected by a local hypothesis.
+def specializedBridgeForm (a b : ℝ) (_h : b ≤ a) := max_dcp_form_for%
+  (show Problem ((Fin 2 → ℝ) × (Fin 2 → ℝ)) (OrderDual ℝ) from
+    ⟨fun p => ∑ i, Real.log (p.1 i),
+      fun p => (∀ i, p.2 i ≤ p.1 i) ∧ 1 ≤ b ∧ a ≤ p.2 0 ∧ p.2 1 = p.2 0⟩)
+
+-- Projection after indexing retains both the family and the selected component.
+def projectedBridgeForm := max_dcp_form_for%
+  (show Problem ((Fin 2 → ℝ × ℝ) × ℝ) (OrderDual ℝ) from
+    ⟨fun p => Real.log (p.1 0).1, fun p => 1 ≤ p.2 ∧ ∀ i, p.2 ≤ (p.1 i).1⟩)
+
+-- The structural product rule needs the coordinate guard inside the affine sum.
+def weightedLogForm (a : ℝ) (_ha : 0 ≤ a) := max_dcp_form_for%
+  (show Problem (Fin 3 → ℝ) (OrderDual ℝ) from
+    ⟨fun x => ∑ i, Real.log (a * x i + 1), fun x => ∀ i, 0 ≤ x i⟩)
 
 -- The complete bridge supplies the index used to specialize the lower bound.
 def reindexedLogForm (j : Fin 2 → Fin 3) := max_dcp_form_for%
