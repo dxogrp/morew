@@ -39,25 +39,27 @@ private def elabDCPCertificate (term : Term) (expected : Expr) (label : String) 
       return proof
 
 private def elabManualCertificates (presentation : PresentationState)
-    (objective? : Option Term) (rows : Array (Nat × Term)) : TermElabM DCP.ManualCertificates := do
-  if objective?.isNone && rows.isEmpty then return {}
+    (domain? objective? : Option Term) (rows : Array (Nat × Term)) :
+    TermElabM DCP.ManualCertificates := do
+  if domain?.isNone && objective?.isNone && rows.isEmpty then return {}
   let predicates := rows.map fun (index, _) => presentation.constraints[index]!.predicate
-  let (objectiveType, rowTypes) ← DCP.manualCertificateTypes presentation predicates
+  let (domainType, objectiveType, rowTypes) ← DCP.manualCertificateTypes presentation predicates
+  let domain? ← domain?.mapM (elabDCPCertificate · domainType "evaluation domain")
   let objective? ← objective?.mapM (elabDCPCertificate · objectiveType "objective")
   let mut constraints := Array.replicate presentation.constraints.size none
   for ((index, term), expected) in rows.zip rowTypes do
     let label := presentation.constraints[index]!.name
     let proof ← elabDCPCertificate term expected s!"constraint `{label}`"
     constraints := constraints.set! index (some proof)
-  return { objective?, constraints }
+  return { domain?, objective?, constraints }
 
 private def materializeTerminalDCP (state : ReformState) (step : Syntax)
-    (objective? : Option Term) (rows : Array (Nat × Term)) : CommandElabM SurfaceStepResult :=
+    (domain? objective? : Option Term) (rows : Array (Nat × Term)) : CommandElabM SurfaceStepResult :=
   runTermElabM fun sectionFVars => withRef step <| withoutErrToSorry do
     let context ← instantiateLCtxMVars (← getLCtx)
     withLCtx' context do
       let presentation := state.typed.presentation.replaceFVars state.sectionFVars sectionFVars
-      let manual ← elabManualCertificates presentation objective? rows
+      let manual ← elabManualCertificates presentation domain? objective? rows
       let form ← match ← DCP.buildForm presentation manual with
         | .ok result => pure result
         | .error error => throwError error.reason
@@ -78,10 +80,12 @@ private def materializeTerminalDCP (state : ReformState) (step : Syntax)
         status := .terminal
       }
 
-/-- Elaborate terminal `dcp` with manual certificates for the selected current rows. -/
+/-- Elaborate terminal `dcp` with optional domain, objective, and named row certificates. -/
 @[morew_reformulation_step Morew.dcpStep]
 def elabDCP : StepHandler := fun state step => do
-  let `(reformulationStep| dcp $[using $objective:term]? $clauses:dcpConstraintClause*) := step
+  let `(reformulationStep|
+    dcp $[(domain := $domain:term)]? $[using $objective:term]?
+      $clauses:dcpConstraintClause*) := step
     | throwUnsupportedSyntax
   let mut selected : Std.HashSet Nat := {}
   let mut rows := #[]
@@ -94,6 +98,6 @@ def elabDCP : StepHandler := fun state step => do
     selected := selected.insert index
     rows := rows.push (index, proof)
   return { nameRequests := #[], materialize := fun _ =>
-    materializeTerminalDCP state step objective rows }
+    materializeTerminalDCP state step domain objective rows }
 
 end Morew.Elab.Reformulation

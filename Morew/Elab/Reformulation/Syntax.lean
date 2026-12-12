@@ -84,21 +84,14 @@ syntax (name := dcpConstraintClauseStx) "at " ident " using " term : dcpConstrai
 /-- Finish the reformulation with a DCP certificate. The resulting form preserves
 the objective, feasible set, and optimization sense.
 
-Automatic certification uses registered atoms and structural expression and
-constraint rules. Bounded side-condition search uses local proofs, structural
-signs, and scoped bounds. It also uses certified ranges from children checked
-while certifying the current expression. Scoped bounds are specialized by
-matching terms in the goal or connected comparisons, with their premises
-discharged from local evidence. Linear arithmetic uses comparisons connected
-to the goal. Comparison normalization exposes reducible aliases of scalar
-arithmetic.
-When search leaves an obligation, `using` supplies a `DCP.CertifiedMin`
-or `DCP.CertifiedMax` for the whole objective, and `at label using` supplies a
-`DCP.CertifiedConstraint` for the named constraint. Each supplied domain must
-contain all feasible points. -/
+Use `(domain := cert)` to supply a `DCP.CertifiedDomain` containing every
+feasible decision. The checker intersects it with the inferred domain.
+Supply a `DCP.CertifiedMin` or `DCP.CertifiedMax` for the whole objective
+with `using`, and a `DCP.CertifiedConstraint` for a complete named row with
+`at label using`. -/
 syntax (name := dcpStep)
-  withPosition("dcp" (" using " term)? (ppIndent(ppLine colGt dcpConstraintClause))*) :
-  reformulationStep
+  withPosition("dcp" (" (" &"domain" " := " term ")")? (" using " term)?
+    (ppIndent(ppLine colGt dcpConstraintClause))*) : reformulationStep
 
 /-- Declare a transformed problem together with its global-equivalence
 certificate. -/
