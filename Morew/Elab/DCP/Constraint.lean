@@ -39,13 +39,6 @@ private def tick (session : AnalysisSession) (expression : Expr) : CheckM Unit :
   unless ← session.spend do
     reject expression m!"exhausted morew.dcp.maxSearchSteps (limit {session.config.maxSearchSteps})"
 
-private def withInstances (instances : List Expr) (action : CheckM Expr) : CheckM Expr := do
-  match instances with
-  | [] => action
-  | inst :: rest =>
-    mapLetDeclZeta `_dcpConstraintFinite (← inferType inst) inst fun _ =>
-      withInstances rest action
-
 private def finiteInstance? (index : Expr) : MetaM (Option Expr) := do
   if ← isProp index then return none
   if let some inst ← synthInstance? (← mkAppM ``Fintype #[index]) then return some inst
@@ -302,7 +295,7 @@ private partial def certify (session : AnalysisSession) (prepared : PreparedDoma
     let some finite ← finiteInstance? index
       | reject body "pointwise comparisons require a finite index type"
     let (expanded, equivalence) ← expandPointwise session body relation lhs rhs index target
-    let result ← withInstances [finite] (certify session prepared point expanded)
+    let result ← Check.withInstances `_dcpConstraintFinite [finite] (certify session prepared point expanded)
     transport point original result (← mkAppM ``Iff.symm #[equivalence])
   else if let .forallE name index rest info := body then
     if ← Expr.depends point index then reject body "the family index type depends on a decision"
@@ -331,7 +324,7 @@ private partial def certify (session : AnalysisSession) (prepared : PreparedDoma
           mkAppOptM ``isEmptyElim #[some index, some empty, some motive, some i]
         else certify session prepared point (rest.instantiate1 i)
       let terms ← mkLambdaFVars #[i] term
-      return ← withInstances [finite] <|
+      return ← Check.withInstances `_dcpConstraintFinite [finite] <|
         mkAppM ``Morew.DCP.ConstraintDerivation.allOfFintype #[domain.convexity, terms]
   else
     reject body "expected True, conjunctions, comparisons, intervals, matrix domains, or finite families"
@@ -440,7 +433,7 @@ def AnalysisSession.deriveConstraint (session : AnalysisSession) (predicate : Ex
     let instances := ((← Expr.sourceFiniteInstancesSyntax predicate) ++
       (← session.finiteInstances domain.domain)).toList.eraseDups
     let result ← (prepared.withAlgebra (m := Constraint.CheckM) do
-      Constraint.withInstances instances do
+      Check.withInstances `_dcpConstraintFinite instances do
         withLocalDeclD `point prepared.input fun point =>
           Constraint.certify session prepared point (mkApp predicate point)).run
     let .ok result := result | return result

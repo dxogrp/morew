@@ -279,16 +279,21 @@ private meta def prepareDomainCore (source : Expr) (domain : DomainContext) :
   let (realGroup, realModule) ← Affine.Space.canonicalSpace q(ℝ)
   return { input, domain, group, module, realGroup, realModule }
 
+/-- Close temporary instance bindings while leaving metavariable instantiation to
+the enclosing derivation or constraint check. -/
+meta def Check.withInstances [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
+    (name : Name) (instances : List Expr) (action : m Expr) : m Expr := do
+  match instances with
+  | [] => action
+  | inst :: rest =>
+    mapLetDeclZeta name (← inferType inst) inst fun _ =>
+      Check.withInstances name rest action
+
 /-- Install canonical real algebra before the selected input algebra. -/
 meta def PreparedDomain.withAlgebra [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
-    (prepared : PreparedDomain)
-    (action : m Expr) : m Expr :=
-  install [prepared.realGroup, prepared.realModule, prepared.group, prepared.module]
-where
-  install : List Expr → m Expr
-    | [] => action
-    | inst :: rest => do
-      mapLetDeclZeta `_dcpAlgebra (← inferType inst) inst fun _ => install rest
+    (prepared : PreparedDomain) (action : m Expr) : m Expr :=
+  Check.withInstances `_dcpAlgebra
+    [prepared.realGroup, prepared.realModule, prepared.group, prepared.module] action
 
 /-- Fix the expected certificate algebra without consulting ambient instances again. -/
 meta def PreparedDomain.derivationType (prepared : PreparedDomain)

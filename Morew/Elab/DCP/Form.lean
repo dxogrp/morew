@@ -5,10 +5,11 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.DCP.Basic
+public meta import Morew.Elab.Affine.Domain
 public meta import Morew.Elab.DCP.Domain
-public meta import Morew.Elab.Cone.Space
 public meta import Morew.Elab.Reformulation.Presentation
 public meta import Morew.Elab.Rewrite.Decomposition
+public meta import Morew.Elab.State
 
 /-! Assemble a DCP form for an exact typed presentation. Named constraints remain
 whole rows; auxiliary domain guards neither replace nor add original constraints. -/
@@ -63,14 +64,6 @@ private meta def checkAt {α : Type} (expression : Expr) (description : MessageD
 
 private meta def inConstraint {α : Type} (entry : ConstraintEntry) (action : MetaM α) : FormM α :=
   checkAt entry.predicate (constraintDescription entry) action
-
-private meta def withInstances (name : Name) (instances : List Expr)
-    (action : FormM Expr) : FormM Expr := do
-  match instances with
-  | [] => instantiateMVars (← action)
-  | inst :: rest =>
-    mapLetDeclZeta name (← inferType inst) inst fun _ =>
-      withInstances name rest action
 
 private meta def objectiveCertificateKind : ObjectiveSense → Name
   | .minimize => ``Morew.DCP.CertifiedMin
@@ -274,11 +267,11 @@ private meta def buildFormCore (presentation : PresentationState)
   let session ← AnalysisSession.create config? evidence
   try
     let instances ← presentationFiniteInstances presentation
-    withInstances `_dcpFinite instances do
+    State.withInstances `_dcpFinite instances do
       -- Choose once. Failure inside form construction must not select different algebra.
       let (dataType, publicDataType) ← selectFormDataTypes presentation.domainType
       let args := dataType.getAppArgs
-      let form ← withInstances `_dcpFormAlgebra
+      let form ← State.withInstances `_dcpFormAlgebra
         [q(inferInstance : AddCommGroup ℝ), q(inferInstance : Module ℝ ℝ),
           args[1]!, args[2]!, args[3]!] <|
         buildWithAlgebra presentation manual session canonical
