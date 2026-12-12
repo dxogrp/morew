@@ -81,11 +81,11 @@ run_elab do
 
 private noncomputable def shifted (A : SymmMatrix 3) := A.toMatrix + 1
 
--- Structural symmetry can use the same charged expansion as the affine proof.
+-- The matrix argument must expose its affine operations.
 run_elab do
   let term ← `(fun A : SymmMatrix 3 => Fn.lambdaMax (shifted A))
-  withoutExpansion term .convex false
-  assertDCP term .convex
+  assertRejected term .convex
+  assertDCP (← `(fun A : SymmMatrix 3 => Fn.lambdaMax (A.toMatrix + 1))) .convex
 
 open scoped Matrix.Norms.L2Operator in
 run_elab do

@@ -152,17 +152,10 @@ run_elab do
     assertRejected term .constant
     withoutExpansion term .constant false
 
--- Helpers exposing constant children and their ranges use the enclosing expansion budget.
+-- Only the checked child supplies this range, without unfolding value helpers.
 run_elab do
-  for term in #[
-      ← `(fun x : ℝ => Real.exp (wrappedOne x)),
-      ← `(fun x : ℝ => zeroAbove (wrappedOne x))] do
-    let source ← MorewTest.Affine.elaborate term
-    let domain ← univDomain source
-    check source domain .constant
-    check source domain .constant false (some { maxExpansionDepth := 0 })
-    check source domain .constant false (some { maxExpansionSteps := 0 })
-    check source domain .constant true (some { maxExpansionDepth := 1, maxExpansionSteps := 1 })
+  withoutExpansion (← `(fun x : ℝ => zeroAbove (one x))) .constant
+  withoutExpansion (← `(fun x : ℝ => zeroAbove (wrappedOne x))) .constant false
 
 end
 

@@ -216,8 +216,7 @@ private def normalizeCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT M
         let scalar ← exposeCoordinate projection
         if scalar != projection && scalar != term then return .visit scalar
     if term.isApp || term.isProj || term.isFVar then
-      -- A range callback can change transparency. Leave named problems intact
-      -- so that the comparison graph can use the caller's reduction settings.
+      -- Leave named problem fields opaque during comparison indexing.
       let reduced ← Expr.reduceStructure term (preserveLets := true) (unfoldProblems := false)
       if reduced != term then return .visit reduced
     if operands then return .done (← realScalarProduct term)

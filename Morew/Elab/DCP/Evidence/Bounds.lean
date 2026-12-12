@@ -53,6 +53,12 @@ private def Term.operand : Term → Operand
     let r := y.operand
     if l.factor == 0 then { r with offset := l.offset + r.offset }
     else if r.factor == 0 then { l with offset := l.offset + r.offset }
+    else if l.factor == r.factor then
+      -- Keep the common scale outside a sum. In particular, a budget x + y ≤ b
+      -- bounds the remaining slack c - x - y without a new comparison search.
+      let a : Q(ℝ) := l.key
+      let b : Q(ℝ) := r.key
+      ⟨q($a + $b), l.factor, l.offset + r.offset⟩
     else ⟨key, 1, 0⟩
 
 private def Term.mul (a : Rat) (x : Term) : Term :=

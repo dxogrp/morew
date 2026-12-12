@@ -161,60 +161,28 @@ meta def AnalysisSession.reduce (session : AnalysisSession) (point expression : 
 
 namespace Check
 
-/-- Internal lazy source of checked output-range facts. -/
-meta structure RangeProducer where
-  /-- Whether the producer can still supply a fact. -/
-  mayHaveFact : MetaM Bool
-  /-- Offer stable certificates only for accepted functions. Use the same stability
-  contract as `Evidence.CheckedRanges`. -/
-  useRelevant : Evidence.CheckedRanges
+/-- All range certificates proved by a child, closed over its own binders. -/
+meta structure OutputRanges where
+  entries : Array Evidence.Search.Range := #[]
 
-/-- Optional lazy range evidence retained by a checked expression. -/
-meta abbrev OutputRanges := Option RangeProducer
+/-- Preserve every useful bound when two certified subexpressions are combined. -/
+meta def OutputRanges.join (left right : OutputRanges) : OutputRanges :=
+  { entries := left.entries ++ right.entries }
 
-/-- Visit the left producer before the right producer. -/
-meta def OutputRanges.join : OutputRanges → OutputRanges → OutputRanges
-  | none, right => right
-  | left, none => left
-  | some left, some right => some {
-    mayHaveFact := do if ← left.mayHaveFact then pure true else right.mayHaveFact
-    useRelevant := fun proceed specialize use => do
-      if let some proof ← left.useRelevant proceed specialize use then return some proof
-      unless ← proceed do return none
-      right.useRelevant proceed specialize use }
+/-- Close each proof over a sum index, membership, coordinate or local definition. -/
+meta def OutputRanges.bind (ranges : OutputRanges) (close : Expr → MetaM Expr)
+    (binder : Bool := true) : MetaM OutputRanges := do
+  let entries ← ranges.entries.mapM fun r => do
+    return { proof := ← close r.proof, arity := if binder then r.arity + 1 else r.arity
+             : Evidence.Search.Range }
+  return { entries }
 
-/-- Test whether any lazy range facts remain available. -/
-meta def OutputRanges.mayHaveFact : OutputRanges → MetaM Bool
-  | none => pure false
-  | some provide => provide.mayHaveFact
-
-/-- Generate a bound range in its original scope, then consume its closed proof
-in the caller context, which may contain additional hypotheses. -/
-meta def OutputRanges.bind (ranges : OutputRanges) (close : Expr → MetaM Expr) :
-    MetaM OutputRanges := do
-  let some provide := ranges | return none
-  let context ← getLCtx
-  let instances ← getLocalInstances
-  return some {
-    mayHaveFact := withLCtx context instances provide.mayHaveFact
-    useRelevant := fun proceed specialize use => do
-      let caller ← getLCtx
-      let callerInstances ← getLocalInstances
-      withLCtx context instances <| provide.useRelevant proceed
-        (fun function domain => do
-          let function ← close function
-          let domain ← close domain
-          withLCtx caller callerInstances (specialize function domain))
-        (fun specializations proof => do
-          let proof ← close proof
-          withLCtx caller callerInstances (use specializations proof)) }
-
-/-- Internal checked expression together with lazy ranges and scheduling information. -/
+/-- A certified expression and the established ranges available to parents. -/
 meta structure Result where
   /-- Certificate for the exact source expression. -/
   derivation : Expr
-  /-- Deferred range facts available to enclosing compositions. -/
-  ranges : OutputRanges := none
+  /-- Checked range facts available to enclosing compositions. -/
+  ranges : OutputRanges := {}
   /-- A constant or successful non-expanding affine probe; used only to schedule later probes. -/
   directlyAffine : Bool := false
 

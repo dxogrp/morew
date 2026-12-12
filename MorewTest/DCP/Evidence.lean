@@ -5,7 +5,6 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import MorewTest.DCP.Evidence.Comparisons
-public import MorewTest.DCP.Evidence.Ranges
 public import MorewTest.DCP.Evidence.Structural
 public import MorewTest.DCP.Evidence.Transactions
 

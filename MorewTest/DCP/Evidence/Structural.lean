@@ -97,7 +97,7 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   lambdaTelescope source fun locals goal => do
     let bounds := (Array.range 30).map fun k =>
       (`bound, bound.beta #[locals[0]!, mkNatLit k])
-    withLocalDeclsDND bounds fun _ => checkEvidenceExpr goal (maxSteps := 256)
+    withLocalDeclsDND bounds fun _ => checkEvidenceExpr goal
 
 -- Structural signs can combine with a local bound on the other summand.
 run_cmd Lean.Elab.Command.liftTermElabM do
@@ -134,12 +134,12 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x : ℕ → ℝ) (i : ℕ)
     (_ : ∀ j, 1 ≤ x j + x j + x j + x j + x j + x j + x j + x j + x j + x j) =>
-    0 < x i + x i + x i + x i + x i + x i + x i + x i + x i + x i)) (maxSteps := 256)
+    0 < x i + x i + x i + x i + x i + x i + x i + x i + x i + x i))
   checkEvidence (← `(fun (x : ℕ → ℝ) (i : ℕ)
     (_ : ∀ j, 1 ≤ Real.exp (x j) + Real.exp (x j) + Real.exp (x j) +
       Real.exp (x j) + Real.exp (x j) + Real.exp (x j) + Real.exp (x j) + x j) =>
     0 < Real.exp (x i) + Real.exp (x i) + Real.exp (x i) + Real.exp (x i) +
-      Real.exp (x i) + Real.exp (x i) + Real.exp (x i) + x i)) (maxSteps := 256)
+      Real.exp (x i) + Real.exp (x i) + Real.exp (x i) + x i))
 
 -- Numeric evidence uses the goal's canonical real order despite unrelated local instances.
 run_cmd Lean.Elab.Command.liftTermElabM do
@@ -207,9 +207,9 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     from fun x _ => (sq_nonneg x : (0 : ℝ) ≤ x ^ 2)))
   for facts in #[#[exponential, square], #[square, exponential]] do
     checkEvidence (← `(Set.MapsTo (fun x : ℝ => max (Real.exp x) (x ^ 2))
-      Set.univ (Set.Ici 0))) (facts := facts) (maxSteps := 256)
+      Set.univ (Set.Ici 0))) (facts := facts)
     checkEvidence (← `(Set.MapsTo (fun x : ℝ => max (x ^ 2) (Real.exp x))
-      Set.univ (Set.Ici 0))) (facts := facts) (maxSteps := 256)
+      Set.univ (Set.Ici 0))) (facts := facts)
 
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (s : Finset ℕ) (w : ℕ → ℝ)
@@ -288,13 +288,6 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     fun (x : ℝ) (_ : PLift (0 < x)) => 0 < Real.sqrt x))
   lambdaTelescope statement fun parameters goal => do
     let positive ← mkProjection parameters[1]! `down
-    let premise ← inferType positive
-    let extra (target : Expr) : MetaM (Option Expr) := do
-      return if ← isDefEq target premise then some positive else none
-    let before ← getMCtx
-    let some proof ← Evidence.prove? goal (extra := extra)
-      | throwError "square root sign did not use the supplied premise"
-    MorewTest.assertExprMVarStateUnchanged before "DCP structural premise callback"
-    MorewTest.checkCompleteWithKernel proof "incomplete structural premise evidence"
+    checkEvidenceExpr goal (facts := #[positive])
 
 end MorewTest.DCP.Evidence

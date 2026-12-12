@@ -37,6 +37,8 @@ run_elab do
 
 run_elab do
   check (← `(fun (x y : ℝ) (_ : 1 ≤ y) (_ : y ≤ 2 * (x + 1) - 2) => 0 < x))
+  check (← `(fun (x y : ℝ) (_ : x + y ≤ 4) => 0 < 5 - x - y))
+  check (← `(fun (x y : ℝ) (_ : x + y ≤ 5) => 0 < 5 - x - y)) false
   check (← `(fun (x y : ℝ) (_ : x + y = 2) => 1 ≤ x + y))
   check (← `(fun (x y : ℝ) (_ : 1 ≤ y) (_ : 3 * x + 1 < 0) => x < y))
   check (← `(fun (x : ℝ) (_ : -2 * x ≤ -1) => 1 / 2 ≤ x))

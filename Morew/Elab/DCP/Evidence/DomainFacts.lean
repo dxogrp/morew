@@ -16,13 +16,7 @@ open Lean Lean.Meta Qq Comparison
 
 -- The bound proof in a literal Fin index does not affect discovery.
 private def key (point term : Expr) : Expr :=
-  (comparisonTermKey term).abstract #[point]
-
--- A projection can follow an indexed application, as in (x i).1.
-private partial def familyHead (term : Expr) : Expr :=
-  match term.getAppFn with
-  | .proj name idx base => .proj name idx (familyHead base)
-  | head => head
+  (linkKey term).abstract #[point]
 
 -- Record all the terms of a joint predicate at the same projection. Keep open
 -- families as templates, to be specialized by the usual scoped proof search.
@@ -43,7 +37,7 @@ private partial def collect (point type : Expr) (parameters : Array Expr := #[])
   let mut families := #[]
   for term in ← connectedTerms comparison do
     if parameters.any (fun i => term.containsFVar i.fvarId!) then
-      let head := familyHead term
+      let head := (familyView term).1
       unless parameters.any (fun i => head.containsFVar i.fvarId!) do
         families := families.push (key point head)
     else
@@ -60,12 +54,9 @@ def admit (index : DomainFacts) (domain right : Expr) : MetaM DomainFacts := do
     let mut positions := index.positions
     if right.isAppOfArity ``Set.ofPred 2 then
       positions := positions.insert right.appArg! position
-    let mut bounds := index.bounds
     if let some body := row.comparison? then
       let comparison := body.instantiate1 point
       positions := positions.insert (← mkLambdaFVars #[point] (comparisonTermKey comparison)) position
-      if let some order := OrderGoal.ofComparison? comparison then
-        bounds := indexBound bounds order position (key point)
     let mut occurrences := index.occurrences
     for term in row.terms do
       occurrences := occurrences.insert term ((occurrences[term]?.getD #[]).push position)
@@ -73,7 +64,7 @@ def admit (index : DomainFacts) (domain right : Expr) : MetaM DomainFacts := do
     for head in row.families do
       families := families.insert head ((families[head]?.getD #[]).push position)
     return {
-      domain, guards := index.guards.push row, positions, bounds, occurrences, families
+      domain, guards := index.guards.push row, positions, occurrences, families
       matrices := if matrix then index.matrices.push position else index.matrices }
 
 private def project (index : DomainFacts) (h : Expr) (position : Nat) : Expr := Id.run do
@@ -115,12 +106,32 @@ private def fact (index : DomainFacts) (point h : Expr) (position : Nat) : Expr 
   | none => proof
   | some body => mkApp2 (mkConst ``id [.zero]) (body.instantiate1 point) proof
 
+-- Include scalar arguments that a structural sign rule might need. Do not
+-- descend into coordinate indices, types, instances or arbitrary functions.
+private def anchors (comparison : Expr) : MetaM (Array Expr) := do
+  let mut terms ← comparisonTargets #[comparison]
+  let mut seen : ExprSet := {}
+  let mut cursor := 0
+  while let some term := terms[cursor]? do
+    cursor := cursor + 1
+    if seen.contains term then continue
+    seen := seen.insert term
+    let children := if let some (_, operands) := arithmeticApplication? term then operands
+      else if #[``Real.sqrt, ``Real.log, ``Real.exp, ``abs, ``Inv.inv,
+          ``PosPart.posPart, ``NegPart.negPart].any term.isAppOf && term.isApp then
+        #[term.appArg!]
+      else if term.isAppOfArity ``HPow.hPow 6 then #[term.appFn!.appArg!]
+      else #[]
+    for child in children do
+      if hasComparisonAnchor child && !seen.contains child then terms := terms.push child
+  return terms
+
 -- Follow complete comparisons and select templates by their varying heads.
--- Only a specialized template supplies new concrete coordinates.
-private def connected (index : DomainFacts) (point comparison : Expr)
-    (graph : ComparisonGraph := {}) :
+-- Reuse an observed coordinate tuple across a guard like x i ≤ y i, but
+-- leave all template instantiation and type checking to Facts.atOperands.
+private def connected (index : DomainFacts) (links : ExprMap (Array Expr)) (point comparison : Expr) :
     MetaM (Array Nat) := do
-  let mut pending := (← connectedTerms comparison).map (key point)
+  let mut pending := (← anchors comparison).map (key point)
   let mut visited : Std.HashSet Nat := {}
   let mut seen : ExprSet := {}
   let mut selected := #[]
@@ -130,13 +141,15 @@ private def connected (index : DomainFacts) (point comparison : Expr)
     if seen.contains term then continue
     seen := seen.insert term
     Core.checkSystem "DCP domain guard selection"
-    -- An existing local comparison can connect two independent guards.
-    -- Its keys use the live evaluation point.
-    for i in graph.occurrences[term.instantiate1 point]?.getD #[] do
-      for neighbor in graph.terms[i]! do
-        pending := pending.push (neighbor.key.abstract #[point])
+    if let some neighbors := links[term.instantiate1 point]? then
+      pending := pending ++ neighbors.map fun neighbor => neighbor.abstract #[point]
     let ground := index.occurrences[term]?.getD #[]
-    let templates := index.families[familyHead term]?.getD #[]
+    let templates := index.families[term.getAppFn]?.getD #[]
+    if term.isApp then
+      for position in templates do
+        for head in index.guards[position]!.families do
+          let other := mkAppN head term.getAppArgs
+          unless seen.contains other do pending := pending.push other
     for position in ground ++ templates do
       if visited.contains position then continue
       visited := visited.insert position
@@ -145,110 +158,24 @@ private def connected (index : DomainFacts) (point comparison : Expr)
       pending := pending ++ row.terms ++ row.families
   return selected.qsort (· < ·)
 
-private def current? : SearchM (Option (DomainFacts × Expr × Expr)) := do
-  let context ← read
-  let some index := context.domainFacts? | return none
-  let some (point, domain) := context.evaluation? | return none
-  let some h := context.membership? | return none
-  unless domain == index.domain do return none
-  return some (index, point, h)
-
--- Use only the live proof table and projections from the current domain.
--- A shared threshold may be a parameter, a decision variable or a named constant.
-private def exactOrder? (domain? : Option (DomainFacts × Expr × Expr)) (byType : ExprMap Expr)
-    (order : OrderGoal) : MetaM (Option Expr) := do
-  if let some proof := byType[order.expr]? then return some proof
-  let a : Q(ℝ) := order.left
-  let b : Q(ℝ) := order.right
-  let reversed : Expr := if order.strict then q($b > $a) else q($b ≥ $a)
-  if let some proof := byType[reversed]? then return some proof
-  let some (index, point, h) := domain? | return none
-  let predicate ← mkLambdaFVars #[point] (comparisonTermKey order.expr)
-  let some position := index.positions[predicate]? | return none
-  return some (index.fact point h position)
-
--- Follow only inequalities pointing toward the requested bound. In particular,
--- proving 0 < t from 1 ≤ t must not visit all the rows t ≤ x i. Each residual
--- is tried once per direction, with the usual search and depth limits.
-private partial def followBounds (domain? : Option (DomainFacts × Expr × Expr)) (byType : ExprMap Expr)
-    (localBounds : BoundIndex Expr) (target : OrderGoal) (lower : Bool) (depth : Nat) :
-    SearchM (Option Expr) := do
-  let visited ← IO.mkRef ({} : ExprSet)
-  let rec visit (order : OrderGoal) (depth : Nat) : SearchM (Option Expr) := do
-    let k := comparisonTermKey order.expr
-    if (← visited.get).contains k then return none
-    visited.modify (·.insert k)
-    if let some proof ← exactOrder? domain? byType order then return some proof
-    if !order.strict then
-      if let some proof ← exactOrder? domain? byType { order with strict := true } then
-        return some (← mkAppM ``le_of_lt #[proof])
-    let endpoint := comparisonTermKey (order.endpoint !lower)
-    let localProofs := localBounds[(lower, endpoint)]?.getD #[]
-    let positions := match domain? with
-      | some (index, point, _) => index.bounds[(lower, endpoint.abstract #[point])]?.getD #[]
-      | none => #[]
-    if localProofs.isEmpty && positions.isEmpty then return none
-    unless ← withinDepth depth do return none
-    let next := fun residual => visit residual (depth + 1)
-    if let some result ← tryThreshold order lower localProofs (some next) then return some result
-    let some (index, point, h) := domain? | return none
-    for position in positions do
-      if (← get).exhausted then break
-      let proof := index.fact point h position
-      if let some result ← tryThreshold order lower #[proof] (some next) then return some result
-    return none
-  visit target depth
-
-private def proveOrder (byType : ExprMap Expr) (bounds : BoundIndex Expr)
-    (target : OrderGoal) (depth : Nat) (domain? : Option (DomainFacts × Expr × Expr) := none) :
-    SearchM (Option Expr) := do
-  for lower in #[true, false] do
-    unless isClosedExpression (target.endpoint lower) do continue
-    if let some proof ← followBounds domain? byType bounds target lower depth then return some proof
-  return none
-
-/-- Structural rules may follow bounds already selected for this premise.
-They cannot introduce new guards or specialize other families here. -/
-def fromBounds (linear : LinearFacts) (comparison : Expr) (depth : Nat) :
-    SearchM (Option Expr) := do
-  let some (order, transport) ← signBound? comparison | return none
-  return (← proveOrder linear.byType linear.bounds order depth).map transport
-
-/-- Try a bound on the requested endpoint first. Otherwise supply just the
-connected guard projections to the existing scoped and arithmetic rules. -/
-def forGoal (goal : Expr) (facts : Array Expr) (byType : ExprMap Expr)
-    (localBounds : BoundIndex Expr) (depth : Nat) : SearchM (Option Expr × Array Expr) := do
-  let some (index, point, h) ← current? | return (none, facts)
-  let mut selected := facts
-  if index.hasBase then
+/-- Select projections from the immutable domain by normalized operands.
+No row is certified or added as part of this lookup. -/
+def select (goal : Expr) : SearchM (Array Expr) := do
+  let ctx ← read
+  let some guards := ctx.domainFacts? | return #[]
+  let some (point, domain) := ctx.evaluation? | return #[]
+  let some h := ctx.membership? | return #[]
+  unless domain == guards.domain do return #[]
+  let mut selected := #[]
+  if guards.hasBase then
     let mut base := h
-    for _ in [:index.guards.size] do base := mkProj ``And 0 base
+    for _ in [:guards.guards.size] do base := mkProj ``And 0 base
     selected := selected.push base
-  let shape ← reduceMembership goal
-  if isMatrixPredicate shape then
-    for position in index.matrices do
-      selected := selected.push (index.fact point h position)
-    return (none, selected)
-  let some comparison ← realComparison? shape | return (none, selected)
-  let comparison ← normalizeComparisonOperands comparison spend
-  if let some target := OrderGoal.ofComparison? comparison then
-    if let some proof ← proveOrder byType localBounds target depth (some (index, point, h)) then
-      return (some proof, selected)
-  for position in ← index.connected point comparison do
-    selected := selected.push (index.fact point h position)
-  return (none, selected)
-
-/-- A structural premise or a specialized family can expose a new term.
-Retrieve its connected guards in the same scope as the other linear facts. -/
-def additional (comparison : Expr) (linear : LinearFacts) : SearchM (Array Expr) := do
-  let some (index, point, h) ← current? | return #[]
-  let mut facts := #[]
-  let graph ← linear.comparisonGraph (← comparisonGraphView?)
-  for position in ← index.connected point comparison graph do
-    let proof := index.fact point h position
-    let type ← inferType proof
-    unless linear.sourceTypes.contains type || linear.byType.contains type do
-      facts := facts.push proof
-  return facts
+  let positions ← if isMatrixPredicate goal then pure guards.matrices
+    else if let some cmp ← realComparison? goal then guards.connected ctx.index.links point cmp
+    else pure #[]
+  for position in positions do
+    selected := selected.push (guards.fact point h position)
+  return selected
 
 end Morew.Elab.DCP.Evidence.Search.DomainFacts

@@ -60,7 +60,7 @@ where
             mkLetFVars #[binding] expression (generalizeNondepLet := false)
           return {
             derivation := ← close result.derivation
-            ranges := ← result.ranges.bind close }
+            ranges := ← result.ranges.bind close false }
       let expand (selection? : Option AtomSelection) : CheckM (Option Result) := do
         let some step ← ExceptT.mk (ctx.reduction.unfoldStep? body depth) | return none
         let expanded := step.expression
@@ -239,12 +239,12 @@ where
     -- Constant outer atoms need only domain evidence; otherwise try exact affine inputs.
     let direct ← attempt ctx body do
       let (certificate, range) ← if app.curvature == .constant then
-          let range ← domainProof none
+          let range ← domainProof {}
           let certificate ← mkAppM ``Morew.DCP.Derivation.compConstantOuter
             #[app.atom, source, ctx.domain.convexity, range]
           pure (certificate, range)
         else if (← ctx.reduction.reduce point app.argument) == point then
-          let range ← domainProof none
+          let range ← domainProof {}
           let smaller ← withLocalDeclD `x (← inferType point) fun x => do
             let membership ← mkAppM ``Set.Mem #[ctx.domain.domain, x]
             withLocalDeclD `hx membership fun hx => do
@@ -266,7 +266,7 @@ where
           -- so structural symmetry can use their matrix operations directly.
           let range ← if matrixInput then
               mapsTo ctx (← inferType composition).bindingDomain! app.argument
-            else domainProof none
+            else domainProof {}
           pure (mkApp composition range, range)
       return {
         derivation := ← finish ctx point body certificate required
@@ -437,7 +437,7 @@ where
         if n > (← ctx.session.remaining) then
           reject argument "coordinate family exceeds the remaining search budget"
         let mut values := #[]
-        let mut ranges : OutputRanges := none
+        let mut ranges : OutputRanges := {}
         for k in [:n] do
           let i ← mkAppM ``Fin.ofNat #[mkNatLit n, mkNatLit k]
           let (derivation, childRanges) ← tryCatchThe Expr.Error (deriveAt ctx i) fun specialized => do
@@ -603,7 +603,7 @@ where
           tick ctx membership .evidence
           if let some absent ← proveFinsetMembership? membership (negated := true) then
             let impossible ← mkFalseElim (← derivationType i) (mkApp absent hi)
-            return (← mkLambdaFVars #[hi] impossible, none)
+            return (← mkLambdaFVars #[hi] impossible, {})
         let child ← reify (← ctx.enterBinder) point (mkApp terms i) required depth
         return (← mkLambdaFVars #[hi] child.derivation,
           ← child.ranges.bind (mkLambdaFVars #[hi] ·))

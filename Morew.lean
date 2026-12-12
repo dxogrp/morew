@@ -78,15 +78,15 @@ public import Morew.Elab.DCP.Check.Support
 public import Morew.Elab.DCP.Constraint
 public import Morew.Elab.DCP.Domain
 public import Morew.Elab.DCP.Evidence
+public import Morew.Elab.DCP.Evidence.Bounds
 public import Morew.Elab.DCP.Evidence.Comparison
 public import Morew.Elab.DCP.Evidence.ComparisonIndex
+public import Morew.Elab.DCP.Evidence.Context
 public import Morew.Elab.DCP.Evidence.DomainFacts
 public import Morew.Elab.DCP.Evidence.Facts
 public import Morew.Elab.DCP.Evidence.Matrix
 public import Morew.Elab.DCP.Evidence.Normalization
-public import Morew.Elab.DCP.Evidence.Ranges
 public import Morew.Elab.DCP.Evidence.Rules
-public import Morew.Elab.DCP.Evidence.SearchContext
 public import Morew.Elab.DCP.Evidence.Signs
 public import Morew.Elab.DCP.Form
 public import Morew.Elab.DCP.Match

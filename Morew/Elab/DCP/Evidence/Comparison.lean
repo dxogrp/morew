@@ -65,35 +65,9 @@ def OrderGoal.transProof (left right : OrderGoal) (first second : Expr) (strict 
   let second ← if right.strict then mkAppM ``le_of_lt #[second] else pure second
   return some (← mkAppM ``le_trans #[first, second])
 
-/-- Select the left endpoint when `left` is true and the right endpoint otherwise. -/
-def OrderGoal.endpoint (goal : OrderGoal) (left : Bool) : Expr :=
-  if left then goal.left else goal.right
-
 /-- Replace the selected endpoint while retaining the comparison's strictness. -/
 def OrderGoal.replace (goal : OrderGoal) (left : Bool) (value : Expr) : OrderGoal :=
   if left then { goal with left := value } else { goal with right := value }
-
-/-- Cancel a positive real factor on the bounded term of an inequality.
-`lower` selects which endpoint supplies the threshold. `factorLeft` selects
-the position of the factor in the product. -/
-def OrderGoal.cancelPositiveFactor (bound : OrderGoal) (proof term factor positive : Expr)
-    (lower factorLeft : Bool) : MetaM (OrderGoal × Expr) := do
-  let rule := match lower, bound.strict, factorLeft with
-    | true, true, true => ``div_lt_iff₀'
-    | true, true, false => ``div_lt_iff₀
-    | true, false, true => ``div_le_iff₀'
-    | true, false, false => ``div_le_iff₀
-    | false, true, true => ``lt_div_iff₀'
-    | false, true, false => ``lt_div_iff₀
-    | false, false, true => ``le_div_iff₀'
-    | false, false, false => ``le_div_iff₀
-  let threshold : Q(ℝ) := bound.endpoint lower
-  let factor : Q(ℝ) := factor
-  let relation ← mkAppOptM rule #[some q(ℝ), none, none, none,
-    some term, some threshold, some factor, some positive]
-  let proof ← mkAppM ``Iff.mpr #[relation, proof]
-  let bound := (bound.replace lower q($threshold / $factor)).replace (!lower) term
-  return (bound, proof)
 
 /-- Express a sign condition as a comparison with zero. -/
 def OrderGoal.ofSign (sign : Sign) (value : Expr) : OrderGoal :=

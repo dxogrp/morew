@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.Elab.DCP.Evidence.Rules
-public meta import Morew.Elab.DCP.Evidence.SearchContext
+public meta import Morew.Elab.DCP.Evidence.Context
 
 /-! Prepare matrix-domain evidence from scoped guards and positive identity margins. -/
 

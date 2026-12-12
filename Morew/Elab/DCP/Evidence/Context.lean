@@ -1,0 +1,163 @@
+/-
+Copyright 2026 Hao Zhu
+SPDX-License-Identifier: Apache-2.0
+-/
+module
+
+public import Morew.Elab.Evidence
+
+/-! Fixed inputs and resource accounting for domain evidence. -/
+
+public meta section
+
+namespace Morew.Elab.DCP.Evidence
+
+open Lean Lean.Meta
+
+/-- Why a bounded evidence search ended without a proof. -/
+inductive Failure where
+  /-- No applicable proof was found. -/
+  | unavailable
+  /-- The available step allowance prevented a branch from completing. -/
+  | steps
+  /-- An obligation or Lean recursion depth limit was reached. -/
+  | depth
+  /-- The evidence search reached its internal heartbeat limit. -/
+  | heartbeats
+  deriving Inhabited, BEq
+
+namespace Search
+
+/-- Resource failures observed by the current search. -/
+structure SearchState where
+  /-- A step request was refused during this search. -/
+  exhausted : Bool := false
+  /-- A nested obligation reached the depth limit. -/
+  depthLimited : Bool := false
+
+/-- Close a proof over its scope before retaining it for specialization. -/
+structure ScopedTemplate where
+  /-- The proof closed over its scoped arguments. -/
+  proof : Expr
+  /-- The number of leading arguments to open for specialization. -/
+  arity : Nat
+
+
+/-- Indexed propositions in one scope. Templates have only coordinate and support binders. -/
+structure Facts where
+  exact : ExprMap Expr := {}
+  templates : Std.HashMap Name (Array ScopedTemplate) := {}
+  comparisons : Array Expr := #[]
+  /-- Adjacency of normalized operands in ground comparisons. -/
+  links : ExprMap (Array Expr) := {}
+  memberships : Array Expr := #[]
+
+/-- The terms of an admitted guard, abstracted over the evaluation point. -/
+structure DomainGuard where
+  /-- Complete comparison terms that can connect this guard to another one. -/
+  terms : Array Expr := #[]
+  /-- Heads of terms depending on quantified indices. -/
+  families : Array Expr := #[]
+  /-- A single comparison, when the guard itself proves one. -/
+  comparison? : Option Expr := none
+  deriving Inhabited
+
+/-- An index for one left-associated intersection. Positions describe projections,
+so no proof or local hypothesis has to survive a change of search scope. -/
+structure DomainFacts where
+  /-- The exact domain for which these projections are valid. -/
+  domain : Expr
+  /-- A pre-existing domain outside the chain of admitted guards. -/
+  hasBase : Bool := false
+  /-- Admitted guards in intersection order. -/
+  guards : Array DomainGuard := #[]
+  /-- Raw and canonical predicates for exact lookup. -/
+  positions : ExprMap Nat := {}
+  /-- Ground comparisons by term. -/
+  occurrences : ExprMap (Array Nat) := {}
+  /-- Quantified guards by the head of a varying term. -/
+  families : ExprMap (Array Nat) := {}
+  /-- Matrix guards, including positive margins. -/
+  matrices : Array Nat := #[]
+
+/-- The source and domain of a checked range remain in its proof type.
+Leading binders are closed by the enclosing sum or coordinate family. -/
+structure Range where
+  proof : Expr
+  arity : Nat := 0
+
+/-- Domain and hypotheses are fixed throughout an evaluation. Only a binder
+can introduce another local fact. -/
+structure Context where
+  facts : Array Expr := #[]
+  charge : MetaM Bool := pure true
+  remaining? : Option (MetaM Nat) := none
+  extra : Expr → MetaM (Option Expr) := fun _ => pure none
+  ranges : Array Range := #[]
+  evaluation? : Option (Expr × Expr) := none
+  domainFacts? : Option DomainFacts := none
+  membership? : Option Expr := none
+  index : Facts := {}
+  active : ExprSet := {}
+
+/-- Evidence search with a scoped context and resource-failure state. -/
+abbrev SearchM := ReaderT Context (StateRefT SearchState MetaM)
+
+/-- Check that an expression uses the expected operation and instances. -/
+def canonical (source expected : Expr) (operands : Nat) : MetaM Bool := do
+  return (← Expr.operationPrefixMismatch? source expected operands).isNone
+
+/-- Charge one step and record a refusal from the caller. -/
+def spend : SearchM Bool := do
+  if ← (← read).charge then return true
+  modify fun state => { state with exhausted := true }
+  return false
+
+/-- Check the nested-obligation limit and record a refusal. -/
+def withinDepth (depth : Nat) : SearchM Bool := do
+  if depth < 64 then return true
+  modify fun state => { state with depthLimited := true }
+  return false
+
+/-- Restore failed unification and auxiliary declarations without restoring the search budget. -/
+def attemptProof (goal? : Option Expr) (action : SearchM (Option Expr)) :
+    SearchM (Option Expr) := do
+  let saved ← (saveState : MetaM SavedState)
+  let result ← try
+    let some proof ← action | pure none
+    let proof ← instantiateMVars proof
+    if ← Morew.Elab.Evidence.complete proof then
+      let type ← inferType proof
+      let valid ← match goal? with
+        | some goal => isDefEq type goal
+        | none => isProp type
+      pure (if valid then some proof else none)
+    else pure none
+  catch exception =>
+    if exception.isInterrupt || exception.isMaxRecDepth || exception.isMaxHeartbeat then
+      saved.restore
+      setEnv saved.core.env
+      throw exception
+    pure none
+  if result.isNone then
+    saved.restore
+    setEnv saved.core.env
+  return result
+
+/-- Attempt a proof of the exact goal, restoring failed metavariable and environment changes. -/
+def attempt (goal : Expr) (action : SearchM (Option Expr)) : SearchM (Option Expr) :=
+  attemptProof (some goal) action
+
+/-- An opened proof template with its arguments awaiting specialization. -/
+structure ScopedFact where
+  /-- The proof after applying its scoped arguments. -/
+  proof : Expr
+  /-- Arguments that must be completely instantiated before accepting the proof. -/
+  pending : Array Expr := #[]
+
+/-- Extend a scoped fact with a bound argument. -/
+def ScopedFact.apply (fact : ScopedFact) (argument : Expr) : ScopedFact :=
+  { proof := mkApp fact.proof argument, pending := fact.pending.push argument }
+
+end Search
+end Morew.Elab.DCP.Evidence

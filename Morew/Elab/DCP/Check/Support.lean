@@ -101,7 +101,7 @@ private meta def exposeRangeList? (list : MetaM Expr) : MetaM (Option Expr) := d
 
 /-- Search for evidence while preserving shared budget diagnostics. -/
 meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr := #[])
-    (ranges : OutputRanges := none) (point? : Option Expr := none) :
+    (ranges : OutputRanges := {}) (point? : Option Expr := none) :
     MetaM (Except Evidence.Failure Expr) := do
   let denials := (← denialMarker ctx.session)
   let domainFacts? ← if goal.isAppOf ``Set.MapsTo then ctx.session.domainFacts? ctx.domain.domain
@@ -109,8 +109,7 @@ meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr := #[])
   let result ← Evidence.Search.prove goal {
     facts, domainFacts?, extra := ctx.session.evidence.prove?
     charge := charge ctx.session .evidence, remaining? := some ctx.session.remaining
-    checkedRanges := ranges.map (·.useRelevant), evaluation? := point?.map (·, ctx.domain.domain)
-    rules := fun _ _ _ => pure none, ranges := none }
+    ranges := ranges.entries, evaluation? := point?.map (·, ctx.domain.domain) }
   match result with
   | .ok proof => return .ok proof
   | .error failure =>
@@ -202,9 +201,23 @@ meta def preferUniformEvidenceFailure (uniform specialized : Expr.Error) : Expr.
     uniform
   else specialized
 
+-- Retain the indices and support assumptions in scope at the failing occurrence.
+private meta def describeCondition (condition : Expr) : MetaM MessageData := do
+  let mut context := m!""
+  for decl in ← getLCtx do
+    if decl.isImplementationDetail then continue
+    if condition.containsFVar decl.fvarId then
+      context := context ++ m!"\n  {decl.toExpr} : {decl.type}"
+    else if decl.type.isAppOfArity ``Membership.mem 5 &&
+        decl.type.getAppArgs[1]!.isAppOf ``Finset then
+      let i := decl.type.appArg!
+      if i.isFVar && condition.containsFVar i.fvarId! then
+        context := context ++ m!"\n  {decl.type}"
+  return m!"{condition}{context}"
+
 /-- Prove that the supplied function maps the evaluation domain into an atom's domain. -/
 meta def mapsTo (ctx : Context) (goal argument : Expr)
-    (ranges : OutputRanges := none) : CheckM Expr := do
+    (ranges : OutputRanges := {}) : CheckM Expr := do
   let_expr Set.MapsTo _ _ source domain target := goal
     | reject argument "expected an atom domain obligation"
   if target.isAppOf ``Set.univ then
@@ -221,9 +234,13 @@ meta def mapsTo (ctx : Context) (goal argument : Expr)
   | .ok proof => return proof
   | .error failure =>
     trace[morew.dcp.search] "unproved domain obligation: {goal}"
-    let obligation := m!"Set.MapsTo {source} (evaluation domain) {target}"
+    let predicate ← mkAppM ``Set.Mem #[target, argument]
+    let condition ← Evidence.Search.reduceMembership predicate
+    let obligation ← describeCondition condition
     let reason := match failure with
-      | .unavailable => m!"missing domain evidence: {obligation}"
+      | .unavailable => m!"missing domain evidence: {obligation}\n\n\
+          Automatic domain inference could not establish this condition.\n\n\
+          Supply a certified evaluation domain with\n  dcp (domain := ...)"
       | failure => m!"{ctx.session.evidenceFailure failure} while proving {obligation}"
     reject argument (.tagged domainEvidenceTag reason)
 
@@ -235,11 +252,11 @@ meta def inputRange (ctx : Context) (source : Expr) (app : Match.Application) :
   let failure ← IO.mkRef (none : Option Expr.Error)
   return fun ranges => do
     if let some error ← failure.get then
-      unless ← ranges.mayHaveFact do throwThe Expr.Error error
+      if ranges.entries.isEmpty then throwThe Expr.Error error
     let goal ← mkAppM ``Set.MapsTo #[source, ctx.domain.domain, app.domain]
     let result ← liftM (m := MetaM) ((mapsTo ctx goal app.argument ranges).run)
     if let .error error := result then
-      unless ← ranges.mayHaveFact do failure.set (some error)
+      if ranges.entries.isEmpty then failure.set (some error)
     ExceptT.mk (pure result)
 
 /-- Internal choice between direct affine recognition and charged helper expansion. -/
@@ -285,12 +302,12 @@ meta def affine (ctx : Context) (source : Expr) (mode : AffineMode) :
       let constructor ← mkAppOptM ``Morew.Affine.Certified.mk #[some input, some output]
       return ← mkAppM' constructor #[certificate.map, certificate.pointwiseEquality]).run
 
-/-- Check an affine matrix argument under the enclosing expansion limits.
+/-- Check an affine matrix argument directly.
 Keep its codomain instances available when building the enclosing certificate. -/
-meta def withMatrixAffine (ctx : Context) (source argument : Expr) (depth : Nat)
+meta def withMatrixAffine (ctx : Context) (source argument : Expr) (_depth : Nat)
     (action : Expr → CheckM Expr) : CheckM Expr := do
   let certify : CheckM Expr := do
-    match ← liftM (m := MetaM) (affine ctx source (.expanding depth)) with
+    match ← liftM (m := MetaM) (affine ctx source .direct) with
     | .ok certificate => action certificate
     | .error error =>
       reject argument (.tagged matrixAffineTag
@@ -302,66 +319,32 @@ meta def withMatrixAffine (ctx : Context) (source argument : Expr) (depth : Nat)
   let (group, module) ← Affine.Space.canonicalSpace type
   withInstances `_dcpMatrix [group, module] certify
 
--- Open optional atom ranges only when a parent needs evidence. Stop as soon as
--- a range closes the parent's obligation.
-/-- Expose checked atom ranges lazily to enclosing compositions. -/
+/-- Project the proved range list exactly once after validating the input
+domain. Only closed proofs on the current evaluation domain are retained. -/
 meta def outputRanges (ctx : Context) (point body source : Expr) (app : Match.Application)
     (range : Expr) : MetaM OutputRanges := do
-  -- The checked source is complete in this producer's scope. Closing the function
-  -- and exposing range cells add no environment declarations.
-  let localContext ← getLCtx
-  let instances ← getLocalInstances
-  let isStable (expression : Expr) := !expression.hasMVar && !expression.hasLooseBVars
-  let listCache ← IO.mkRef (none : Option Expr)
-  let entries : MetaM (Option Expr) := do
-    if let some list ← listCache.get then return some list
-    let some list ← exposeRangeList? (mkProjection app.atom `ranges) | return none
-    -- Check the exposed cell without inspecting the deferred tail for placeholders.
-    let head? := if list.isAppOf ``List.cons then list.getAppArgs[1]?
-      else if list.isAppOf ``List.nil then some list else none
-    if isStable list && head?.any (!·.hasSorry) then
-      listCache.set (some list)
-    return some list
-  let firstCell : MetaM (Option Expr) := do
-    let some list ← entries | return none
-    return if list.isAppOf ``List.cons then some list else none
-  let functionCache ← IO.mkRef (none : Option Expr)
-  let composed : MetaM Expr := do
-    if let some function ← functionCache.get then return function
-    -- Coordinate reconstruction can change the structure of the application.
-    -- Offer the exact checked expression so relevance can locate the source term.
-    let function ← withLCtx localContext instances (mkLambdaFVars #[point] body)
-    if isStable function && !function.hasSorry then functionCache.set (some function)
-    return function
-  let proveRange (function fact : Expr) : MetaM Expr := do
-    let sound ← mkProjection fact `sound
+  let some initial ← exposeRangeList? (mkProjection app.atom `ranges) | return {}
+  let mut list := initial
+  let mut entries := #[]
+  let mut seen : ExprSet := {}
+  let function ← mkLambdaFVars #[point] body
+  while list.isAppOf ``List.cons do
+    unless ← charge ctx.session .evidence do break
+    let args := list.getAppArgs
+    let fact := args[1]!
     let target ← mkProjection fact `target
-    let proof ← mkAppOptM ``Set.MapsTo.comp
-      #[none, none, none, some ctx.domain.domain, some app.domain, some target,
-        some source, some app.function, some sound, some range]
-    -- Keep the application visible to comparison search and linear arithmetic.
-    let type ← mkAppM ``Set.MapsTo #[function, ctx.domain.domain, target]
-    mkAppOptM ``id #[some type, some proof]
-  let visit := fun function initial proceed use => do
-    let mut list : Expr := initial
-    while list.isAppOf ``List.cons do
-      unless ← charge ctx.session .evidence do return none
-      let args := list.getAppArgs
-      if let some result ← use (← proveRange function args[1]!) then return some result
-      unless ← proceed do return none
-      let some tail ← exposeRangeList? (pure args[2]!) | return none
-      list := tail
-    return none
-  return some {
-    mayHaveFact := do
-      return !(← entries).any (·.isAppOf ``List.nil)
-    useRelevant := fun proceed specialize use => do
-      if (← listCache.get).any (·.isAppOf ``List.nil) || !(← proceed) then return none
-      let function ← composed
-      let specializations ← specialize function ctx.domain.domain
-      unless !specializations.isEmpty && (← proceed) do return none
-      let some initial ← firstCell | return none
-      visit function initial proceed (use specializations) }
+    if !seen.contains target then
+      seen := seen.insert target
+      let sound ← mkProjection fact `sound
+      let proof ← mkAppOptM ``Set.MapsTo.comp
+        #[none, none, none, some ctx.domain.domain, some app.domain, some target,
+          some source, some app.function, some sound, some range]
+      let type ← mkAppM ``Set.MapsTo #[function, ctx.domain.domain, target]
+      entries := entries.push { proof := ← mkAppOptM ``id #[some type, some proof]
+                                : Evidence.Search.Range }
+    let some tail ← exposeRangeList? (pure args[2]!) | break
+    list := tail
+  return { entries }
 
 /-- Read the monotonicity relation and its proof from a matched atom. -/
 meta def relation? (app : Match.Application) : MetaM (Option (Expr × Expr)) := do
