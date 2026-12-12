@@ -216,7 +216,7 @@ where
             #[← mkAppM ``Morew.DCP.Derivation.atom #[app.atom], smaller, ctx.domain.convexity]
           pure (certificate, range)
         else
-          let argument ← if matrixInput then matrixAffine ctx source app.argument depth
+          let argument ← if matrixInput then withMatrixAffine ctx source app.argument depth pure
             else do
               let .ok argument ← liftM (m := MetaM) (affine ctx source .direct)
                 | reject app.argument "the atom argument is not affine"

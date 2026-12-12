@@ -268,22 +268,16 @@ private partial def certify (session : AnalysisSession) (prepared : PreparedDoma
     return ← certify session prepared point expanded
   if let some convexity := matrixDomain? body then
     let matrix := body.appArg!
-    let matrixType ← inferType matrix
-    let some n ← Expr.squareRealMatrixDimension? matrixType
+    let some n ← Expr.squareRealMatrixDimension? (← inferType matrix)
       | reject body "expected a real square matrix indexed by Fin"
     let convex ← mkAppOptM convexity #[some n]
     let target := (← inferType convex).appArg!
     unless ← isDefEq (← mkAppM ``Membership.mem #[target, matrix]) body do
       reject body "unsupported matrix predicate instance"
     let ctx ← Check.Context.create session domain
-    let certifyMatrix : CheckM Expr := do
-      let certificate ← Check.matrixAffine ctx (← mkLambdaFVars #[point] matrix) matrix 0
+    return ← Check.withMatrixAffine ctx (← mkLambdaFVars #[point] matrix) matrix 0 fun certificate =>
       mkAppM ``Morew.DCP.ConstraintDerivation.certifiedAffineMem
         #[certificate, target, domain.convexity, convex]
-    if matrixType.isAppOf ``Matrix then return ← certifyMatrix
-    -- Typeclass search cannot unfold every alias for the matrix codomain.
-    let (group, module) ← Affine.Space.canonicalSpace matrixType
-    return ← withInstances [group, module] certifyMatrix
   if let some (relation, type, lhs, rhs) := relation? body then
     unless ← canonicalRelation body relation type do
       reject body (match relation with

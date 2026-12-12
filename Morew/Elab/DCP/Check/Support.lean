@@ -226,14 +226,21 @@ meta def affine (ctx : Context) (source : Expr) (mode : AffineMode) :
     | .ok certificate =>
       return ← mkAppM ``Morew.Affine.Certified.mk #[certificate.map, certificate.pointwiseEquality]).run
 
-/-- Matrix atoms and matrix constraints use the same affine checker. It tries
-native operations before expanding helpers under the enclosing analysis limits. -/
-meta def matrixAffine (ctx : Context) (source argument : Expr) (depth : Nat) : CheckM Expr := do
-  match ← liftM (m := MetaM) (affine ctx source (.expanding depth)) with
-  | .ok certificate => return certificate
-  | .error error =>
-    reject argument (.tagged matrixAffineTag
-      m!"matrix composition requires affine arguments. {error.reason}")
+/-- Check an affine matrix argument under the enclosing expansion limits.
+Keep its codomain instances available when building the enclosing certificate. -/
+meta def withMatrixAffine (ctx : Context) (source argument : Expr) (depth : Nat)
+    (action : Expr → CheckM Expr) : CheckM Expr := do
+  let certify : CheckM Expr := do
+    match ← liftM (m := MetaM) (affine ctx source (.expanding depth)) with
+    | .ok certificate => action certificate
+    | .error error =>
+      reject argument (.tagged matrixAffineTag
+        m!"matrix composition requires affine arguments. {error.reason}")
+  let type ← inferType argument
+  if type.isAppOf ``Matrix || type.isAppOf ``Prod then return ← certify
+  -- Typeclass search cannot unfold every alias for the matrix codomain.
+  let (group, module) ← Affine.Space.canonicalSpace type
+  withInstances `_dcpMatrix [group, module] certify
 
 -- Open optional atom ranges only when a parent needs evidence. Stop as soon as
 -- a range closes the parent's obligation.

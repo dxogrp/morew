@@ -105,6 +105,7 @@ def aliasedFraction :=
     minimize Fn.matFrac x P
     subject to
       domain : Matrix.PosDef P
+      budget : Fn.normNuc P ≤ 2
 
 reformulation certifiedAliasedFraction : aliasedFraction := by
   dcp using ⟨_, DCP.convex_posDef.linear_preimage
