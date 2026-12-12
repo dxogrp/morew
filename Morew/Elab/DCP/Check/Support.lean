@@ -101,11 +101,13 @@ private meta def exposeRangeList? (list : MetaM Expr) : MetaM (Option Expr) := d
 
 /-- Search for evidence while preserving shared budget diagnostics. -/
 meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr := #[])
-    (ranges : OutputRanges := none) : MetaM (Except Evidence.Failure Expr) := do
+    (ranges : OutputRanges := none) (point? : Option Expr := none) :
+    MetaM (Except Evidence.Failure Expr) := do
   let denials := (← denialMarker ctx.session)
   let result ← Evidence.proveWithBudget goal (charge ctx.session .evidence) facts
     ctx.session.evidence.prove?
     (remaining? := some ctx.session.remaining) (checkedRanges := ranges.map (·.useRelevant))
+    (evaluation? := point?.map (·, ctx.domain.domain))
   match result with
   | .ok proof => return .ok proof
   | .error failure =>

@@ -160,6 +160,19 @@ private def semidefiniteLogDet :=
 assert_dcp_atomic%
 reformulation missingPositiveDefinite : semidefiniteLogDet := by dcp
 
+private def variableMargin :=
+  problem (x : Fin 2 → ℝ) (P : Matrix (Fin 2) (Fin 2) ℝ)
+    minimize Fn.matFrac x P
+    subject to
+      positive : 0 < x 0
+      margin : (P - x 0 • 1).PosSemidef
+
+#guard_error_fragments ["objective", "supplied domain"] in
+assert_dcp_atomic%
+reformulation variableMarginInclusion : variableMargin := by
+  dcp using ⟨_, convex_posDef.linear_preimage
+    (LinearMap.snd ℝ (Fin 2 → ℝ) (Matrix (Fin 2) (Fin 2) ℝ)), .atom Atoms.matFrac⟩
+
 private def unguardedEigenvalue :=
   problem (P : Matrix (Fin 2) (Fin 2) ℝ) minimize Fn.lambdaMax P
 

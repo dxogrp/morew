@@ -99,7 +99,7 @@ private def manualInclusion (session : AnalysisSession) (input feasible : Expr)
     withLocalDeclD `feasible (mkApp feasible point) fun hypothesis => do
       let goal ← mkAppM ``Membership.mem #[target, point]
       let facts := #[hypothesis, mkApp2 included point hypothesis]
-      match ← session.proveWithReason domain goal facts with
+      match ← session.proveWithReason domain goal facts (point? := some point) with
       | .ok proof => return .ok (← mkLambdaFVars #[point, hypothesis] proof)
       | .error failure => return .error failure
 

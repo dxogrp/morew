@@ -544,8 +544,9 @@ where
 
 /-- Prove a domain obligation using the same evidence and resource limits as derivation. -/
 meta def AnalysisSession.proveWithReason (session : AnalysisSession) (domain : DomainContext)
-    (goal : Expr) (facts : Array Expr := #[]) : MetaM (Except Evidence.Failure Expr) := do
-  proveEvidence (← Check.Context.create session domain) goal facts
+    (goal : Expr) (facts : Array Expr := #[]) (point? : Option Expr := none) :
+    MetaM (Except Evidence.Failure Expr) := do
+  proveEvidence (← Check.Context.create session domain) goal facts (point? := point?)
 
 /-- Prove a domain obligation, leaving proof failures unreported. -/
 meta def AnalysisSession.prove (session : AnalysisSession) (domain : DomainContext)

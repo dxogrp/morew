@@ -1010,7 +1010,8 @@ def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[
     (rules : RuleProvider := fun _ _ _ => pure none)
     (ranges : Option RangeProvider := none)
     (remaining? : Option (MetaM Nat) := none)
-    (checkedRanges : Option CheckedRanges := none) :
+    (checkedRanges : Option CheckedRanges := none)
+    (evaluation? : Option (Expr × Expr) := none) :
     MetaM (Except Failure Expr) := do
   let saved ← saveState
   tryCatchRuntimeEx
@@ -1033,7 +1034,7 @@ def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[
             denied.set true
             return false
           let (proof?, state) ← ((proveCore goal 0).run
-            { facts, extra, charge, remaining?, rules, ranges, checkedRanges }).run {}
+            { facts, extra, charge, remaining?, rules, ranges, checkedRanges, evaluation? }).run {}
           let some proof := proof? | return .error <|
             if state.exhausted || (← denied.get) then .steps
             else if state.depthLimited then .depth else .unavailable
