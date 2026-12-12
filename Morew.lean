@@ -155,6 +155,8 @@ public import Morew.Fn.SumLargest
 public import Morew.Matrix.Blocks
 public import Morew.Matrix.Determinant
 public import Morew.Matrix.LDL
+public import Morew.Matrix.LogDet
+public import Morew.Matrix.NuclearNorm
 public import Morew.Matrix.QuadForm
 public import Morew.Matrix.SingularVectors
 public import Morew.Matrix.SymmMatrix
