@@ -57,18 +57,6 @@ private def exposeMembership? (proof type : Expr) : MetaM (Option Expr) := do
   if reduced != type then return some (← mkAppOptM ``id #[some reduced, some proof])
   return none
 
-/-- Record both possible directions of an inequality, excluding literal
-endpoints that would connect otherwise unrelated bounds. -/
-def indexBound (bounds : BoundIndex α) (order : OrderGoal) (entry : α)
-    (key : Expr → Expr := comparisonTermKey) : BoundIndex α := Id.run do
-  let mut bounds := bounds
-  for lower in #[true, false] do
-    let endpoint := order.endpoint (!lower)
-    if endpoint.isAppOfArity ``OfNat.ofNat 3 || isNumeralCast endpoint then continue
-    let k := (lower, key endpoint)
-    bounds := bounds.insert k ((bounds[k]?.getD #[]).push entry)
-  return bounds
-
 private def addLocalBound (bounds : BoundIndex Expr) (type proof : Expr) :
     MetaM (BoundIndex Expr) := do
   if type.hasMVar || !#[``LT.lt, ``LE.le, ``GT.gt, ``GE.ge].any type.isAppOf then return bounds

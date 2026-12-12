@@ -154,12 +154,13 @@ example : (certifiedShiftedRootWithScopedBound.dcpForm i).data.toProblem =
 
 end
 
--- Both the positive radicand and the remaining offset use the summand's support.
+-- The two bounds on the radicand and the offset use the summand's support.
 def supportedRootUtility {n : ℕ} (s : Finset (Fin n)) :=
-  problem (x y w : Fin n → ℝ)
+  problem (x y z w : Fin n → ℝ)
     maximize ∑ i ∈ s, Real.log (Real.sqrt (x i - y i) + w i - 1)
     subject to
-      margin : ∀ i ∈ s, y i + 1 ≤ x i
+      margin : ∀ i ∈ s, y i + 1 ≤ z i
+      bridge : ∀ i ∈ s, z i ≤ x i
       lower : ∀ i ∈ s, 1 ≤ w i
 
 section

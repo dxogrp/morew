@@ -88,6 +88,17 @@ def hasLocalHead (term : Expr) : Bool :=
   let head := term.getAppFn
   head.isFVar || head.isProj
 
+/-- A local function or a projection from a local product stays fixed
+when the indices of a scoped comparison are instantiated. -/
+def fixedLocalHead? (ctx : LocalContext) (term : Expr) : Option Expr := do
+  let head := term.getAppFn
+  let rec fixed : Expr → Bool
+    | .proj ``Prod _ base => fixed base
+    | .fvar id => (ctx.find? id).any (!·.isLet)
+    | _ => false
+  guard (fixed head)
+  return head
+
 /-- Fixed coordinates of a named function can supply an index just as
 coordinates of a local function do. -/
 def isIndexedTarget (term : Expr) : Bool :=
@@ -124,6 +135,18 @@ def LinearFacts.comparisonGraph (facts : LinearFacts) (view? : Option (UInt64 ×
     graph ← graph.add (← inferType proof)
   return graph
 
+/-- Record both possible directions of an inequality, excluding literal
+endpoints that would connect otherwise unrelated bounds. -/
+def indexBound (bounds : BoundIndex α) (order : OrderGoal) (entry : α)
+    (key : Expr → Expr := comparisonTermKey) : BoundIndex α := Id.run do
+  let mut bounds := bounds
+  for lower in #[true, false] do
+    let endpoint := order.endpoint (!lower)
+    if endpoint.isAppOfArity ``OfNat.ofNat 3 || isNumeralCast endpoint then continue
+    let k := (lower, key endpoint)
+    bounds := bounds.insert k ((bounds[k]?.getD #[]).push entry)
+  return bounds
+
 /-- Insert a new comparison proof and update its typed connectivity index. -/
 def LinearFacts.add (facts : LinearFacts) (proof : Expr) : MetaM LinearFacts := do
   let type ← inferType proof
@@ -131,8 +154,11 @@ def LinearFacts.add (facts : LinearFacts) (proof : Expr) : MetaM LinearFacts := 
   let view? ← comparisonGraphView?
   let graph ← if view?.isSome then (← facts.comparisonGraph view?).add type
     else pure {}
+  let bounds := match OrderGoal.ofComparison? type with
+    | some order => indexBound facts.bounds order proof
+    | none => facts.bounds
   return { facts with
-    proofs := facts.proofs.push proof, byType := facts.byType.insert type proof, graph }
+    proofs := facts.proofs.push proof, byType := facts.byType.insert type proof, graph, bounds }
 
 /-- Admit a complete proof of an already recognized comparison. -/
 def LinearFacts.addGroundComparison (facts : LinearFacts) (proof type comparison : Expr) :

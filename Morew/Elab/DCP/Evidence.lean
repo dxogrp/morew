@@ -80,6 +80,8 @@ private partial def proveIntrinsicPremise (goal : Expr) (depth : Nat)
       attempt goal (proveStructural structuralGoal depth)
   let some comparison := comparison? | return ← structural intrinsic.linear
   let linear ← extendDomainFacts comparison intrinsic.linear depth
+  if structuralPass && linear.proofs.size > 1 then
+    if let some proof ← DomainFacts.fromBounds linear comparison depth then return some proof
   let (proof, linear) ← tryFocusedLinearFacts comparison linear
   if proof.isSome then return proof
   if linear.families.isEmpty then return ← structural linear
@@ -803,9 +805,13 @@ private partial def matchLinearFact (targets : Array Expr) (fact : ScopedFact)
   let endpoints := comparisonEndpoints comparison
   let matchTerms (terms : Array Expr) : SearchM (Option Expr) := do
     for target in targets do
+      let head? := fixedLocalHead? localContext target
       for term in terms do
-        unless ← spend do return none
         if endpointsOnly && target.getAppFn.constName? != term.getAppFn.constName? then continue
+        if let some head := head? then
+          if let some other := fixedLocalHead? localContext term then
+            if head != other then continue
+        unless ← spend do return none
         let proof? ← attemptProof none <| controlAt MetaM fun run =>
           withoutModifyingMCtx <| run do
             unless ← withReducible (isDefEq target term) do return none
@@ -822,23 +828,6 @@ private partial def matchLinearFact (targets : Array Expr) (fact : ScopedFact)
   if endpointsOnly || (← get).exhausted then return none
   let terms ← connectedTerms comparison
   matchTerms (terms.filter (!endpoints.contains ·))
-
-private partial def proveDifferenceSign (sign : Sign) (a b : Q(ℝ))
-    (depth : Nat) : SearchM (Option Expr) := do
-  let some proof ← proveCore (differenceOrder sign a b).expr (depth + 1) | return none
-  match sign with
-  | .nonneg =>
-    let proof : Q($b ≤ $a) := proof
-    return some q(sub_nonneg.mpr $proof)
-  | .positive =>
-    let proof : Q($b < $a) := proof
-    return some q(sub_pos.mpr $proof)
-  | .nonpos =>
-    let proof : Q($a ≤ $b) := proof
-    return some q(sub_nonpos.mpr $proof)
-  | .negative =>
-    let proof : Q($a < $b) := proof
-    return some q(sub_lt_zero.mpr $proof)
 
 private partial def extremumWitness (goal indexType : Expr) (operands : Array Expr)
     (name : Name) (sign : Sign) (depth : Nat) : SearchM (Option Expr) := do
@@ -912,7 +901,8 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
         for name in names do
           if let some proof ← withComparisonSearch .direct (rule goal name #[a, b] depth) then
             return some proof
-      if let some proof ← proveDifferenceSign sign a b depth then return some proof
+      if let some proof ← proveCore (differenceOrder sign a b).expr (depth + 1) then
+        return some (differenceProof sign a b proof)
     rules := rules ++ names.map (fun name => (name, (#[a, b] : Array Expr)))
   if (head == some ``Finset.sup' || head == some ``Finset.inf') && args.size == 6 then
     let sup := head == some ``Finset.sup'

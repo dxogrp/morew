@@ -155,13 +155,14 @@ private def current? : SearchM (Option (DomainFacts × Expr × Expr)) := do
 
 -- Use only the live proof table and projections from the current domain.
 -- A shared threshold may be a parameter, a decision variable or a named constant.
-private def exactOrder? (index : DomainFacts) (point h : Expr) (byType : ExprMap Expr)
+private def exactOrder? (domain? : Option (DomainFacts × Expr × Expr)) (byType : ExprMap Expr)
     (order : OrderGoal) : MetaM (Option Expr) := do
   if let some proof := byType[order.expr]? then return some proof
   let a : Q(ℝ) := order.left
   let b : Q(ℝ) := order.right
   let reversed : Expr := if order.strict then q($b > $a) else q($b ≥ $a)
   if let some proof := byType[reversed]? then return some proof
+  let some (index, point, h) := domain? | return none
   let predicate ← mkLambdaFVars #[point] (comparisonTermKey order.expr)
   let some position := index.positions[predicate]? | return none
   return some (index.fact point h position)
@@ -169,7 +170,7 @@ private def exactOrder? (index : DomainFacts) (point h : Expr) (byType : ExprMap
 -- Follow only inequalities pointing toward the requested bound. In particular,
 -- proving 0 < t from 1 ≤ t must not visit all the rows t ≤ x i. Each residual
 -- is tried once per direction, with the usual search and depth limits.
-private partial def followBounds (index : DomainFacts) (point h : Expr) (byType : ExprMap Expr)
+private partial def followBounds (domain? : Option (DomainFacts × Expr × Expr)) (byType : ExprMap Expr)
     (localBounds : BoundIndex Expr) (target : OrderGoal) (lower : Bool) (depth : Nat) :
     SearchM (Option Expr) := do
   let visited ← IO.mkRef ({} : ExprSet)
@@ -177,23 +178,41 @@ private partial def followBounds (index : DomainFacts) (point h : Expr) (byType 
     let k := comparisonTermKey order.expr
     if (← visited.get).contains k then return none
     visited.modify (·.insert k)
-    if let some proof ← index.exactOrder? point h byType order then return some proof
+    if let some proof ← exactOrder? domain? byType order then return some proof
     if !order.strict then
-      if let some proof ← index.exactOrder? point h byType { order with strict := true } then
+      if let some proof ← exactOrder? domain? byType { order with strict := true } then
         return some (← mkAppM ``le_of_lt #[proof])
     let endpoint := comparisonTermKey (order.endpoint !lower)
     let localProofs := localBounds[(lower, endpoint)]?.getD #[]
-    let positions := index.bounds[(lower, endpoint.abstract #[point])]?.getD #[]
+    let positions := match domain? with
+      | some (index, point, _) => index.bounds[(lower, endpoint.abstract #[point])]?.getD #[]
+      | none => #[]
     if localProofs.isEmpty && positions.isEmpty then return none
     unless ← withinDepth depth do return none
     let next := fun residual => visit residual (depth + 1)
     if let some result ← tryThreshold order lower localProofs (some next) then return some result
+    let some (index, point, h) := domain? | return none
     for position in positions do
       if (← get).exhausted then break
       let proof := index.fact point h position
       if let some result ← tryThreshold order lower #[proof] (some next) then return some result
     return none
   visit target depth
+
+private def proveOrder (byType : ExprMap Expr) (bounds : BoundIndex Expr)
+    (target : OrderGoal) (depth : Nat) (domain? : Option (DomainFacts × Expr × Expr) := none) :
+    SearchM (Option Expr) := do
+  for lower in #[true, false] do
+    unless isClosedExpression (target.endpoint lower) do continue
+    if let some proof ← followBounds domain? byType bounds target lower depth then return some proof
+  return none
+
+/-- Structural rules may follow bounds already selected for this premise.
+They cannot introduce new guards or specialize other families here. -/
+def fromBounds (linear : LinearFacts) (comparison : Expr) (depth : Nat) :
+    SearchM (Option Expr) := do
+  let some (order, transport) ← signBound? comparison | return none
+  return (← proveOrder linear.byType linear.bounds order depth).map transport
 
 /-- Try a bound on the requested endpoint first. Otherwise supply just the
 connected guard projections to the existing scoped and arithmetic rules. -/
@@ -213,10 +232,8 @@ def forGoal (goal : Expr) (facts : Array Expr) (byType : ExprMap Expr)
   let some comparison ← realComparison? shape | return (none, selected)
   let comparison ← normalizeComparisonOperands comparison spend
   if let some target := OrderGoal.ofComparison? comparison then
-    for lower in #[true, false] do
-      unless isClosedExpression (target.endpoint lower) do continue
-      if let some proof ← index.followBounds point h byType localBounds target lower depth then
-        return (some proof, selected)
+    if let some proof ← proveOrder byType localBounds target depth (some (index, point, h)) then
+      return (some proof, selected)
   for position in ← index.connected point comparison do
     selected := selected.push (index.fact point h position)
   return (none, selected)

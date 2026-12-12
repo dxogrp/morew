@@ -108,14 +108,35 @@ def differenceOrder (sign : Sign) (a b : Expr) : OrderGoal :=
   | .nonpos => ⟨a, b, false⟩
   | .negative => ⟨a, b, true⟩
 
-/-- Determine which side of a comparison needs a sign, including signs of differences. -/
-def signSearchOrder (goal : Expr) : MetaM (Option OrderGoal) := do
+/-- Recover the sign of a difference from the corresponding operand comparison. -/
+def differenceProof (sign : Sign) (a b : Q(ℝ)) (proof : Expr) : Expr :=
+  match sign with
+  | .nonneg =>
+    let proof : Q($b ≤ $a) := proof
+    q(sub_nonneg.mpr $proof)
+  | .positive =>
+    let proof : Q($b < $a) := proof
+    q(sub_pos.mpr $proof)
+  | .nonpos =>
+    let proof : Q($a ≤ $b) := proof
+    q(sub_nonpos.mpr $proof)
+  | .negative =>
+    let proof : Q($a < $b) := proof
+    q(sub_lt_zero.mpr $proof)
+
+/-- Recognize a bound and how to transport its proof to the original comparison. -/
+def signBound? (goal : Expr) : MetaM (Option (OrderGoal × (Expr → Expr))) := do
   if let some (sign, value) ← signView? goal then
     if let some (``HSub.hSub, operands) := arithmeticApplication? value then
       let a : Q(ℝ) := operands[0]!
       let b : Q(ℝ) := operands[1]!
-      if ← canonical value q($a - $b) 2 then return some (differenceOrder sign a b)
-  return OrderGoal.ofComparison? goal
+      if ← canonical value q($a - $b) 2 then
+        return some (differenceOrder sign a b, differenceProof sign a b)
+  return (OrderGoal.ofComparison? goal).map (·, id)
+
+/-- Determine which side of a comparison needs a sign, including signs of differences. -/
+def signSearchOrder (goal : Expr) : MetaM (Option OrderGoal) := do
+  return (← signBound? goal).map Prod.fst
 
 -- Match the coefficient-free operand in the same structural view as local
 -- comparison discovery. Its proof is checked separately.
@@ -208,7 +229,8 @@ def signTargets (goal : Expr) (initial : LinearFacts) : MetaM (Array (Expr × Bo
   let mut seen : ExprSet := {}
   let mut terms : Array (Expr × Bool) := #[]
   for comparison in comparisons do
-    let order? ← signSearchOrder comparison
+    -- preferredTermSign already reverses polarity under subtraction.
+    let order? := OrderGoal.ofComparison? comparison
     for term in ← connectedTerms comparison do
       if seen.contains term then continue
       seen := seen.insert term

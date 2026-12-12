@@ -95,12 +95,18 @@ structure ComparisonGraph where
   /-- Comparison positions containing each canonical term key. -/
   occurrences : ExprMap (Array Nat) := {}
 
+/-- Bounds by direction and endpoint. Local entries are proofs, while
+admitted guards store positions relative to a particular domain. -/
+abbrev BoundIndex (α : Type) := Std.HashMap (Bool × Expr) (Array α)
+
 /-- These complete proofs and templates belong to this goal's local scope. -/
 structure LinearFacts where
   /-- Complete comparison proofs in insertion order. -/
   proofs : Array Expr := #[]
   /-- Comparison proofs indexed by exact proposition. -/
   byType : ExprMap Expr := {}
+  /-- Directional bounds for structural premises in this scope. -/
+  bounds : BoundIndex Expr := {}
   /-- Connectivity index for the retained comparisons. -/
   graph : ComparisonGraph := {}
   /-- Exact proofs and scoped templates available to premise matching. -/
@@ -139,10 +145,6 @@ structure DomainGuard where
   /-- A single comparison, when the guard itself proves one. -/
   comparison? : Option Expr := none
   deriving Inhabited
-
-/-- Bounds by direction and endpoint. Local entries are proofs, while
-admitted guards store positions relative to a particular domain. -/
-abbrev BoundIndex (α : Type) := Std.HashMap (Bool × Expr) (Array α)
 
 /-- An index for one left-associated intersection. Positions describe projections,
 so no proof or local hypothesis has to survive a change of search scope. -/
