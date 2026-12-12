@@ -70,14 +70,19 @@ private partial def proveIntrinsicPremise (goal : Expr) (depth : Nat)
     | some (_, value) => pure (!hasLocalHead (← Expr.reduceStructure value (preserveLets := true)))
     | none => pure comparison?.isNone
   else pure true
-  let structural :=
-    if canDecompose then attempt goal (proveStructural structuralGoal depth)
-    else pure none
-  let some comparison := comparison? | return ← structural
+  let structural (linear : LinearFacts) : SearchM (Option Expr) := do
+    unless canDecompose do return none
+    -- Keep guards already selected for the premise when decomposing it.
+    let added := linear.proofs.extract intrinsic.linear.proofs.size linear.proofs.size
+    withReader (fun context => { context with
+      intrinsic? := some { intrinsic with linear }
+      facts := context.facts ++ added }) <|
+      attempt goal (proveStructural structuralGoal depth)
+  let some comparison := comparison? | return ← structural intrinsic.linear
   let linear ← extendDomainFacts comparison intrinsic.linear depth
   let (proof, linear) ← tryFocusedLinearFacts comparison linear
   if proof.isSome then return proof
-  if linear.families.isEmpty then return ← structural
+  if linear.families.isEmpty then return ← structural linear
   if structuralPass && canDecompose then
     -- Check a bound on the whole premise before requesting signs of its operands.
     -- Reserve the rest of the intrinsic allowance for the structural rule.
@@ -86,7 +91,7 @@ private partial def proveIntrinsicPremise (goal : Expr) (depth : Nat)
       specializeLocalComparisons comparison endpoints linear depth (followLinks := false))
       (pass := .structural)
     if let some (some proof, _) := matched then return some proof
-    if let some proof ← structural then return some proof
+    if let some proof ← structural linear then return some proof
     let some (_, specialized) := matched | return none
     return (← tryFocusedLinearFacts comparison specialized (checkThresholds := false)).1
   let targets ← comparisonTargets #[comparison]
@@ -95,11 +100,8 @@ private partial def proveIntrinsicPremise (goal : Expr) (depth : Nat)
     let (proof, specialized) ← specializeLocalComparisons comparison targets linear depth
     if proof.isSome then return proof
     if structuralPass then return none
-    return ← withReader
-      (fun context => { context with
-        intrinsic? := some { intrinsic with linear := specialized }
-        facts := context.facts ++ specialized.proofs }) structural
-  if let some proof ← structural then return some proof
+    return ← structural specialized
+  if let some proof ← structural linear then return some proof
   return (← specializeLocalComparisons comparison targets linear depth).1
 
 private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
@@ -291,9 +293,11 @@ private partial def specializeLocalComparisons (goal : Expr) (initialTargets : A
           scheduled := scheduled.insert endpoint
           targets := targets.push endpoint
       let count := linear.proofs.size - initial.proofs.size
-      -- A link can expose its own bound. Try the connected pool when the
-      -- queue drains, or in wider batches when additional targets keep arriving.
-      if followLinks && compared < count && (cursor == targets.size || nextBatch ≤ count) then
+      -- A structural premise has a small allowance. Try the bounds matched
+      -- at its own terms before following links to additional endpoints.
+      let direct := structural && cursor == initialTargets.size
+      if followLinks && compared < count &&
+          (direct || cursor == targets.size || nextBatch ≤ count) then
         let (proof, focused) ← tryFocusedLinearFacts goal linear (checkThresholds := !structural)
         if proof.isSome then return (proof, focused)
         linear := focused
