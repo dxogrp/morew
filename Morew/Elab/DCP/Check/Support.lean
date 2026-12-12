@@ -116,6 +116,7 @@ meta def proveEvidence? (ctx : Context) (goal : Expr) : MetaM (Option Expr) :=
   return (← proveEvidence ctx goal).toOption
 
 private def domainEvidenceTag : Name := `morew.dcp.domainEvidence
+private def matrixAffineTag : Name := `morew.dcp.matrixAffine
 private def constantInputPremiseTag : Name := `morew.dcp.constantInputPremise
 private def scalarSignTag : Name := `morew.dcp.scalarSign
 
@@ -131,7 +132,8 @@ meta def markConstantInputPremise (error : Expr.Error) : Expr.Error :=
   else error
 
 private def evidencePriority (error : Expr.Error) : Nat :=
-  if error.reason.hasTag (· == domainEvidenceTag) then 4
+  if error.reason.hasTag (· == matrixAffineTag) then 5
+  else if error.reason.hasTag (· == domainEvidenceTag) then 4
   else if error.reason.hasTag (· == constantInputPremiseTag) then 1
   else if Match.isMissingPremise error.reason then 3
   else if error.reason.hasTag (· == scalarSignTag) then 2
@@ -146,7 +148,8 @@ meta def preferUniformEvidenceFailure (uniform specialized : Expr.Error) : Expr.
   let priority := evidencePriority uniform
   if priority != 0 && priority == evidencePriority specialized then uniform else specialized
 
-private meta def mapsTo (ctx : Context) (source argument target : Expr)
+/-- Prove that the supplied function maps the evaluation domain into an atom's domain. -/
+meta def mapsTo (ctx : Context) (source argument target : Expr)
     (ranges : OutputRanges := none) : CheckM Expr := do
   if target.isAppOf ``Set.univ then
     return ← mkAppM ``Set.mapsTo_univ #[source, ctx.domain.domain]
@@ -222,6 +225,15 @@ meta def affine (ctx : Context) (source : Expr) (mode : AffineMode) :
     | .error error => throwThe Expr.Error error
     | .ok certificate =>
       return ← mkAppM ``Morew.Affine.Certified.mk #[certificate.map, certificate.pointwiseEquality]).run
+
+/-- Matrix atoms and matrix constraints use the same affine checker. It tries
+native operations before expanding helpers under the enclosing analysis limits. -/
+meta def matrixAffine (ctx : Context) (source argument : Expr) (depth : Nat) : CheckM Expr := do
+  match ← liftM (m := MetaM) (affine ctx source (.expanding depth)) with
+  | .ok certificate => return certificate
+  | .error error =>
+    reject argument (.tagged matrixAffineTag
+      m!"matrix composition requires affine arguments. {error.reason}")
 
 -- Open optional atom ranges only when a parent needs evidence. Stop as soon as
 -- a range closes the parent's obligation.

@@ -492,7 +492,9 @@ private partial def matrixRule (goal : Expr) (name : Name) (depth : Nat) :
     unless ← spend do return none
     let proof ← mkFreshExprMVar goal
     let rule ← mkConstWithFreshMVarLevels name
-    let pending ← withReducible (proof.mvarId!.apply rule)
+    -- A certified affine map can present matrix arithmetic through the
+    -- canonical pointwise instances instead of Matrix's instance wrappers.
+    let pending ← proof.mvarId!.apply rule
     solveArguments goal { proof, pending := pending.toArray.map mkMVar } depth
 
 private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do

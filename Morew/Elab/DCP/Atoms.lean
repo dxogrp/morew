@@ -93,3 +93,11 @@ attribute [morew_dcp]
   Morew.DCP.Atoms.cvar
   Morew.DCP.Atoms.cvarZero
   Morew.DCP.Atoms.cvarSingleton
+  Morew.DCP.Atoms.lambdaMax
+  Morew.DCP.Atoms.lambdaMin
+  Morew.DCP.Atoms.spectralNorm
+  Morew.DCP.Atoms.normNuc
+  Morew.DCP.Atoms.matFrac
+  Morew.DCP.Atoms.matFracNative
+  Morew.DCP.Atoms.logDet
+  Morew.DCP.Atoms.logDetNative

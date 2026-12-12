@@ -196,6 +196,9 @@ where
         ctx.deferConstantInputs
         reject body "the selected atom has incompatible curvature"
       return ← composeArguments (constantInputs := true)
+    -- PSD-order comparisons on matrix atoms do not authorize nonlinear composition.
+    let matrixInput := app.inputType.isAppOf ``Matrix ||
+      (app.inputType.isAppOfArity ``Prod 2 && app.inputType.appArg!.isAppOf ``Matrix)
     -- Constant outer atoms need only domain evidence; otherwise try exact affine inputs.
     let direct ← attempt ctx body do
       let (certificate, range) ← if app.curvature == .constant then
@@ -213,9 +216,17 @@ where
             #[← mkAppM ``Morew.DCP.Derivation.atom #[app.atom], smaller, ctx.domain.convexity]
           pure (certificate, range)
         else
-          let .ok argument ← liftM (m := MetaM) (affine ctx source .direct)
-            | reject app.argument "the atom argument is not affine"
-          let range ← domainProof none
+          let argument ← if matrixInput then matrixAffine ctx source app.argument depth
+            else do
+              let .ok argument ← liftM (m := MetaM) (affine ctx source .direct)
+                | reject app.argument "the atom argument is not affine"
+              pure argument
+          -- The affine certificate retains the checked expansion of named helpers.
+          -- Its matrix operations can supply structural symmetry without unfolding again.
+          let range ← if matrixInput then
+              let expanded := (← inferType argument).getAppArgs.back!
+              mapsTo ctx expanded app.argument app.domain
+            else domainProof none
           let certificate ← mkAppM ``Morew.DCP.Derivation.compCertifiedAffine
             #[app.atom, argument, ctx.domain.convexity, range]
           pure (certificate, range)
@@ -225,6 +236,7 @@ where
     match direct with
     | .ok result => return result
     | .error directError =>
+      if matrixInput then throwThe Expr.Error directError
       -- A supported monotone direction already admits affine children. Trying
       -- it first avoids repeated affine probes in a chain of nonlinear atoms.
       match ← attempt ctx body (composeMonotone ctx point body source required depth app domainProof) with
