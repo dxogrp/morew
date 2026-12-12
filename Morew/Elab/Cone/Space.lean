@@ -26,7 +26,9 @@ export Morew.Elab.Affine.DecisionSpace
 namespace Domain
 
 export Morew.Elab.Affine.DecisionSpace.Domain
-  (mk algebra finite real euclidean symmetricMatrix prod pi)
+  (mk algebra finite real euclidean symmetricMatrix prod pi
+   rec recOn casesOn ctorIdx noConfusion noConfusionType
+   mk.inj mk.injEq mk.noConfusion mk.sizeOf_spec)
 
 end Domain
 

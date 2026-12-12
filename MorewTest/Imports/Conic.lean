@@ -25,6 +25,13 @@ namespace MorewTest.Imports.Conic
 open Morew
 noncomputable section
 
+-- The cone namespace still exposes the decision space eliminators and injectivity lemma.
+open Elab.Cone.Space in
+example {X : Type*} (d e : Domain X) (h : d = e) : d.algebra = e.algebra := by
+  cases d using Domain.casesOn
+  induction e using Domain.rec
+  exact Domain.mk.inj h
+
 def source := problem (x : ℝ) minimize x subject to bound : |x| ≤ 1
 reformulation targeted : source := by conic at bound
 reformulation terminal : targeted := by conic
