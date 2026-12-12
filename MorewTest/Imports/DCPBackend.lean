@@ -14,6 +14,7 @@ assert_not_imported Morew.Elab.Reformulation.Registry
 assert_not_imported Morew.Reformulation.Basic
 assert_not_imported Morew.Reformulation.Conic
 assert_not_imported Morew.Reformulation.NLP
+assert_not_imported Morew.Elab.Cone.Space
 assert_not_imported Morew.Elab.Cone.Symmetry
 assert_not_imported Morew.Elab.Cone.MatrixDomain
 assert_not_imported Morew.Elab.Cone.Plan

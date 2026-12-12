@@ -136,6 +136,7 @@ public import MorewTest.ImportCompatibility.TerminalConic.Defined
 public import MorewTest.ImportCompatibility.TerminalQuadConic
 public import MorewTest.ImportCompatibility.TerminalQuadConic.Defined
 public import MorewTest.ImportCompatibility.TypedPresentation
+public import MorewTest.Imports.AffineDomain
 public import MorewTest.Imports.AffineMatrix
 public import MorewTest.Imports.Basic
 public import MorewTest.Imports.BasicSuites
@@ -143,15 +144,19 @@ public import MorewTest.Imports.ConeRows
 public import MorewTest.Imports.ConeTerminal
 public import MorewTest.Imports.Conic
 public import MorewTest.Imports.ConicBackend
+public import MorewTest.Imports.ConicDCP
 public import MorewTest.Imports.ConicNLP
 public import MorewTest.Imports.ConicSuites
 public import MorewTest.Imports.DCP
 public import MorewTest.Imports.DCPBackend
+public import MorewTest.Imports.DCPConic
+public import MorewTest.Imports.DCPNLP
 public import MorewTest.Imports.DCPSemantic
 public import MorewTest.Imports.Library
 public import MorewTest.Imports.Matrix
 public import MorewTest.Imports.NLP
 public import MorewTest.Imports.NLPConic
+public import MorewTest.Imports.NLPDCP
 public import MorewTest.Imports.NLPSuites
 public import MorewTest.Imports.QuadConicBackend
 public import MorewTest.Imports.Reformulation

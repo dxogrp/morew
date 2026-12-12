@@ -7,6 +7,9 @@ module
 
 import Morew.Reformulation.Conic
 
+assert_not_imported Morew.Reformulation.DCP
+assert_not_imported Morew.Elab.DCP.Registry
+assert_not_imported Morew.Elab.Reformulation.DCP.Terminal
 assert_not_imported Morew.Elab.NLP.Rewrite
 assert_not_imported Morew.Elab.NLP.Terminal
 assert_not_imported Morew.Elab.NLP.Rules
@@ -42,7 +45,10 @@ reformulation missingTerminal : source := by nlp
 /-- error: reformulation step is unavailable; import Morew.Reformulation.NLP -/
 #guard_msgs in
 reformulation missingTargeted : source := by nlp at bound
-assert_not_exists missingTerminal missingTargeted
+/-- error: reformulation step is unavailable; import Morew.Reformulation.DCP -/
+#guard_msgs in
+reformulation missingDCP : source := by dcp
+assert_not_exists missingTerminal missingTargeted missingDCP
 
 def quadraticSource := problem (x : ℝ) minimize (x - 1) ^ 2 subject to bound : |x| ≤ 2
 reformulation quadraticTargeted : quadraticSource := by conic at bound
