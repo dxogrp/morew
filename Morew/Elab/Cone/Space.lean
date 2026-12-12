@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.Conic.Basic
-public import Morew.Elab.Affine.Domain
+public import Morew.Elab.Affine.DecisionSpace
 public meta import Morew.Elab.Expr
 public meta import Morew.Elab.State
 public import Lean.Meta.Basic
@@ -18,6 +18,17 @@ public section
 namespace Morew.Elab.Cone.Space
 
 open Lean Lean.Meta Qq
+
+-- Keep the original names available to callers importing cone spaces.
+export Morew.Elab.Affine.DecisionSpace
+  (Domain structuralDomain withCanonicalDomain withCanonicalDomainPair)
+
+namespace Domain
+
+export Morew.Elab.Affine.DecisionSpace.Domain
+  (mk algebra finite real euclidean symmetricMatrix prod pi)
+
+end Domain
 
 /-- The canonical normed structures chosen for cone coordinates. -/
 structure Structure (X : Type*) where

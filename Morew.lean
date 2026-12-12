@@ -51,7 +51,7 @@ public import Morew.DCP.Derivation
 public import Morew.DCP.Matrix
 public import Morew.DCP.Rules
 public import Morew.Elab.Affine
-public import Morew.Elab.Affine.Domain
+public import Morew.Elab.Affine.DecisionSpace
 public import Morew.Elab.Affine.Expansion
 public import Morew.Elab.Affine.Space
 public import Morew.Elab.Atom

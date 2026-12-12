@@ -136,7 +136,7 @@ public import MorewTest.ImportCompatibility.TerminalConic.Defined
 public import MorewTest.ImportCompatibility.TerminalQuadConic
 public import MorewTest.ImportCompatibility.TerminalQuadConic.Defined
 public import MorewTest.ImportCompatibility.TypedPresentation
-public import MorewTest.Imports.AffineDomain
+public import MorewTest.Imports.AffineDecisionSpace
 public import MorewTest.Imports.AffineMatrix
 public import MorewTest.Imports.Basic
 public import MorewTest.Imports.BasicSuites
