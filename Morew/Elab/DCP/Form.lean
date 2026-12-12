@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.DCP.Basic
-public meta import Morew.Elab.Affine.Domain
+public meta import Morew.Elab.Affine.DecisionSpace
 public meta import Morew.Elab.DCP.Domain
 public meta import Morew.Elab.Reformulation.Presentation
 public meta import Morew.Elab.Rewrite.Decomposition
@@ -77,10 +77,10 @@ private meta def presentationFiniteInstances (presentation : PresentationState) 
 -- Build on the original domain. Expose aliases consistently in both the domain and
 -- its instances for inline certificates and field notation on the stored form.
 private meta def selectFormDataTypes (domain : Expr) : MetaM (Expr × Expr) := do
-  let canonical := fun input => Cone.Space.withCanonicalDomain input <|
+  let canonical := fun input => Affine.DecisionSpace.withCanonicalDomain input <|
     mkAppOptM ``Morew.DCP.Data #[some input, none, none, none]
   let (dataType, structuralDomain?) ← try
-      pure (← canonical domain, some (← Cone.Space.structuralDomain domain))
+      pure (← canonical domain, some (← Affine.DecisionSpace.structuralDomain domain))
     catch error =>
       if error.isInterrupt || error.isMaxRecDepth || error.isMaxHeartbeat then throw error
       pure (← mkAppOptM ``Morew.DCP.Data #[some domain, none, none, none], none)

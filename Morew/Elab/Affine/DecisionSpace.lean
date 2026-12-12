@@ -14,7 +14,7 @@ public import Qq
 
 public section
 
-namespace Morew.Elab.Cone.Space
+namespace Morew.Elab.Affine.DecisionSpace
 
 open Lean Lean.Meta Qq
 
@@ -127,4 +127,4 @@ meta def withCanonicalDomainPair (domain : Expr)
 meta def withCanonicalDomain (domain : Expr) (action : MetaM Expr) : MetaM Expr := do
   State.withInstances `_rowCanonical (← domainInstances domain) action
 
-end Morew.Elab.Cone.Space
+end Morew.Elab.Affine.DecisionSpace
