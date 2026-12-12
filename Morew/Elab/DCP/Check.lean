@@ -74,6 +74,7 @@ where
       let phases := if ctx.allowConstantInputs then #[false, true] else #[false]
       let mut failure? : Option Expr.Error := none
       if let some selection := selection? then
+        tick ctx body .atom
         match ← matchAtom ctx point body selection with
         | .error error => failure? := some error
         | .ok matched =>
@@ -199,8 +200,10 @@ where
       return ← tryCatchThe Expr.Error (composeArguments (constantInputs := true)) fun error =>
         retainEvidenceFailure (some error) (rejectCurvature body required app.curvature)
     -- PSD-order comparisons on matrix atoms do not authorize nonlinear composition.
-    let matrixInput := app.inputType.isAppOf ``Matrix ||
-      (app.inputType.isAppOfArity ``Prod 2 && app.inputType.appArg!.isAppOf ``Matrix)
+    let input ← whnfHeadPred app.inputType fun type => pure (!type.isAppOf ``Matrix)
+    let matrixInput ← if input.isAppOfArity ``Prod 2 then do
+        pure (← whnfUntil input.appArg! ``Matrix).isSome
+      else pure (input.isAppOf ``Matrix)
     -- Constant outer atoms need only domain evidence; otherwise try exact affine inputs.
     let direct ← attempt ctx body do
       let (certificate, range) ← if app.curvature == .constant then
