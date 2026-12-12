@@ -31,6 +31,7 @@ run_elab do
       (← `(fun x : ℝ => Real.rpow x 2), Curvature.convex),
       (← `(fun x : ℝ => x ^ (1 / 2 : ℝ)), .concave),
       (← `(fun x : ℝ => Fn.cvar (1 / 2) ![x, x ^ 2, -x]), .convex),
+      (← `(fun x : ℝ => x + Fn.cvar (3 / 4) ![x, 0, -x]), .convex),
       (← `(fun x : ℝ => Fn.sumLargest 2 ![x, x ^ 2, -x]), .convex)] do
     let source ← MorewTest.Affine.elaborate term
     check source domain curvature
@@ -38,6 +39,15 @@ run_elab do
       | throwError "unexpected opposite curvature for {source}"
     unless error.reason.hasTag (· == `morew.dcp.curvature) do
       throwError "lost the matched curvature for {source}: {error.reason}"
+  -- Retrying composition can resolve an input's parameter regime, both for
+  -- automatically discovered and explicitly selected outer atoms.
+  let source := q(fun x : ℝ => Real.exp (x ^ (1 / 2 : ℝ)))
+  for selection? in #[none, some (Morew.Elab.DCP.AtomSelection.declaration ``Atoms.exp)] do
+    let .error error ← Morew.Elab.DCP.derive source domain .convex (selection? := selection?)
+      | throwError "unexpected convexity for {source}"
+    unless error.reason.hasTag (· == `morew.dcp.curvature) &&
+        error.expression.isAppOfArity ``HPow.hPow 6 do
+      throwError "lost the fractional power's curvature: {error.reason}"
 
 -- A matched outer rule must report its failing input, even if a different
 -- parameter regime would admit a stronger rule for the same operation.
