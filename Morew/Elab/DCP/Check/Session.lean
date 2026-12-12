@@ -126,20 +126,20 @@ meta def AnalysisSession.guardProjection? (session : AnalysisSession)
   unless guards.domain == domain && !guards.positions.isEmpty do return none
   let interval := #[``Set.Ioi, ``Set.Iio, ``Set.Ici, ``Set.Iic].any target.isAppOf
   unless interval || target.isAppOf ``Set.ofPred || target.isAppOf ``setOf do return none
-  let input := domain.getAppArgs[0]!
-  withLocalDeclD `point input fun point => do
+  -- Set.MapsTo and Set.inter use Set.Mem even under a local Membership instance.
+  withLocalDeclD `point domain.getAppArgs[0]! fun point => do
     let value := (mkApp source point).headBeta
     let goal ← if interval then do
         -- Interval membership projects order from a preorder. Validate that this
         -- is the same operation as in a real comparison written by the user.
-        let goal ← Evidence.Search.reduceMembership (← mkAppM ``Membership.mem #[target, value])
+        let goal ← Evidence.Search.reduceMembership (← mkAppM ``Set.Mem #[target, value])
         pure ((← Evidence.Comparison.realComparison? goal).getD goal)
       else
         -- Leave arbitrary predicates opaque beyond the outer beta reduction.
         pure (mkApp target.appArg! value).headBeta
     let predicate ← mkLambdaFVars #[point] goal
     let some position := guards.positions[predicate]? | return none
-    withLocalDeclD `h (← mkAppM ``Membership.mem #[domain, point]) fun h => do
+    withLocalDeclD `h (← mkAppM ``Set.Mem #[domain, point]) fun h => do
       let mut proof := h
       for _ in [:guards.depth - position - 1] do
         proof := mkProj ``And 0 proof

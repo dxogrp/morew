@@ -180,10 +180,12 @@ meta def mapsTo (ctx : Context) (goal argument : Expr)
   if let .lam _ _ (.bvar 0) _ := source then
     if target == domain then
       return ← mkAppM ``Set.mapsTo_id #[target]
-  if let some proof ← ctx.session.guardProjection? domain source target then
-    tick ctx argument .evidence
-    return proof
-  match ← proveEvidence ctx goal (ranges := ranges) with
+  let result ← match ← ctx.session.guardProjection? domain source target with
+    | some proof => do
+      if ← charge ctx.session .evidence then return proof
+      pure (.error Evidence.Failure.steps)
+    | none => proveEvidence ctx goal (ranges := ranges)
+  match result with
   | .ok proof => return proof
   | .error failure =>
     trace[morew.dcp.search] "unproved domain obligation: {goal}"

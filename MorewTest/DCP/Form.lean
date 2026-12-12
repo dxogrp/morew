@@ -119,6 +119,27 @@ def minLogForm := dcp_form_for%
 def strictLogForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => 0 < x⟩)
 
+-- Exact guard projections use the original set membership and share evidence charges.
+open Qq in
+run_elab do
+  let predicate : Q(ℝ → Prop) := q(fun x : ℝ => 0 < x)
+  let target := q(Set.ofPred $predicate)
+  for steps in #[0, 1] do
+    let session ← AnalysisSession.create (some { maxSearchSteps := steps })
+    let domain ← session.intersectDomain q(Set.univ : Set ℝ) target
+    let mapsTo ← mkAppM ``Set.MapsTo #[q(fun x : ℝ => x), domain, q(Set.Ioi (0 : ℝ))]
+    let convexity := q((convex_univ (𝕜 := ℝ)).inter (convex_Ioi (0 : ℝ)))
+    let ctx ← Check.Context.create session { domain, convexity }
+    withLocalDecl `other .instImplicit q(Membership ℝ (Set ℝ)) fun _ => do
+      match ← (Check.mapsTo ctx mapsTo predicate).run with
+      | .ok proof =>
+        unless steps > 0 && (← isDefEq (← inferType proof) mapsTo) do
+          throwError "expected the exact domain projection"
+        MorewTest.checkCompleteWithKernel proof "incomplete guard projection"
+      | .error error =>
+        unless steps == 0 && error.reason.hasTag (· == `morew.dcp.domainEvidence) do
+          throwError "guard failure lost its domain obligation {error.reason}"
+
 -- Exact guards remain usable in either order, even with many unrelated rows.
 open Qq in
 run_elab do
