@@ -314,41 +314,28 @@ private partial def collectGoalSigns (goal : Expr) (initial : LinearFacts) (dept
     SearchM (Option Expr × LinearFacts) := do
   let terms ← signTargets goal initial
   if terms.isEmpty then return (none, initial)
-  let checkpoint ← IO.mkRef (initial, ← (saveState : MetaM SavedState))
-  let collected? ← withIntrinsicBudget initial do
-    let mut linear := initial
-    for opposite in #[false, true] do
-      for strict in #[false, true] do
-        for (term, negative) in terms do
-          if (← get).exhausted then break
-          if opposite && !hasGeneralSignRule term then continue
-          let sign : Sign := match negative != opposite, strict with
-            | true, true => .negative
-            | true, false => .nonpos
-            | false, true => .positive
-            | false, false => .nonneg
-          let premise := signGoal sign term
-          if premise == goal || linear.byType.contains premise ||
-              linear.byType.contains (signGoal .positive term) ||
-              linear.byType.contains (signGoal .negative term) then continue
-          let proof? ← attempt premise <| withReader (fun context => {
-            context with
-            comparisonSearch := .direct
-            intrinsic? := context.intrinsic?.map ({ · with pass := .structural }) })
-            (proveStructural premise (depth + 1))
-          if let some proof := proof? then
-            let proof ← if (← inferType proof) == premise then pure proof
-              else mkAppOptM ``id #[some premise, some proof]
-            linear ← linear.add proof
-            checkpoint.set (linear, ← (saveState : MetaM SavedState))
-    return some linear
-  let linear ← match collected? with
-    | some linear => pure linear
-    | none => do
-      let (linear, saved) ← checkpoint.get
-      saved.restore
-      setEnv saved.core.env
-      pure linear
+  let budget ← reserveIntrinsic terms.size
+  let mut linear := initial
+  for opposite in #[false, true] do
+    for strict in #[false, true] do
+      for (term, negative) in terms do
+        if (← budget.steps.get) == 0 then break
+        if opposite && !hasGeneralSignRule term then continue
+        let sign : Sign := match negative != opposite, strict with
+          | true, true => .negative
+          | true, false => .nonpos
+          | false, true => .positive
+          | false, false => .nonneg
+        let premise := signGoal sign term
+        if premise == goal || linear.byType.contains premise ||
+            linear.byType.contains (signGoal .positive term) ||
+            linear.byType.contains (signGoal .negative term) then continue
+        let proof? ← withIntrinsicBudget initial (pass := .structural) (budget? := some budget) <|
+          attempt premise <| withComparisonSearch .direct (proveStructural premise (depth + 1))
+        if let some proof := proof? then
+          let proof ← if (← inferType proof) == premise then pure proof
+            else mkAppOptM ``id #[some premise, some proof]
+          linear ← linear.add proof
   tryFocusedLinearFacts goal linear
 
 -- Prepare each newly reached guard once, with the same scope and charges

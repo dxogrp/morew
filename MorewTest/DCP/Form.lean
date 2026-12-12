@@ -287,6 +287,12 @@ def supportedLogForm (n : Nat) (s : Finset (Fin n)) := max_dcp_form_for%
     ⟨fun x => ∑ i ∈ s, Real.log (x i),
       fun x => ∀ i, let support := s; i ∈ support → 1 ≤ x i ∧ 0 ≤ Real.log (x i)⟩)
 
+-- The first root can vanish. Strict positivity comes from the second one.
+private def twoRootLogForm (n : ℕ) (s : Finset (Fin n)) := max_dcp_form_for%
+  (show Problem (((Fin n → ℝ) × (Fin n → ℝ)) × (Fin n → ℝ)) (OrderDual ℝ) from
+    ⟨fun x => ∑ i ∈ s, Real.log (Real.sqrt (x.1.1 i - 1) + Real.sqrt (x.1.2 i - 1) + x.2 i - 3),
+      fun x => (∀ i ∈ s, 1 ≤ x.1.1 i) ∧ (∀ i ∈ s, 2 ≤ x.1.2 i) ∧ ∀ i ∈ s, 3 ≤ x.2 i⟩)
+
 def finiteSumArgumentLogForm (n : ℕ) (s : Fin n → Finset (Fin n)) (a b : ℝ)
     (_h : b ≤ a ∧ 1 ≤ b) := max_dcp_form_for%
   (show Problem ((Fin n → ℝ) × (Fin n → ℝ)) (OrderDual ℝ) from

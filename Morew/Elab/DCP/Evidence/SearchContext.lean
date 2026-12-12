@@ -264,21 +264,47 @@ inductive FactMode where
   | complete
   deriving BEq
 
-/-- Intrinsic rules are speculative: reserve most of the caller's allowance for
-whole-expression bounds. Every attempted step still charges the shared budget.
-Local slice exhaustion is not a failure of the overall evidence search. -/
-def withIntrinsicBudget (linear : LinearFacts) (search : SearchM (Option α))
-    (pass : IntrinsicPass := .comparison) : SearchM (Option α) := do
-  let context ← read
-  let allowance ← match context.remaining? with
-    | some remaining => pure (min 32 ((← remaining) / 4))
-    | none => pure 32
+/-- Reserve most of the caller's allowance for whole-expression bounds.
+Independent sign requests share this reservation, including failed attempts. -/
+structure IntrinsicBudget where
+  /-- Steps still available across all requests. -/
+  steps : IO.Ref Nat
+  /-- Heartbeats for an individual structural attempt. -/
+  structuralSlice : Nat
+  /-- Deadline including a selected arithmetic proof. -/
+  arithmeticLimit : Nat
+
+/-- Each distinct term can request a structural proof, subject to the same
+aggregate fraction of the caller's step and heartbeat allowances. -/
+def reserveIntrinsic (terms : Nat := 1) : SearchM IntrinsicBudget := do
+  let cap := 32 * terms
+  let steps ← match (← read).remaining? with
+    | some remaining => pure (min cap ((← remaining) / 4))
+    | none => pure cap
   let core ← readThe Core.Context
   let elapsed := (← IO.getNumHeartbeats) - core.initHeartbeats
   let heartbeats := core.maxHeartbeats - elapsed
-  let structuralLimit := elapsed + heartbeats / 8
-  let arithmeticLimit := elapsed + heartbeats / 4
-  if allowance == 0 || structuralLimit == elapsed then return none
+  return {
+    steps := ← IO.mkRef steps
+    structuralSlice := heartbeats / 8
+    arithmeticLimit := elapsed + heartbeats / 4 }
+
+/-- Isolate a speculative attempt without refunding its shared charges.
+Local slice exhaustion is not a failure of the overall evidence search. -/
+def withIntrinsicBudget (linear : LinearFacts) (search : SearchM (Option α))
+    (pass : IntrinsicPass := .comparison) (budget? : Option IntrinsicBudget := none) :
+    SearchM (Option α) := do
+  let context ← read
+  let budget ← match budget? with
+    | some budget => pure budget
+    | none => reserveIntrinsic
+  let core ← readThe Core.Context
+  let allowance := min 32 (← budget.steps.get)
+  let elapsed := (← IO.getNumHeartbeats) - core.initHeartbeats
+  if allowance == 0 || elapsed ≥ budget.arithmeticLimit then
+    budget.steps.set 0
+    return none
+  let structuralLimit := min budget.arithmeticLimit (elapsed + budget.structuralSlice)
   let remaining ← IO.mkRef allowance
   let connectedArithmetic ← IO.mkRef false
   let charge : MetaM Bool := do
@@ -288,7 +314,10 @@ def withIntrinsicBudget (linear : LinearFacts) (search : SearchM (Option α))
     let steps ← remaining.get
     if steps == 0 then return false
     remaining.set (steps - 1)
-    context.charge
+    budget.steps.modify (· - 1)
+    if ← context.charge then return true
+    budget.steps.set 0
+    return false
   let action : MetaM (Option α) :=
     (search.run { context with
       intrinsic? := some { linear, connectedArithmetic, pass }
@@ -297,7 +326,7 @@ def withIntrinsicBudget (linear : LinearFacts) (search : SearchM (Option α))
       remaining? := some remaining.get }).run' {}
   let saved ← (saveState : MetaM SavedState)
   tryCatchRuntimeEx
-    (withTheReader Core.Context (fun core => { core with maxHeartbeats := arithmeticLimit })
+    (withTheReader Core.Context (fun core => { core with maxHeartbeats := budget.arithmeticLimit })
       (liftM (m := MetaM) action))
     fun exception => do
       saved.restore
