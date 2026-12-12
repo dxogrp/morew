@@ -143,12 +143,13 @@ run_elab do
 -- Exact guards remain usable in either order, even with many unrelated rows.
 open Qq in
 run_elab do
-  let rows ← (Array.range 47).mapM fun i => do
-    let k : Q(ℕ) := mkNatLit (i + 1)
-    pure q(fun x : ℝ => x ≤ ($k : ℝ))
-  let rows := rows.push q(fun x : ℝ => 0 < x)
-  for ordered in #[rows, rows.reverse] do
-    let presentation ← presentationFor (mkConst ``logProblem) .maximize (some ordered)
+  for (size, first) in #[(48, false), (128, true)] do
+    let rows ← (Array.range (size - 1)).mapM fun i => do
+      let k : Q(ℕ) := mkNatLit (i + 1)
+      pure q(fun x : ℝ => x ≤ ($k : ℝ))
+    let rows := rows.push q(fun x : ℝ => 0 < x)
+    let rows := if first then rows.reverse else rows
+    let presentation ← presentationFor (mkConst ``logProblem) .maximize (some rows)
     discard <| requireForm presentation
 
 -- Each logarithm needs a different projection from the common domain.

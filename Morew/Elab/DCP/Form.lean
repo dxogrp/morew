@@ -232,9 +232,11 @@ private meta def buildWithAlgebra (presentation : PresentationState)
   let sense := mkConst <| match presentation.sense with
     | .minimize => ``Morew.ObjectiveSense.minimize
     | .maximize => ``Morew.ObjectiveSense.maximize
-  let form ← mkAppM ``Morew.DCP.Form.ofRows #[canonical, sense, inferred.domain.domain,
-    inferred.domain.convexity, objective, table, feasibleIff, inferred.included]
-  let form ← instantiateMVars form
+  let builder ← mkAppM ``Morew.DCP.Form.ofRows #[canonical, sense, inferred.domain.domain,
+    inferred.domain.convexity, objective, table, feasibleIff]
+  -- All implicit arguments are fixed. Let the kernel check inclusion below,
+  -- avoiding a second traversal of the nested domain by the unifier.
+  let form ← instantiateMVars (mkApp builder inferred.included)
   let expected ← mkAppM ``Morew.DCP.Form #[canonical]
   unless (← isDefEq (← inferType form) expected) && (← Morew.Elab.Evidence.complete form) do
     throwError "DCP form contains incomplete evidence or does not represent the exact original problem"
