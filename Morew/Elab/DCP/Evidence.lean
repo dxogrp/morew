@@ -59,7 +59,10 @@ private partial def proveIntrinsicPremise (goal : Expr) (depth : Nat)
   if comparison?.isNone then
     if let some proof ← scopedExactProof goal intrinsic.linear then return some proof
     if let some proof ← intrinsic.linear.reducibleProof? goal then return some proof
-  if structuralPass && !goal.hasFVar then return ← proveNumeric goal
+  if structuralPass && !goal.hasFVar then
+    if let some proof ← proveNumeric goal then return some proof
+    unless comparison?.any (fun c => (comparisonEndpoints c).any hasComparisonAnchor) do
+      return none
   let comparison? ← comparison?.mapM (normalizeComparisonOperands · spend)
   let structuralGoal := comparison?.getD goal
   let canDecompose ← if structuralPass then do
@@ -78,7 +81,7 @@ private partial def proveIntrinsicPremise (goal : Expr) (depth : Nat)
   if structuralPass && canDecompose then
     -- Check a bound on the whole premise before requesting signs of its operands.
     -- Reserve the rest of the intrinsic allowance for the structural rule.
-    let endpoints := (comparisonEndpoints comparison).filter (·.hasFVar)
+    let endpoints := (comparisonEndpoints comparison).filter hasComparisonAnchor
     let matched ← withIntrinsicBudget linear (some <$>
       specializeLocalComparisons comparison endpoints linear depth (followLinks := false))
       (pass := .structural)
@@ -88,7 +91,7 @@ private partial def proveIntrinsicPremise (goal : Expr) (depth : Nat)
     return (← tryFocusedLinearFacts comparison specialized (checkThresholds := false)).1
   let targets ← comparisonTargets #[comparison]
   -- Try known bounds at these indices before decomposing the expression.
-  if targets.any (fun term => term.isApp && hasLocalHead term) then
+  if targets.any isIndexedTarget then
     let (proof, specialized) ← specializeLocalComparisons comparison targets linear depth
     if proof.isSome then return proof
     if structuralPass then return none
@@ -186,7 +189,7 @@ private partial def linearWithRanges (goal : Expr) (linear : LinearFacts)
   if !(← withinDepth depth) || !(← spend) then return none
   let connected ← linear.focusedComparisons goal
   let sources := #[goal] ++ (← connected.mapM fun proof => do inferType proof)
-  let anchors ← comparisonTargets sources (closedRangeAnchors := true)
+  let anchors ← comparisonTargets sources
   let caller ← getLCtx
   let environment ← getEnv
   let collected ← IO.mkRef linear
@@ -427,7 +430,7 @@ private partial def proveLinear (goal originalGoal : Expr) (facts : Array Expr)
     let checked := context.checkedRanges.isSome && context.evaluation?.isSome
     let hasAnchors ← if checked then pure true else do
       let targets ← comparisonTargets #[goal]
-      pure (targets.any (fun term => term.isApp && hasLocalHead term))
+      pure (targets.any isIndexedTarget)
     if hasAnchors then
       let (result, linear) ← withReader (fun context => { context with checkedRanges := none }) do
         let linear ← localLinearFacts goal originalGoal facts depth
@@ -813,7 +816,7 @@ private partial def matchLinearFact (targets : Array Expr) (fact : ScopedFact)
     return none
   if let some proof ← matchTerms endpoints then return some proof
   if endpointsOnly || (← get).exhausted then return none
-  let terms ← comparisonTerms comparison (opaqueNonlinear := true)
+  let terms ← connectedTerms comparison
   matchTerms (terms.filter (!endpoints.contains ·))
 
 private partial def proveDifferenceSign (sign : Sign) (a b : Q(ℝ))

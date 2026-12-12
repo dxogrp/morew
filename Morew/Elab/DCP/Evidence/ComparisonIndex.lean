@@ -29,6 +29,11 @@ private partial def hasClosedAnchor (term : Expr) : Bool :=
     term.isConst || term.isProj ||
       (term.isApp && !term.isAppOfArity ``OfNat.ofNat 3 && !isNumeralCast term)
 
+/-- A comparison can supply a typed match through a local value or a
+named closed term, including an application at a fixed index. -/
+def hasComparisonAnchor (term : Expr) : Bool :=
+  term.hasFVar || term.hasMVar || hasClosedAnchor term
+
 /-- Keep projections and function applications intact as arithmetic terms. -/
 def comparisonTerms (comparison : Expr) (seen : ExprSet := {})
     (opaqueNonlinear : Bool := false) (closedRangeAnchors : Bool := false) :
@@ -63,13 +68,13 @@ def connectedTerms (comparison : Expr) : MetaM (Array Expr) :=
   comparisonTerms comparison (opaqueNonlinear := true) (closedRangeAnchors := true)
 
 /-- Collect typed endpoints and terms for matching scoped comparison templates. -/
-def comparisonTargets (comparisons : Array Expr) (closedRangeAnchors : Bool := false) :
+def comparisonTargets (comparisons : Array Expr) (closedRangeAnchors : Bool := true) :
     MetaM (Array Expr) := do
   let mut seen : ExprSet := {}
   let mut targets := #[]
   for comparison in comparisons do
     let endpoints := (comparisonEndpoints comparison).filter fun term =>
-      term.hasFVar || (closedRangeAnchors && hasClosedAnchor term)
+      if closedRangeAnchors then hasComparisonAnchor term else term.hasFVar
     let terms ← comparisonTerms comparison (opaqueNonlinear := true)
       (closedRangeAnchors := closedRangeAnchors)
     for term in endpoints ++ terms do
@@ -83,12 +88,18 @@ def hasLocalHead (term : Expr) : Bool :=
   let head := term.getAppFn
   head.isFVar || head.isProj
 
+/-- Fixed coordinates of a named function can supply an index just as
+coordinates of a local function do. -/
+def isIndexedTarget (term : Expr) : Bool :=
+  term.isApp && (hasLocalHead term ||
+    (!term.hasFVar && (arithmeticApplication? term).isNone && hasClosedAnchor term))
+
 private def ComparisonGraph.add (graph : ComparisonGraph) (comparison : Expr) :
     MetaM ComparisonGraph := do
   -- Keep whole endpoints alongside their terms. Matching a single endpoint
   -- can determine several indices without guessing combinations.
   let terms : Array ComparisonTerm :=
-    (← comparisonTargets #[comparison] (closedRangeAnchors := true)).map fun term =>
+    (← comparisonTargets #[comparison]).map fun term =>
       ⟨term, comparisonTermKey term⟩
   let index := graph.terms.size
   let mut occurrences := graph.occurrences

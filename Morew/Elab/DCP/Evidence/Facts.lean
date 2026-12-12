@@ -314,10 +314,10 @@ def tryFocusedLinearFacts (goal : Expr) (linear : LinearFacts)
     unless comparison.isAppOf ``Eq || hasArithmetic comparison do
       let some order ← signSearchOrder goal | return (none, linear)
       unless #[order.left, order.right].any
-          (fun term => term.hasFVar && (arithmeticApplication? term).isSome) do
+          (fun term => hasComparisonAnchor term && (arithmeticApplication? term).isSome) do
         return (none, linear)
-      let terms ← comparisonTerms comparison (opaqueNonlinear := true)
-      let goalTerms := (← comparisonTerms goal (opaqueNonlinear := true)).map comparisonTermKey
+      let terms ← connectedTerms comparison
+      let goalTerms := (← connectedTerms goal).map comparisonTermKey
       unless !terms.isEmpty && terms.all (fun term => goalTerms.contains (comparisonTermKey term)) do
         return (none, linear)
   let compare : SearchM (Option Expr × LinearFacts) := do

@@ -206,6 +206,11 @@ private def diagonalLogForm := max_dcp_form_for%
 
 private opaque price : ℝ := 2
 
+private opaque rates : Fin 3 → ℝ := fun _ => 2
+
+private def closedRateForm := dcp_form_for%
+  (show Problem ℝ ℝ from ⟨fun x => x ^ 2 / rates 0, fun _ => ∀ i, 1 ≤ rates i⟩)
+
 private def closedPriceForm := dcp_form_for%
   (show Problem ℝ ℝ from ⟨fun x => x ^ 2 / price, fun _ => price = 2⟩)
 

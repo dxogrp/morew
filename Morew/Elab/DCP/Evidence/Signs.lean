@@ -187,8 +187,8 @@ def tryThreshold (target : OrderGoal) (lower : Bool) (proofs : Array Expr)
 /-- Strengthen a known bound by comparing its closed endpoint with the requested threshold. -/
 def tryClosedThreshold (goal : Expr) (proofs : Array Expr) : SearchM (Option Expr) := do
   let some target := OrderGoal.ofComparison? goal | return none
-  let lower := isClosedExpression target.left
-  if lower == isClosedExpression target.right then return none
+  let lower := !hasComparisonAnchor target.left
+  if lower == !hasComparisonAnchor target.right then return none
   tryThreshold target lower proofs none
 
 -- Subtraction and negation reverse the sign that helps at an operand.
@@ -209,7 +209,7 @@ def signTargets (goal : Expr) (initial : LinearFacts) : MetaM (Array (Expr × Bo
   let mut terms : Array (Expr × Bool) := #[]
   for comparison in comparisons do
     let order? ← signSearchOrder comparison
-    for term in ← comparisonTerms comparison (opaqueNonlinear := true) do
+    for term in ← connectedTerms comparison do
       if seen.contains term then continue
       seen := seen.insert term
       unless hasNonnegativeSignRule term || hasGeneralSignRule term do continue
