@@ -10,8 +10,8 @@ public import Morew.DCP.Matrix
 public import Morew.Fn.Matrix
 public import Mathlib.Analysis.CStarAlgebra.Matrix
 
-import Morew.Conic.PSD.BlockCompletion
 import Morew.Conic.PSD.LambdaMax
+import Morew.Conic.PSD.NuclearNormBounds
 import Morew.Rewrite.Curvature
 import Mathlib.Analysis.Normed.Module.Convex
 

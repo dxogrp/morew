@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.Conic.PSD
-public import Morew.Conic.PSD.TriangularBlock
+public import Morew.Conic.PSD.LogDetBounds
 public import Morew.Conic.Exponential
 
 /-! # Semidefinite and exponential cone representation of the log-determinant -/

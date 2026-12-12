@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.Conic.PSD
-public import Morew.Conic.PSD.BlockCompletion
+public import Morew.Conic.PSD.NuclearNormBounds
 
 /-! # Semidefinite cone representation of the nuclear norm -/
 

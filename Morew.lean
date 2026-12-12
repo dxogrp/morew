@@ -11,15 +11,15 @@ public import Morew.Conic.Exponential.Basic
 public import Morew.Conic.Exponential.Cone
 public import Morew.Conic.Exponential.Repr
 public import Morew.Conic.PSD
-public import Morew.Conic.PSD.BlockCompletion
 public import Morew.Conic.PSD.LambdaMax
 public import Morew.Conic.PSD.LogDet
+public import Morew.Conic.PSD.LogDetBounds
 public import Morew.Conic.PSD.MatrixFraction
 public import Morew.Conic.PSD.NuclearNorm
+public import Morew.Conic.PSD.NuclearNormBounds
 public import Morew.Conic.PSD.PosDef
 public import Morew.Conic.PSD.Repr
 public import Morew.Conic.PSD.SpectralNorm
-public import Morew.Conic.PSD.TriangularBlock
 public import Morew.Conic.Power
 public import Morew.Conic.Power.Basic
 public import Morew.Conic.Power.Cone

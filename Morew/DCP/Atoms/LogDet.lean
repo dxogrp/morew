@@ -8,7 +8,7 @@ module
 public import Morew.DCP.Atom
 public import Morew.Fn.Matrix
 
-import Morew.Conic.PSD.TriangularBlock
+import Morew.Conic.PSD.LogDetBounds
 import Morew.Matrix.Determinant
 import Morew.Rewrite.Curvature
 import Mathlib.Analysis.Convex.SpecificFunctions.Basic
