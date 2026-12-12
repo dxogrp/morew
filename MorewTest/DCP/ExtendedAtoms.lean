@@ -21,6 +21,24 @@ private meta def checkNative (term : TSyntax `term) (curvature : Curvature)
   lambdaBoundedTelescope expression parameters fun _ source => do
     check source (← univDomain source) curvature success (some { maxExpansionDepth := 0 })
 
+-- A matched parameter regime determines the curvature, even when competing
+-- rules for the same operation require different parameters.
+run_elab do
+  let domain : Morew.Elab.DCP.DomainContext := {
+    domain := q(Set.Ioi (0 : ℝ))
+    convexity := q(convex_Ioi (𝕜 := ℝ) (0 : ℝ)) }
+  for (term, curvature) in #[
+      (← `(fun x : ℝ => Real.rpow x 2), Curvature.convex),
+      (← `(fun x : ℝ => x ^ (1 / 2 : ℝ)), .concave),
+      (← `(fun x : ℝ => Fn.cvar (1 / 2) ![x, x ^ 2, -x]), .convex),
+      (← `(fun x : ℝ => Fn.sumLargest 2 ![x, x ^ 2, -x]), .convex)] do
+    let source ← MorewTest.Affine.elaborate term
+    check source domain curvature
+    let .error error ← Morew.Elab.DCP.derive source domain curvature.neg
+      | throwError "unexpected opposite curvature for {source}"
+    unless error.reason.hasTag (· == `morew.dcp.curvature) do
+      throwError "lost the matched curvature for {source}: {error.reason}"
+
 run_elab do
   assertDCP (← `(fun x : ℝ => Fn.huber 0 x)) .convex
   assertDCP (← `(fun (M : ℝ) (_hM : 0 ≤ M) (x : ℝ) => Fn.huber M (x ^ 2))) .convex 2

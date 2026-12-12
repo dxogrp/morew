@@ -160,9 +160,29 @@ run_elab do
   for i in [:20] do
     let k : Q(ℕ) := mkNatLit (i + 1)
     objective := q(fun x : ℝ => $objective x + Real.log (x + ($k : ℝ)))
-    rows := rows.push q(fun x : ℝ => 0 < x + ($k : ℝ))
+    rows := rows.push (if i % 2 == 0 then q(fun x : ℝ => x + ($k : ℝ) > 0)
+      else q(fun x : ℝ => x + ($k : ℝ) ∈ Set.Ioi 0))
   let presentation ← presentationFor (mkConst ``logProblem) .maximize (some rows)
   discard <| requireForm { presentation with objective }
+
+-- Coordinate enumeration and written literals can use different Fin constructors.
+open Qq in
+run_elab do
+  let session ← AnalysisSession.create
+  let base := q(Set.univ : Set ((Fin 3 → ℝ) × ℝ))
+  let predicate : Q(((Fin 3 → ℝ) × ℝ) → Prop) := q(fun p => p.1 1 > 0)
+  let domain ← session.intersectDomain base q(Set.ofPred $predicate)
+  let target := q(Set.Ioi (0 : ℝ))
+  for source in #[q(fun p : (Fin 3 → ℝ) × ℝ => p.1 (Fin.ofNat 3 1)),
+      q(fun p : (Fin 3 → ℝ) × ℝ => (fun x : Fin 3 → ℝ => x ⟨1, by decide⟩) p.1)] do
+    let some proof ← session.guardProjection? domain source target
+      | throwError "missed a definitionally equal coordinate guard"
+    unless ← isDefEq (← inferType proof) (← mkAppM ``Set.MapsTo #[source, domain, target]) do
+      throwError "the guard projection changed the coordinate"
+    MorewTest.checkCompleteWithKernel proof "incomplete coordinate guard projection"
+  let other := q(fun p : (Fin 3 → ℝ) × ℝ => p.1 2)
+  unless (← session.guardProjection? domain other target).isNone do
+    throwError "the guard projection crossed coordinates"
 
 def reversedMarginLogForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => x ≥ 1⟩)
