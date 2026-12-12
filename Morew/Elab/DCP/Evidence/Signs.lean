@@ -141,22 +141,43 @@ private def removeClosedScale (bound : OrderGoal) (proof endpoint : Expr) (lower
   let some positive ← proveNumeric (signGoal .positive factor) | return none
   return some (← bound.cancelPositiveFactor proof endpoint factor positive lower factorLeft)
 
-/-- Strengthen a known bound by comparing its closed endpoint with the requested
-threshold. Keep general arithmetic for comparisons that need more facts. -/
-def tryClosedThreshold (goal : Expr) (proofs : Array Expr) : SearchM (Option Expr) := do
+-- A parameter can be shared by many independent coordinate bounds. Look up
+-- its proof in the live scope before following any of those connections.
+private def thresholdProof? (residual : OrderGoal) (byType : ExprMap Expr) :
+    SearchM (Option Expr) := do
+  let exact? (order : OrderGoal) : Option Expr := do
+    if let some proof := byType[order.expr]? then return proof
+    let a : Q(ℝ) := order.left
+    let b : Q(ℝ) := order.right
+    let reversed : Expr := if order.strict then q($b > $a) else q($b ≥ $a)
+    byType[reversed]?
+  if let some proof := exact? residual then return some proof
+  if !residual.strict then
+    if let some proof := exact? { residual with strict := true } then
+      return some (← mkAppM ``le_of_lt #[proof])
+  if isClosedExpression residual.left && isClosedExpression residual.right then
+    return ← proveNumeric residual.expr
+  return none
+
+/-- Strengthen a bound using a closed comparison or a supplied exact threshold.
+Leave comparisons requiring several facts to the connected arithmetic search. -/
+def tryThreshold (goal : Expr) (proofs : Array Expr) (byType : ExprMap Expr) :
+    SearchM (Option Expr) := do
   let some target := OrderGoal.ofComparison? goal | return none
   let lower := isClosedExpression target.left
   if lower == isClosedExpression target.right then return none
   let shared := !lower
   let endpoint := target.endpoint shared
   for proof in proofs do
-    Core.checkSystem "DCP closed comparison bounds"
+    Core.checkSystem "DCP comparison bounds"
     let some bound := OrderGoal.ofComparison? (← inferType proof) | continue
-    unless isClosedExpression (bound.endpoint lower) do continue
+    if byType.isEmpty && !isClosedExpression (bound.endpoint lower) then continue
     let value := bound.endpoint shared
     let unscaled ← if endpoint == value then pure true else do
-      pure ((← Expr.reduceStructure endpoint (preserveLets := true)) ==
-        (← Expr.reduceStructure value (preserveLets := true)))
+      -- Enumeration and written Fin literals carry different bound proofs.
+      let key (term : Expr) : MetaM Expr := do
+        return comparisonTermKey (← Expr.reduceStructure term (preserveLets := true))
+      pure ((← key endpoint) == (← key value))
     if unscaled && target.strict && !bound.strict && target.endpoint lower == bound.endpoint lower then
       continue
     let normalized ← if unscaled then pure endpoint else
@@ -170,12 +191,16 @@ def tryClosedThreshold (goal : Expr) (proofs : Array Expr) : SearchM (Option Exp
         let residual := { target.replace shared (bound.endpoint lower)
           with strict := target.strict && !bound.strict }
         if residual.strict && residual.left == residual.right then return none
-        let some numerical ← proveNumeric residual.expr | return none
+        let some premise ← thresholdProof? residual byType | return none
         if lower then
-          residual.transProof bound numerical proof target.strict
-        else bound.transProof residual proof numerical target.strict then
+          residual.transProof bound premise proof target.strict
+        else bound.transProof residual proof premise target.strict then
       return some result
   return none
+
+/-- Strengthen a known bound by comparing its closed endpoint with the requested threshold. -/
+def tryClosedThreshold (goal : Expr) (proofs : Array Expr) : SearchM (Option Expr) :=
+  tryThreshold goal proofs {}
 
 -- Subtraction and negation reverse the sign that helps at an operand.
 private partial def preferredTermSign (term source : Expr) (negative : Bool) : Option Bool := do

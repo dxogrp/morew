@@ -20,8 +20,10 @@ private def key (point term : Expr) : Expr :=
 
 private def boundKey? (point comparison : Expr) : Option (Bool × Expr) := do
   let order ← OrderGoal.ofComparison? comparison
-  let lower := isClosedExpression order.left
-  guard (lower != isClosedExpression order.right)
+  let fixed := fun (e : Expr) =>
+    !e.hasMVar && !e.hasLooseBVars && !e.containsFVar point.fvarId!
+  let lower := fixed order.left
+  guard (lower != fixed order.right)
   return (lower, key point (order.endpoint !lower))
 
 -- A projection can follow an indexed application, as in (x i).1.
@@ -39,12 +41,11 @@ private partial def collect (point type : Expr) (parameters : Array Expr := #[])
   if type.isAppOfArity ``And 2 then
     let (a, ma) ← collect point type.appFn!.appArg! parameters false
     let (b, mb) ← collect point type.appArg! parameters false
-    return ({ terms := a.terms ++ b.terms, families := a.families ++ b.families
-              independent := a.independent || b.independent }, ma || mb)
+    return ({ terms := a.terms ++ b.terms, families := a.families ++ b.families }, ma || mb)
   if let .forallE name domain body info := type then
     return ← withLocalDecl name info domain fun i =>
       collect point (body.instantiate1 i) (parameters.push i) false
-  let some comparison ← realComparison? type | return ({ independent := true }, false)
+  let some comparison ← realComparison? type | return ({}, false)
   let comparison ← normalizeComparisonOperands comparison (pure true : MetaM Bool)
   let mut terms := #[]
   let mut families := #[]
@@ -56,7 +57,7 @@ private partial def collect (point type : Expr) (parameters : Array Expr := #[])
     else
       terms := terms.push (key point term)
   return ({
-    terms, families, independent := terms.isEmpty && families.isEmpty
+    terms, families
     comparison? := if whole then some (comparison.abstract #[point]) else none }, false)
 
 /-- Extend the current index by one intersection, retaining only abstracted terms. -/
@@ -81,9 +82,7 @@ def admit (index : DomainFacts) (domain right : Expr) : MetaM DomainFacts := do
       families := families.insert head ((families[head]?.getD #[]).push position)
     return {
       domain, guards := index.guards.push row, positions, bounds, occurrences, families
-      matrices := if matrix then index.matrices.push position else index.matrices
-      independent := if row.independent then
-        index.independent.push position else index.independent }
+      matrices := if matrix then index.matrices.push position else index.matrices }
 
 private def project (index : DomainFacts) (h : Expr) (position : Nat) : Expr := Id.run do
   let mut proof := h
@@ -164,20 +163,18 @@ private def current? : SearchM (Option (DomainFacts × Expr × Expr)) := do
 
 /-- Try a bound on the requested endpoint first. Otherwise supply just the
 connected guard projections to the existing scoped and arithmetic rules. -/
-def forGoal (goal : Expr) (facts : Array Expr) : SearchM (Option Expr × Array Expr) := do
+def forGoal (goal : Expr) (facts : Array Expr) (byType : ExprMap Expr) :
+    SearchM (Option Expr × Array Expr) := do
   let some (index, point, h) ← current? | return (none, facts)
   let mut selected := facts
   if index.hasBase then
     let mut base := h
     for _ in [:index.guards.size] do base := mkProj ``And 0 base
     selected := selected.push base
-  for position in index.independent do
-    selected := selected.push (index.fact point h position)
   let shape ← reduceMembership goal
   if isMatrixPredicate shape then
     for position in index.matrices do
-      unless index.guards[position]!.independent do
-        selected := selected.push (index.fact point h position)
+      selected := selected.push (index.fact point h position)
     return (none, selected)
   let some comparison ← realComparison? shape | return (none, selected)
   let comparison ← normalizeComparisonOperands comparison spend
@@ -185,11 +182,10 @@ def forGoal (goal : Expr) (facts : Array Expr) : SearchM (Option Expr × Array E
     for position in index.bounds[k]?.getD #[] do
       if (← get).exhausted then break
       let proof := index.fact point h position
-      if let some result ← tryClosedThreshold comparison #[proof] then
+      if let some result ← tryThreshold comparison #[proof] byType then
         return (some result, selected)
   for position in ← index.connected point comparison do
-    unless index.guards[position]!.independent do
-      selected := selected.push (index.fact point h position)
+    selected := selected.push (index.fact point h position)
   return (none, selected)
 
 /-- A structural premise or a specialized family can expose a new term.

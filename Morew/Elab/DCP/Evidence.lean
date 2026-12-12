@@ -114,7 +114,7 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
       return some proof
     if let some proof ← checkedMapsTo? goal facts then return some proof
     if let some proof ← checkedRangeSign? goal (pure (facts, byType)) then return some proof
-    let (result, facts) ← DomainFacts.forGoal goal facts
+    let (result, facts) ← DomainFacts.forGoal goal facts byType
     if let some proof := result then return some proof
     for fact in facts do
       if let some proof ← fromFact goal fact depth .reducible then return some proof

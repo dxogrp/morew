@@ -136,8 +136,6 @@ structure DomainGuard where
   terms : Array Expr := #[]
   /-- Heads of terms depending on quantified indices. -/
   families : Array Expr := #[]
-  /-- A conjunct has no term to use for discovery. -/
-  independent : Bool := false
   /-- A single comparison, when the guard itself proves one. -/
   comparison? : Option Expr := none
   deriving Inhabited
@@ -161,8 +159,6 @@ structure DomainFacts where
   families : ExprMap (Array Nat) := {}
   /-- Matrix guards, including positive margins. -/
   matrices : Array Nat := #[]
-  /-- Premises with no varying comparison term, including closed contradictions. -/
-  independent : Array Nat := #[]
 
 /-- Evidence providers, local facts, and limits shared by recursive search. -/
 structure Context where
