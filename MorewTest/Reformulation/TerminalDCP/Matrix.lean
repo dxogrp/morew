@@ -37,6 +37,17 @@ example : (certifiedLargestEigenvalue.dcpForm A₀ A hn h₀ hA).data.toProblem 
     largestEigenvalue A₀ A :=
   (certifiedLargestEigenvalue.dcpForm A₀ A hn h₀ hA).represents
 
+-- Only the combined matrix is constrained to be positive semidefinite.
+def guardedPencil :=
+  problem (x : Fin k → ℝ)
+    let P := A₀ + ∑ i, x i • A i
+    minimize Fn.lambdaMax P - Fn.lambdaMin P
+    subject to
+      domain : P.PosSemidef
+
+include hn in
+reformulation certifiedGuardedPencil : (guardedPencil A₀ A) := by dcp
+
 end
 
 def smallestEigenvalue :=

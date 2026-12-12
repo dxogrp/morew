@@ -72,6 +72,12 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (n : ℕ) (ε : ℝ) (_ : 0 < ε) =>
     Set.MapsTo (fun P : Matrix (Fin n) (Fin n) ℝ => P)
       {P | (P - ε • 1).PosSemidef} {P | P.PosDef}))
+  checkEvidence (← `(fun (s : Finset ℕ) (δ : ℕ → ℝ) (_ : ∀ i ∈ s, 0 < δ i)
+    (i : ℕ) (_ : i ∈ s) => Set.MapsTo (fun P : Matrix (Fin 2) (Fin 2) ℝ => P)
+      {P | ∀ j ∈ s, (P - δ j • 1).PosSemidef} {P | P.PosDef}))
+  checkEvidence (← `(fun (s : Finset ℕ) (δ : ℕ → ℝ) (_ : ∀ i ∈ s, 0 < δ i) =>
+    Set.MapsTo (fun P : Matrix (Fin 2) (Fin 2) ℝ => P)
+      {P | ∀ j ∈ s, (P - δ j • 1).PosSemidef} {P | P.PosDef})) false
   checkEvidence (← `(fun (P Q : Matrix (Fin 2) (Fin 2) ℝ)
     (_ : P.PosSemidef) (_ : (Q - 1).PosSemidef) => P.PosDef)) false
   checkEvidence (← `(fun (P : Matrix (Fin 2) (Fin 2) ℝ) (ε : ℝ)

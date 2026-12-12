@@ -125,6 +125,10 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
     if let some proof ← checkedRangeSign? goal (pure (facts, byType)) then return some proof
     for fact in facts do
       if let some proof ← fromFact goal fact depth .reducible then return some proof
+    -- A guard on a whole affine matrix can use different instance wrappers
+    -- from the reified map. Match it before decomposing the matrix.
+    if isMatrixPredicate goal then
+      if let some proof ← fromPremiseAliases goal facts depth then return some proof
     let search := (← read).comparisonSearch
     let comparison? ← if search == .disabled then pure none else
       (← realComparison? goal).mapM (normalizeComparisonOperands · spend)
@@ -150,8 +154,9 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
     let mode := if comparison?.isSome then .direct else search
     if let some proof ← withComparisonSearch mode (fromRules goal depth) then
       return some proof
-    if let some proof ← withComparisonSearch mode (fromPremiseAliases goal facts depth) then
-      return some proof
+    unless isMatrixPredicate goal do
+      if let some proof ← withComparisonSearch mode (fromPremiseAliases goal facts depth) then
+        return some proof
     let some comparison := comparison? | return none
     proveLinear comparison goal facts depth linear?
 
@@ -638,7 +643,8 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
   proveNumeric goal
 
 private partial def solveArguments (goal : Expr) (fact : ScopedFact)
-    (depth : Nat) (transparency : TransparencyMode := .reducible) : SearchM (Option Expr) := do
+    (depth : Nat) (transparency : TransparencyMode := .reducible)
+    (fixedMargin? : Option Expr := none) : SearchM (Option Expr) := do
   -- An index omitted from the conclusion can come from membership in a fixed support.
   for argument in fact.pending do
     let argument ← instantiateMVars argument
@@ -655,8 +661,14 @@ private partial def solveArguments (goal : Expr) (fact : ScopedFact)
               (← withTransparency transparency (isDefEq candidateType membership)) do
             return none
           argument.mvarId!.assign candidate.proof
-          solveArguments goal fact depth transparency then
+          solveArguments goal fact depth transparency fixedMargin? then
         return some result
+  -- A margin may depend on the support index, but never on the decision point.
+  if let some margin := fixedMargin? then
+    let margin ← instantiateMVars margin
+    if margin.hasMVar then return none
+    if let some (point, _) := (← read).evaluation? then
+      if ← Expr.depends point margin then return none
   -- Check fixed bounds before spending the allowance on pointwise premises.
   let pending ← if fact.pending.size < 2 then pure fact.pending else do
     let mut fixedBounds := #[]
@@ -716,7 +728,7 @@ private partial def fromFact (goal fact : Expr) (depth : Nat)
         return none
       solveArguments goal fact depth transparency
 
--- Match ordinary premise aliases only against a goal with the same proposition head.
+-- Match premise aliases by proposition head, including matrix-domain implications.
 private partial def fromPremiseAliases (goal : Expr) (facts : Array Expr)
     (depth : Nat) : SearchM (Option Expr) := do
   let shape ← premiseShape goal
@@ -732,9 +744,9 @@ private partial def fromPremiseAliases (goal : Expr) (facts : Array Expr)
         let premise ← if isMatrixPredicate shape && type.isAppOf ``Membership.mem then
             reduceMembership type
           else premiseShape type sameHead
-        if shape.isAppOf ``Matrix.PosDef && premise.isAppOf ``Matrix.PosSemidef then
-          let some bound ← positiveMargin? shape premise fact | return none
-          return ← solveArguments goal bound depth .default
+        if isMatrixPredicate shape && !sameHead premise then
+          let some (bound, margin?) ← matrixImplication? shape premise fact | return none
+          return ← solveArguments goal bound depth .default margin?
         unless sameHead premise && (← isDefEq premise shape) do return none
         solveArguments goal fact depth .default then
       return some proof
