@@ -141,37 +141,30 @@ private def removeClosedScale (bound : OrderGoal) (proof endpoint : Expr) (lower
   let some positive ← proveNumeric (signGoal .positive factor) | return none
   return some (← bound.cancelPositiveFactor proof endpoint factor positive lower factorLeft)
 
--- A parameter can be shared by many independent coordinate bounds. Look up
--- its proof in the live scope before following any of those connections.
-private def thresholdProof? (residual : OrderGoal) (byType : ExprMap Expr) :
-    SearchM (Option Expr) := do
-  let exact? (order : OrderGoal) : Option Expr := do
-    if let some proof := byType[order.expr]? then return proof
-    let a : Q(ℝ) := order.left
-    let b : Q(ℝ) := order.right
-    let reversed : Expr := if order.strict then q($b > $a) else q($b ≥ $a)
-    byType[reversed]?
-  if let some proof := exact? residual then return some proof
-  if !residual.strict then
-    if let some proof := exact? { residual with strict := true } then
-      return some (← mkAppM ``le_of_lt #[proof])
+-- An exact guard or local hypothesis can settle the residual comparison in
+-- one step. Do not start a recursive search for another bound.
+private def thresholdProof? (residual : OrderGoal)
+    (lookup? : Option (OrderGoal → MetaM (Option Expr))) : SearchM (Option Expr) := do
+  if let some lookup := lookup? then
+    if let some proof ← lookup residual then return some proof
+    if !residual.strict then
+      if let some proof ← lookup { residual with strict := true } then
+        return some (← mkAppM ``le_of_lt #[proof])
   if isClosedExpression residual.left && isClosedExpression residual.right then
     return ← proveNumeric residual.expr
   return none
 
 /-- Strengthen a bound using a closed comparison or a supplied exact threshold.
 Leave comparisons requiring several facts to the connected arithmetic search. -/
-def tryThreshold (goal : Expr) (proofs : Array Expr) (byType : ExprMap Expr) :
-    SearchM (Option Expr) := do
-  let some target := OrderGoal.ofComparison? goal | return none
-  let lower := isClosedExpression target.left
-  if lower == isClosedExpression target.right then return none
+def tryThreshold (target : OrderGoal) (lower : Bool) (proofs : Array Expr)
+    (lookup? : Option (OrderGoal → MetaM (Option Expr))) : SearchM (Option Expr) := do
+  let goal := target.expr
   let shared := !lower
   let endpoint := target.endpoint shared
   for proof in proofs do
     Core.checkSystem "DCP comparison bounds"
     let some bound := OrderGoal.ofComparison? (← inferType proof) | continue
-    if byType.isEmpty && !isClosedExpression (bound.endpoint lower) then continue
+    if lookup?.isNone && !isClosedExpression (bound.endpoint lower) then continue
     let value := bound.endpoint shared
     let unscaled ← if endpoint == value then pure true else do
       -- Enumeration and written Fin literals carry different bound proofs.
@@ -191,7 +184,7 @@ def tryThreshold (goal : Expr) (proofs : Array Expr) (byType : ExprMap Expr) :
         let residual := { target.replace shared (bound.endpoint lower)
           with strict := target.strict && !bound.strict }
         if residual.strict && residual.left == residual.right then return none
-        let some premise ← thresholdProof? residual byType | return none
+        let some premise ← thresholdProof? residual lookup? | return none
         if lower then
           residual.transProof bound premise proof target.strict
         else bound.transProof residual proof premise target.strict then
@@ -199,8 +192,11 @@ def tryThreshold (goal : Expr) (proofs : Array Expr) (byType : ExprMap Expr) :
   return none
 
 /-- Strengthen a known bound by comparing its closed endpoint with the requested threshold. -/
-def tryClosedThreshold (goal : Expr) (proofs : Array Expr) : SearchM (Option Expr) :=
-  tryThreshold goal proofs {}
+def tryClosedThreshold (goal : Expr) (proofs : Array Expr) : SearchM (Option Expr) := do
+  let some target := OrderGoal.ofComparison? goal | return none
+  let lower := isClosedExpression target.left
+  if lower == isClosedExpression target.right then return none
+  tryThreshold target lower proofs none
 
 -- Subtraction and negation reverse the sign that helps at an operand.
 private partial def preferredTermSign (term source : Expr) (negative : Bool) : Option Bool := do

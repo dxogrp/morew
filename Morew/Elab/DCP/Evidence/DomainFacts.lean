@@ -12,19 +12,11 @@ public meta section
 
 namespace Morew.Elab.DCP.Evidence.Search.DomainFacts
 
-open Lean Lean.Meta Comparison
+open Lean Lean.Meta Qq Comparison
 
 -- The bound proof in a literal Fin index does not affect discovery.
 private def key (point term : Expr) : Expr :=
   (comparisonTermKey term).abstract #[point]
-
-private def boundKey? (point comparison : Expr) : Option (Bool × Expr) := do
-  let order ← OrderGoal.ofComparison? comparison
-  let fixed := fun (e : Expr) =>
-    !e.hasMVar && !e.hasLooseBVars && !e.containsFVar point.fvarId!
-  let lower := fixed order.left
-  guard (lower != fixed order.right)
-  return (lower, key point (order.endpoint !lower))
 
 -- A projection can follow an indexed application, as in (x i).1.
 private partial def familyHead (term : Expr) : Expr :=
@@ -72,8 +64,13 @@ def admit (index : DomainFacts) (domain right : Expr) : MetaM DomainFacts := do
     if let some body := row.comparison? then
       let comparison := body.instantiate1 point
       positions := positions.insert (← mkLambdaFVars #[point] (comparisonTermKey comparison)) position
-      if let some k := boundKey? point comparison then
-        bounds := bounds.insert k ((bounds[k]?.getD #[]).push position)
+      -- Both endpoints can have their own guards, as in 0 < t and t ≤ x i.
+      if let some order := OrderGoal.ofComparison? comparison then
+        for lower in #[true, false] do
+          let endpoint := order.endpoint (!lower)
+          if endpoint.isAppOfArity ``OfNat.ofNat 3 || isNumeralCast endpoint then continue
+          let k := (lower, key point endpoint)
+          bounds := bounds.insert k ((bounds[k]?.getD #[]).push position)
     let mut occurrences := index.occurrences
     for term in row.terms do
       occurrences := occurrences.insert term ((occurrences[term]?.getD #[]).push position)
@@ -161,6 +158,19 @@ private def current? : SearchM (Option (DomainFacts × Expr × Expr)) := do
   unless domain == index.domain do return none
   return some (index, point, h)
 
+-- Use only the live proof table and projections from the current domain.
+-- A shared threshold may be a parameter, a decision variable or a named constant.
+private def exactOrder? (index : DomainFacts) (point h : Expr) (byType : ExprMap Expr)
+    (order : OrderGoal) : MetaM (Option Expr) := do
+  if let some proof := byType[order.expr]? then return some proof
+  let a : Q(ℝ) := order.left
+  let b : Q(ℝ) := order.right
+  let reversed : Expr := if order.strict then q($b > $a) else q($b ≥ $a)
+  if let some proof := byType[reversed]? then return some proof
+  let predicate ← mkLambdaFVars #[point] (comparisonTermKey order.expr)
+  let some position := index.positions[predicate]? | return none
+  return some (index.fact point h position)
+
 /-- Try a bound on the requested endpoint first. Otherwise supply just the
 connected guard projections to the existing scoped and arithmetic rules. -/
 def forGoal (goal : Expr) (facts : Array Expr) (byType : ExprMap Expr) :
@@ -178,12 +188,16 @@ def forGoal (goal : Expr) (facts : Array Expr) (byType : ExprMap Expr) :
     return (none, selected)
   let some comparison ← realComparison? shape | return (none, selected)
   let comparison ← normalizeComparisonOperands comparison spend
-  if let some k := boundKey? point comparison then
-    for position in index.bounds[k]?.getD #[] do
-      if (← get).exhausted then break
-      let proof := index.fact point h position
-      if let some result ← tryThreshold comparison #[proof] byType then
-        return (some result, selected)
+  if let some target := OrderGoal.ofComparison? comparison then
+    let lookup := index.exactOrder? point h byType
+    for lower in #[true, false] do
+      unless isClosedExpression (target.endpoint lower) do continue
+      let k := (lower, key point (target.endpoint !lower))
+      for position in index.bounds[k]?.getD #[] do
+        if (← get).exhausted then break
+        let proof := index.fact point h position
+        if let some result ← tryThreshold target lower #[proof] (some lookup) then
+          return (some result, selected)
   for position in ← index.connected point comparison do
     selected := selected.push (index.fact point h position)
   return (none, selected)
