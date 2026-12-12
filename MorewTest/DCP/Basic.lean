@@ -19,6 +19,27 @@ open Morew Morew.DCP
 
 noncomputable section
 
+private def limits (x : ℝ × ℝ) : Prop := 0 ≤ x.1 ∧ x.1 < 3 ∧ 0 < x.2 ∧ x.2 ≤ 5
+
+private def box : CertifiedDomain limits :=
+  (CertifiedDomain.lowerBound AffineMap.fst 0 (fun _ hx => hx.1)).inter <|
+    (CertifiedDomain.strictUpperBound AffineMap.fst 3 (fun _ hx => hx.2.1)).inter <|
+      (CertifiedDomain.positive AffineMap.snd (fun _ hx => hx.2.2.1)).inter <|
+        CertifiedDomain.upperBound AffineMap.snd 5 (fun _ hx => hx.2.2.2)
+
+example (x : ℝ × ℝ) : x ∈ box.domain ↔ limits x := Iff.rfl
+
+-- A family can be indexed by a support without selecting or enumerating its members.
+example {ι : Type*} (s : Set ι) (f : ι → ℝ →ᵃ[ℝ] ℝ) (feasible : ℝ → Prop)
+    (h : ∀ i ∈ s, ∀ x, feasible x → 0 < f i x) :
+    Convex ℝ {x | ∀ i : s, 0 < f i x} :=
+  (CertifiedDomain.all fun i : s => CertifiedDomain.positive (f i) (h i i.property)).domain_convex
+
+example {X : Type*} [AddCommGroup X] [Module ℝ X] {feasible : X → Prop}
+    (d : CertifiedDomain feasible) (x : X) (hx : feasible x) :
+    x ∈ (CertifiedDomain.univ.inter d).domain :=
+  (CertifiedDomain.univ.inter d).feasible_mem_domain x hx
+
 private def constantAtom : Atom Set.univ .constant (fun _ : ℝ => 3) where
   sound := ⟨convex_univ, 3, fun _ _ => rfl⟩
 

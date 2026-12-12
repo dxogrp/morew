@@ -28,6 +28,69 @@ namespace DCP
 
 variable {X : Type u} [AddCommGroup X] [Module ℝ X]
 
+/-- A convex evaluation domain containing every feasible decision. -/
+structure CertifiedDomain (feasible : X → Prop) where
+  /-- The set on which to certify the objective and all rows. -/
+  domain : Set X
+  /-- The evaluation domain is convex. -/
+  domain_convex : Convex ℝ domain
+  /-- Every feasible point belongs to the domain. -/
+  feasible_mem_domain : ∀ x, feasible x → x ∈ domain
+
+namespace CertifiedDomain
+
+variable {feasible : X → Prop}
+
+/-- Every feasible decision lies in the entire decision space. -/
+def univ : CertifiedDomain feasible :=
+  ⟨Set.univ, convex_univ, fun x _ => Set.mem_univ x⟩
+
+/-- Combine two domains for the same feasible predicate. -/
+def inter (a b : CertifiedDomain feasible) : CertifiedDomain feasible where
+  domain := a.domain ∩ b.domain
+  domain_convex := a.domain_convex.inter b.domain_convex
+  feasible_mem_domain x hx := ⟨a.feasible_mem_domain x hx, b.feasible_mem_domain x hx⟩
+
+/-- Intersect an indexed family of domains without enumerating the indices. -/
+def all {ι : Sort*} (d : ι → CertifiedDomain feasible) : CertifiedDomain feasible where
+  domain := {x | ∀ i, x ∈ (d i).domain}
+  domain_convex := by
+    intro x hx y hy a b ha hb hab i
+    exact (d i).domain_convex (hx i) (hy i) ha hb hab
+  feasible_mem_domain x hx i := (d i).feasible_mem_domain x hx
+
+/-- Certify a convex restriction on an affine image of a feasible decision. -/
+def affinePreimage {Y : Type*} [AddCommGroup Y] [Module ℝ Y] (f : X →ᵃ[ℝ] Y) (s : Set Y)
+    (hs : Convex ℝ s) (h : ∀ x, feasible x → f x ∈ s) : CertifiedDomain feasible :=
+  ⟨f ⁻¹' s, hs.affine_preimage f, h⟩
+
+/-- A weak affine lower bound on feasible decisions. -/
+def lowerBound (f : X →ᵃ[ℝ] ℝ) (a : ℝ) (h : ∀ x, feasible x → a ≤ f x) :
+    CertifiedDomain feasible :=
+  affinePreimage f (Set.Ici a) (convex_Ici a) h
+
+/-- A strict affine lower bound on feasible decisions. -/
+def strictLowerBound (f : X →ᵃ[ℝ] ℝ) (a : ℝ) (h : ∀ x, feasible x → a < f x) :
+    CertifiedDomain feasible :=
+  affinePreimage f (Set.Ioi a) (convex_Ioi a) h
+
+/-- A weak affine upper bound on feasible decisions. -/
+def upperBound (f : X →ᵃ[ℝ] ℝ) (a : ℝ) (h : ∀ x, feasible x → f x ≤ a) :
+    CertifiedDomain feasible :=
+  affinePreimage f (Set.Iic a) (convex_Iic a) h
+
+/-- A strict affine upper bound on feasible decisions. -/
+def strictUpperBound (f : X →ᵃ[ℝ] ℝ) (a : ℝ) (h : ∀ x, feasible x → f x < a) :
+    CertifiedDomain feasible :=
+  affinePreimage f (Set.Iio a) (convex_Iio a) h
+
+/-- An affine expression is strictly positive on all feasible decisions. -/
+def positive (f : X →ᵃ[ℝ] ℝ) (h : ∀ x, feasible x → 0 < f x) :
+    CertifiedDomain feasible :=
+  strictLowerBound f 0 h
+
+end CertifiedDomain
+
 /-- A manual minimization certificate on its own convex evaluation domain. -/
 structure CertifiedMin (f : X → ℝ) where
   /-- The domain on which the objective is certified. -/
