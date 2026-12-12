@@ -37,6 +37,8 @@ structure Application where
 
 /-- Work limits for a single typed match. -/
 structure Context where
+  /-- Local parameters shared by all matches in this binder scope. -/
+  parameters? : Option Evidence.Search.Facts := none
   /-- Maximum number of fields or coordinates extracted from a source. -/
   maxCoordinates : Nat := 4096
   /-- Charge the enclosing analysis before allocating input coordinates. -/
@@ -189,7 +191,7 @@ private def supportedProduct (inputType : Expr) : MetaM Bool := do
   return true
 
 private def Context.allocate (ctx : Context) (size : Nat) : MetaM Unit := do
-  unless size ≤ ctx.maxCoordinates && (← ctx.chargeCoordinates size) do
+  unless (← ctx.chargeCoordinates size) && size ≤ ctx.maxCoordinates do
     throwError "atom input allocation exceeds the coordinate limit"
 
 /-- A literal coordinate pattern must determine each coordinate of the input. -/
@@ -256,7 +258,7 @@ private def solveParameter (point argument : Expr) (ctx : Context) : MetaM Unit 
     let proof? ← match ← Morew.Elab.Evidence.proveParameterBound? point type ctx.chargeEvidence with
       | some proof => pure (some proof)
       | none => do
-        let result ← Evidence.Search.prove type { charge := ctx.chargeEvidence }
+        let result ← Evidence.Search.prove type { charge := ctx.chargeEvidence } ctx.parameters?
         pure result.toOption
     if let some proof := proof? then
       if (← Morew.Elab.Evidence.complete proof) && !(← Expr.depends point proof) then

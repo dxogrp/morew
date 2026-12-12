@@ -177,7 +177,7 @@ private meta def assembleRows (input domain : Expr) (predicates proofs : Array E
     return (table, ← mkLambdaFVars #[point] proof)
 
 private meta def buildWithAlgebra (presentation : PresentationState)
-    (manual : ManualCertificates) (session : AnalysisSession) (canonical : Expr) : FormM Expr := do
+    (manual : ManualCertificates) (session : AnalysisContext) (canonical : Expr) : FormM Expr := do
   let input := presentation.domainType
   let feasible ← mkAppM ``Morew.Problem.feasible #[canonical]
   let supplied? ← manual.domain?.mapM fun certificate =>
@@ -281,7 +281,7 @@ private meta def buildWithAlgebra (presentation : PresentationState)
   return form
 
 private meta def buildFormCore (presentation : PresentationState)
-    (manual : ManualCertificates) (config? : Option Config) (evidence : EvidenceProvider) :
+    (manual : ManualCertificates) (config? : Option Config) :
     FormM Expr := do
   for expression in #[presentation.domainType, presentation.valueType, presentation.objective] ++
       presentation.binders.map (·.type) do
@@ -300,7 +300,7 @@ private meta def buildFormCore (presentation : PresentationState)
       unless ← isDefEq type predicateType do
         throwError "predicate has type{indentExpr type}\nbut expected{indentExpr predicateType}"
   let canonical ← presentation.canonicalProblem
-  let session ← AnalysisSession.create config? evidence
+  let session ← AnalysisContext.create config?
   try
     let instances ← presentationFiniteInstances presentation
     State.withInstances `_dcpFinite instances do
@@ -311,23 +311,25 @@ private meta def buildFormCore (presentation : PresentationState)
         [q(inferInstance : AddCommGroup ℝ), q(inferInstance : Module ℝ ℝ),
           args[1]!, args[2]!, args[3]!] <|
         buildWithAlgebra presentation manual session canonical
+      if ← session.exhausted then
+        throwThe Expr.Error (← session.limitError presentation.objective)
       if dataType == publicDataType then return form
       let publicType ← mkAppOptM ``Morew.DCP.Form
         ((publicDataType.getAppArgs.map some).push (some canonical))
       let form ← mkAppOptM ``id #[some publicType, some form]
       checkWithKernel form
       return form
-  finally session.traceSearch
+  finally session.traceWork
 
 /-- Build a kernel-checked DCP form without changing the original objective or feasibility.
 Explicit evidence must match the exact source, and its domain must contain every originally
 feasible point. Caller state is preserved. -/
 meta def buildForm (presentation : PresentationState) (manual : ManualCertificates := {})
-    (config? : Option Config := none) (evidence : EvidenceProvider := {}) :
+    (config? : Option Config := none) :
     MetaM (Except Expr.Error Expr) :=
   State.withIsolatedMVars do
     try
-      return (← (buildFormCore presentation manual config? evidence).run).mapError fun error =>
+      return (← (buildFormCore presentation manual config?).run).mapError fun error =>
         { error with reason := m!"DCP form: {error.reason}" }
     catch error =>
       if error.isInterrupt || error.isMaxRecDepth || error.isMaxHeartbeat then throw error

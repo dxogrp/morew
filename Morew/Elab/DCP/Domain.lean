@@ -57,7 +57,7 @@ structure Result where
 
 -- Both inclusions refer to the original feasible set. Supply all set arguments
 -- explicitly so adding a guard does not traverse the accumulated proof again.
-private def intersect (session : AnalysisSession) (feasibleSet : Expr) (current : DomainContext)
+private def intersect (session : AnalysisContext) (feasibleSet : Expr) (current : DomainContext)
     (included target convexity membership : Expr) : MetaM (DomainContext × Expr) := do
   let domain ← session.intersectDomain current.domain target
   let included ← mkAppOptM ``Set.subset_inter
@@ -67,7 +67,7 @@ private def intersect (session : AnalysisSession) (feasibleSet : Expr) (current 
 -- A manual domain must contain the independently certified domain. The identity
 -- MapsTo obligation gives the evidence checker exactly the same membership facts
 -- as a domain check for an atom.
-private def manualInclusion (session : AnalysisSession) (input : Expr) (domain : DomainContext)
+private def manualInclusion (session : AnalysisContext) (input : Expr) (domain : DomainContext)
     (target : Expr) : MetaM (Except Evidence.Failure Expr) := do
   if ← isDefEq target (← mkAppOptM ``Set.univ #[some input]) then
     return .ok (← mkAppM ``Set.subset_univ #[domain.domain])
@@ -91,7 +91,7 @@ private def manualSubsets (domains : Array Expr) (manuals : Array Manual) : Meta
 
 /-- Collect affine guards on the whole space, check all manual inclusions
 against one common base, then certify the remaining rows on the fixed domain. -/
-def infer (session : AnalysisSession) (input feasible : Expr)
+def infer (session : AnalysisContext) (input feasible : Expr)
     (guards : Array Guard) (manuals : Array Manual)
     (supplied? : Option (DomainContext × Expr) := none) : MetaM (Except Expr.Error Result) := do
   -- Parent instances in the local context can shadow the selected algebra.
@@ -117,9 +117,12 @@ def infer (session : AnalysisSession) (input feasible : Expr)
 
   -- Defer non-affine guards. No objective or nonlinear expression is checked
   -- while deciding which facts may enter the evaluation domain.
-  let primitive ← guards.mapM fun guard => do
-    if guard.manual?.isSome then return none
-    return (← session.deriveConstraint guard.predicate univ (affineOnly := true)).toOption
+  let mut primitive := #[]
+  for guard in guards do
+    let proof? ← if guard.manual?.isSome then pure none else do
+      pure (← session.deriveConstraint guard.predicate univ (affineOnly := true)).toOption
+    if ← session.exhausted then return .error (← session.limitError guard.source)
+    primitive := primitive.push proof?
   let feasibleSet ← mkAppM ``Set.ofPred #[feasible]
   let mut current := univ
   let mut included ← mkAppM ``Set.subset_univ #[feasibleSet]
