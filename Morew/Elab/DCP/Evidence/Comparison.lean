@@ -139,9 +139,17 @@ def realComparison? (proposition : Expr) : MetaM (Option Expr) := do
   unless ← isDefEq proposition expected do return none
   return some expected
 
-private partial def needsArithmeticNormalization (term : Expr) : Bool :=
-  term.isAppOfArity ``HSMul.hSMul 6 || isNumeralCast term ||
-    (arithmeticApplication? term).any (fun (_, operands) => operands.any needsArithmeticNormalization)
+private def needsArithmeticNormalization (term : Expr) : Bool := Id.run do
+  let mut pending := [term]
+  let mut seen : ExprSet := {}
+  while let value :: rest := pending do
+    pending := rest
+    if seen.contains value then continue
+    seen := seen.insert value
+    if value.isAppOfArity ``HSMul.hSMul 6 || isNumeralCast value then return true
+    if let some (_, operands) := arithmeticApplication? value then
+      pending := operands.toList ++ pending
+  return false
 
 private def arithmeticMethods : Simp.Methods where
   pre := fun term => do

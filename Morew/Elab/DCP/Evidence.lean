@@ -10,6 +10,7 @@ public import Morew.Elab.Evidence
 public import Mathlib.Data.Fin.VecNotation
 
 public meta import Morew.Elab.DCP.Evidence.DomainFacts
+public meta import Morew.Elab.DCP.Normalize
 public meta import Morew.Elab.DCP.Evidence.Bounds
 public meta import Morew.Elab.Finite
 
@@ -29,8 +30,13 @@ private def contextualFacts (goal : Expr) : SearchM Facts := do
   return index
 
 -- A complete checked proposition is the only result allowed to cross a binder.
+private def withFreshProofs (action : SearchM (Option Expr)) : SearchM (Option Expr) := do
+  let proven := (← get).proven
+  modify fun state => { state with proven := {} }
+  try action finally modify fun state => { state with proven }
+
 private def enter (goal binding : Expr) (action : SearchM (Option Expr)) :
-    SearchM (Option Expr) := do
+    SearchM (Option Expr) := withFreshProofs do
   let ctx ← read
   if goal.isAppOfArity ``Set.MapsTo 5 then
     return ← withReader (fun ctx => { ctx with
@@ -72,7 +78,15 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
   let ctx ← read
   if goal.hasMVar || ctx.active.contains goal then return none
   if let some proof := ctx.index.exact[goal]? then return some proof
-  if let some proof ← attempt goal (liftM (ctx.extra goal)) then return some proof
+  if let some proof := (← get).proven[goal]? then return some proof
+  let some proof ← proveFresh goal depth | return none
+  let proof ← instantiateMVars proof
+  unless proof.hasMVar do
+    modify fun state => { state with proven := state.proven.insert goal proof }
+  return some proof
+
+private partial def proveFresh (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
+  let ctx ← read
   withReader (fun ctx => { ctx with active := ctx.active.insert goal }) do
     let shape ← Expr.reduceStructure goal
     if let some cmp ← realComparison? shape then
@@ -80,11 +94,14 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
       let index ← contextualFacts cmp
       if let some proof := index.exact[cmp]? then return some proof
       if let some proof ← proveNumeric cmp then return some proof
+      let sign? ← signView? cmp
+      if let some (sign, value) := sign? then
+        if let some proof ← knownSum index sign value then return some proof
       let proofs ← index.atOperands cmp
       if let some proof ← comparisonProof proofs cmp then return some proof
       -- A signed sum may be given directly as a lower or upper bound
       -- on one of its summands, including a projected coordinate.
-      if let some (sign, value) ← signView? cmp then
+      if let some (sign, value) := sign? then
         if value.isAppOfArity ``HAdd.hAdd 6 then
           let a : Q(ℝ) := value.getAppArgs[4]!
           let b : Q(ℝ) := value.appArg!
@@ -153,19 +170,19 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
         return some proof
       if let some proof ← rule goal ``Nat.pos_of_ne_zero #[] depth then return some proof
   if goal.isAppOf ``Matrix.IsSymm then
-    let matrix ← Expr.reduceStructure goal.appArg!
+    let matrix ← Normalize.structural goal.appArg!
     for name in Morew.Elab.Evidence.MatrixRules.structuralRules matrix do
       if let some proof ← matrixRule goal name depth then return some proof
     return ← rule goal ``isSymmOfPosSemidef #[matrix] depth
   if goal.isAppOf ``Matrix.PosDef then
-    let matrix ← Expr.reduceStructure goal.appArg!
+    let matrix ← Normalize.structural goal.appArg!
     unless matrix.isAppOf ``OfNat.ofNat do return none
     let some n ← Expr.squareRealMatrixDimension? (← inferType matrix) | return none
     let n : Q(ℕ) := n
     unless ← isDefEq matrix q(1 : Matrix (Fin $n) (Fin $n) ℝ) do return none
     return ← matrixRule goal ``Matrix.PosDef.one depth
   if goal.isAppOf ``Matrix.PosSemidef then
-    let matrix := goal.getAppArgs.back!
+    let matrix ← Normalize.structural goal.appArg!
     if matrix.isAppOf ``Neg.neg then
       let mut theorems : SimpTheorems := {}
       for name in #[``neg_neg, ``neg_zero] do
@@ -358,7 +375,8 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
 end
 
 /-- Check the obligation and its evidence in an isolated metavariable context. -/
-def Search.prove (goal : Expr) (sources : Search.Context) : MetaM (Except Failure Expr) := do
+def Search.prove (goal : Expr) (sources : Search.Context)
+    (parameters? : Option Facts := none) : MetaM (Except Failure Expr) := do
   State.withIsolatedMVars do
     unless (← isProp goal) && (← Morew.Elab.Evidence.complete goal) do
       return .error .unavailable
@@ -366,7 +384,9 @@ def Search.prove (goal : Expr) (sources : Search.Context) : MetaM (Except Failur
       unless (← isProp (← inferType fact)) && (← Morew.Elab.Evidence.complete fact) do
         return .error .unavailable
     let action : SearchM (Option Expr) := do
-      let index ← collectFacts sources.facts
+      let index ← match parameters? with
+        | none => collectFacts sources.facts
+        | some parameters => sources.facts.foldlM (fun index proof => index.add proof) parameters
       withReader (fun ctx => { ctx with index }) (proveCore goal 0)
     let (proof?, state) ← (action.run sources).run {}
     if state.exhausted then return .error .steps

@@ -39,6 +39,19 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => 0 < Real.sqrt x)) false
   checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ x) => 0 < x)) false
 
+-- Either side can supply strict positivity without strengthening every summand.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let source ← MorewTest.Affine.elaborate (← `(fun (x y : ℝ) (_ : 0 ≤ x) (_ : 0 < y) =>
+    fun a : ℝ => 0 < a + y ∧ 0 < y + a))
+  lambdaBoundedTelescope source 4 fun args goal => do
+    let mut total := args[0]!
+    for _ in [:9] do total ← mkAppM ``HAdd.hAdd #[total, total]
+    checkEvidenceExpr (goal.beta #[total])
+  checkEvidence (← `(fun (a x y : ℝ) (_ : 0 < a) (_ : x ≤ 0) (_ : y < 0) =>
+    a * x + y * a < 0))
+  checkEvidence (← `(fun (a x y : ℝ) (_ : 0 < a) (_ : x ≤ 0) (_ : y ≤ 0) =>
+    a * x + y * a < 0)) false
+
 -- Real powers preserve strict and nonstrict positivity of their bases.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x p : ℝ) (_ : 0 ≤ x) => 0 ≤ Real.rpow x p))
@@ -270,6 +283,8 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 /-! Elementary rules preserve the actual operation and order instances. -/
 
 run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (x y : ℝ) (_ : 0 < x) (_ : 0 < y) [LE ℝ] [LT ℝ] [Preorder ℝ] =>
+    @LE.le ℝ Real.instLE 0 (x + y)))
   checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) =>
     0 ≤ @HAdd.hAdd ℝ ℝ ℝ ⟨fun a b => -(a + b)⟩ x y)) false
   checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) =>

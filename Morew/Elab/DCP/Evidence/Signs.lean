@@ -30,6 +30,73 @@ def proveNumeric (goal : Expr) : SearchM (Option Expr) := do
       return some proof
   return none
 
+private def weakenStrict (proof : Expr) : MetaM Expr :=
+  RealOrder.withInstances (mkAppM ``le_of_lt #[proof])
+
+-- Build a sign proof from known summands before invoking linear arithmetic.
+-- Compute the strictness bottom up, so either branch can supply it without
+-- first searching the other branch for a stronger bound.
+private partial def sumSign (known : Expr → Option Expr) (weak strict : Sign) (term : Expr) :
+    MonadCacheT Expr (Option (Bool × Expr)) SearchM (Option (Bool × Expr)) :=
+  checkCache term fun _ => do
+    unless ← spend do return none
+    if let some proof := known (signGoal strict term) then return some (true, proof)
+    if let some proof := known (signGoal weak term) then return some (false, proof)
+    if term.isAppOfArity ``OfNat.ofNat 3 then
+      if let some proof ← proveNumeric (signGoal strict term) then return some (true, proof)
+      if let some proof ← proveNumeric (signGoal weak term) then return some (false, proof)
+    -- Retain sharing for weighted sums. A positive coefficient preserves
+    -- both the direction and the strictness of the bound on its argument.
+    if term.isAppOfArity ``HMul.hMul 6 then
+      let a : Q(ℝ) := term.appFn!.appArg!
+      let b : Q(ℝ) := term.appArg!
+      unless ← canonical term q($a * $b) 2 do return none
+      for (c, x, first) in #[(a, b, true), (b, a, false)] do
+        let goal := signGoal .positive c
+        let some hc ← (if let some h := known goal then pure (some h)
+            else if !c.hasFVar then proveNumeric goal else pure none) | continue
+        let some (strong, hx) ← sumSign known weak strict x | continue
+        let name := match weak, strong, first with
+          | .nonneg, true, _ => ``positiveMul
+          | .nonneg, false, _ => ``nonnegMul
+          | _, true, true => ``negativeMulRight
+          | _, true, false => ``negativeMulLeft
+          | _, false, true => ``nonposMulRight
+          | _, false, false => ``nonposMulLeft
+        let hc ← if strong then pure hc else weakenStrict hc
+        let args := if first then #[a, b, hc, hx] else #[a, b, hx, hc]
+        return some (strong, ← mkAppM name args)
+      return none
+    unless term.isAppOfArity ``HAdd.hAdd 6 do return none
+    let a : Q(ℝ) := term.appFn!.appArg!
+    let b : Q(ℝ) := term.appArg!
+    unless ← canonical term q($a + $b) 2 do return none
+    let some (left, ha) ← sumSign known weak strict a | return none
+    let some (right, hb) ← sumSign known weak strict b | return none
+    let name := match weak, left, right with
+      | .nonneg, true, _ => ``positiveAddLeft
+      | .nonneg, false, true => ``positiveAddRight
+      | .nonneg, false, false => ``nonnegAdd
+      | _, true, _ => ``negativeAddLeft
+      | _, false, true => ``negativeAddRight
+      | _, false, false => ``nonposAdd
+    let hb ← if left && right then weakenStrict hb else pure hb
+    return some (left || right, ← mkAppM name #[a, b, ha, hb])
+
+/-- Prove the sign of a sum of known terms without expanding a shared
+subexpression into a linear combination of all its occurrences. -/
+def knownSum (index : Facts) (sign : Sign) (value : Expr) : SearchM (Option Expr) := do
+  unless value.isAppOfArity ``HAdd.hAdd 6 do return none
+  let (weak, strict) := match sign with
+    | .nonneg | .positive => (Sign.nonneg, Sign.positive)
+    | .nonpos | .negative => (Sign.nonpos, Sign.negative)
+  let proven := (← get).proven
+  let known := fun goal => index.exact[goal]? <|> proven[goal]?
+  let some (isStrict, proof) ← (sumSign known weak strict value).run | return none
+  if sign == strict && !isStrict then return none
+  if sign == weak && isStrict then return some (← weakenStrict proof)
+  return some proof
+
 /-- Prove a predicate on explicit vector entries using the caller's proof search. -/
 partial def proveLiteralEntries (predicate vector : Expr)
     (proveEntry : Expr → SearchM (Option Expr)) : SearchM (Option Expr) := do

@@ -22,14 +22,14 @@ inductive Failure where
   | steps
   /-- An obligation or Lean recursion depth limit was reached. -/
   | depth
-  /-- The evidence search reached its internal heartbeat limit. -/
-  | heartbeats
   deriving Inhabited, BEq
 
 namespace Search
 
-/-- Resource failures observed by the current search. -/
+/-- Proven obligations and resource failures within a single search. -/
 structure SearchState where
+  /-- Exact proofs available at the current binder depth. -/
+  proven : ExprMap Expr := {}
   /-- A step request was refused during this search. -/
   exhausted : Bool := false
   /-- A nested obligation reached the depth limit. -/
@@ -41,7 +41,6 @@ structure ScopedTemplate where
   proof : Expr
   /-- The number of leading arguments to open for specialization. -/
   arity : Nat
-
 
 /-- Indexed propositions in one scope. Templates have only coordinate and support binders. -/
 structure Facts where
@@ -101,8 +100,6 @@ structure Context where
   charge : MetaM Bool := pure true
   /-- Available work before finite decomposition. -/
   remaining? : Option (MetaM Nat) := none
-  /-- Optional provider of checked proofs. -/
-  extra : Expr → MetaM (Option Expr) := fun _ => pure none
   /-- Range inclusions from the current children. -/
   ranges : Array Range := #[]
   /-- Decision point and evaluation domain of the current obligation. -/
@@ -139,6 +136,13 @@ def withinDepth (depth : Nat) : SearchM Bool := do
 def attemptProof (goal? : Option Expr) (action : SearchM (Option Expr)) :
     SearchM (Option Expr) := do
   let saved ← (saveState : MetaM SavedState)
+  let proven := (← get).proven
+  -- A proof obtained during a failed attempt may use auxiliary declarations
+  -- that disappear when its environment is restored.
+  let restore : SearchM Unit := do
+    saved.restore
+    setEnv saved.core.env
+    modify fun state => { state with proven }
   let result ← try
     let some proof ← action | pure none
     let proof ← instantiateMVars proof
@@ -151,13 +155,10 @@ def attemptProof (goal? : Option Expr) (action : SearchM (Option Expr)) :
     else pure none
   catch exception =>
     if exception.isInterrupt || exception.isMaxRecDepth || exception.isMaxHeartbeat then
-      saved.restore
-      setEnv saved.core.env
+      restore
       throw exception
     pure none
-  if result.isNone then
-    saved.restore
-    setEnv saved.core.env
+  if result.isNone then restore
   return result
 
 /-- Attempt a proof of the exact goal, restoring failed metavariable and environment changes. -/

@@ -41,7 +41,7 @@ private inductive Term where
   | atom (key original : Expr)
   | literal (value : Rat)
   | scale (a : Rat) (arg : Term)
-  | add (key : Expr) (left right : Term)
+  | add (key : Expr) (operand : Operand) (left right : Term)
 
 private instance : Nonempty Term := ⟨.literal 0⟩
 
@@ -49,9 +49,13 @@ private def Term.operand : Term → Operand
   | .atom x _ => ⟨x, 1, 0⟩
   | .literal v => ⟨zero, 0, v⟩
   | .scale a x => x.operand.scale a
-  | .add key x y =>
-    let l := x.operand
-    let r := y.operand
+  | .add _ operand _ _ => operand
+
+-- Compute the operand once when parsing a shared sum.
+private def Term.sum (key : Expr) (x y : Term) : Term :=
+  let l := x.operand
+  let r := y.operand
+  let operand : Operand :=
     if l.factor == 0 then { r with offset := l.offset + r.offset }
     else if r.factor == 0 then { l with offset := l.offset + r.offset }
     else if l.factor == r.factor then
@@ -61,6 +65,7 @@ private def Term.operand : Term → Operand
       let b : Q(ℝ) := r.key
       ⟨q($a + $b), l.factor, l.offset + r.offset⟩
     else ⟨key, 1, 0⟩
+  .add key operand x y
 
 private def Term.mul (a : Rat) (x : Term) : Term :=
   if a == 0 then .literal 0 else
@@ -73,7 +78,8 @@ private def canonical (e expected : Expr) (n : Nat) : MetaM Bool := do
 
 -- Numeric casts and scalar actions have already been normalized. Check the
 -- actual operations before interpreting any arithmetic on the real scalars.
-private partial def parse (e : Expr) : MetaM Term := do
+private partial def parseCached (e : Expr) : MonadCacheT Expr Term MetaM Term :=
+  checkCache e fun _ => do
   let e := e.consumeMData
   if e.isAppOfArity ``OfNat.ofNat 3 then
     if let some n := e.getAppArgs[1]!.rawNatLit? then
@@ -82,7 +88,7 @@ private partial def parse (e : Expr) : MetaM Term := do
   let some (op, args) := arithmeticApplication? e | return .atom key e
   let a : Q(ℝ) := args[0]!
   if op == ``Neg.neg then
-    if ← canonical e q(-$a) 1 then return .mul (-1) (← parse a)
+    if ← canonical e q(-$a) 1 then return .mul (-1) (← parseCached a)
     return .atom key e
   let b : Q(ℝ) := args[1]!
   let expected : Expr ← match op with
@@ -92,8 +98,8 @@ private partial def parse (e : Expr) : MetaM Term := do
     | ``HDiv.hDiv => pure q($a / $b)
     | _ => return .atom key e
   unless ← canonical e expected 2 do return .atom key e
-  let l ← parse a
-  let r ← parse b
+  let l ← parseCached a
+  let r ← parseCached b
   if op == ``HMul.hMul then
     if let .literal k := l then return .mul k r
     if let .literal k := r then return .mul k l
@@ -105,7 +111,9 @@ private partial def parse (e : Expr) : MetaM Term := do
   let r := if op == ``HSub.hSub then r.mul (-1) else r
   if let .literal x := l then
     if let .literal y := r then return .literal (x + y)
-  return .add key l r
+  return .sum key l r
+
+private def parse (e : Expr) : MetaM Term := (parseCached e).run
 
 private structure Premise extends OrderGoal where
   proof : Expr
@@ -191,10 +199,10 @@ private def Network.add (g : Network) (x y : Term) (p : Premise) : Network := Id
   let mut g := g
   if let some rel := relation? x.operand y.operand then g := g.insert rel p
   if let .literal v := x then
-    if let .add _ a b := y then
+    if let .add _ _ a b := y then
       if let some rel := split? a b true v then g := g.insert rel p
   if let .literal v := y then
-    if let .add _ a b := x then
+    if let .add _ _ a b := x then
       if let some rel := split? a b false (-v) then g := g.insert rel p
   return g
 
@@ -304,7 +312,7 @@ private def pairWithShift? (g : Graph) (lhs rhs : Term) (lower : Bool) :
     let (a, term) := match other with
       | .scale k term => (sign * k, term)
       | _ => (sign, other)
-    let .add _ u v := term | continue
+    let .add _ _ u v := term | continue
     let left := u.operand.scale a
     let right := v.operand.scale a
     if left.factor == 0 || right.factor == 0 then continue
@@ -317,13 +325,14 @@ private def pairWithShift? (g : Graph) (lhs rhs : Term) (lower : Bool) :
   return best
 
 -- For lower bounds store `value ≤ term`, for upper bounds `value ≤ -term`.
-private def endpoint (g : Graph) (lower : Bool) : Term → MetaM (Option Bound)
+private def endpoint (g : Graph) (lower : Bool) :
+    Term → MonadCacheT (Expr × Bool) (Option Bound) MetaM (Option Bound)
   | .literal v => return some { value := if lower then v else -v }
   | .atom key _ => return (if lower then g.lower else g.upper)[key]?
   | .scale k x => do
     let some b ← endpoint g (if k > 0 then lower else !lower) x | return none
     return some (b.mul |k|)
-  | .add key x y => do
+  | .add key _ x y => checkCache (key, lower) fun _ => do
     let mut best := (if lower then g.lower else g.upper)[key]?
     best := strongest best (← pairWithShift? g x y lower)
     if let some l ← endpoint g lower x then
@@ -332,8 +341,8 @@ private def endpoint (g : Graph) (lower : Bool) : Term → MetaM (Option Bound)
 
 private def span? (g : Graph) (left right : Term) : MetaM (Option Bound) := do
   let mut best ← pairWithShift? g (left.mul (-1)) right true
-  if let some l ← endpoint g false left then
-    if let some r ← endpoint g true right then best := strongest best (some (l.plus r))
+  if let some l ← (endpoint g false left).run then
+    if let some r ← (endpoint g true right).run then best := strongest best (some (l.plus r))
   return best
 
 -- The graph never calls a proof tactic to discover a path. Only materialize
@@ -386,7 +395,7 @@ private def Term.atoms (terms : Array (Expr × Expr)) : Term → Array (Expr × 
   | .atom key e => if e.isFVar then terms else terms.push (key, e)
   | .literal _ => terms
   | .scale _ x => x.atoms terms
-  | .add _ x y => y.atoms (x.atoms terms)
+  | .add _ _ x y => y.atoms (x.atoms terms)
 
 -- Keep the certificate algebra linear. Ring normalization on the original
 -- leaves could expand, for example, an unrelated large power of a sum.
@@ -439,27 +448,6 @@ private def realize (bound : Bound) (goal : OrderGoal) : MetaM Expr :=
       q(inferInstance : LT ℝ), q(inferInstance : HAdd ℝ ℝ ℝ),
       q(inferInstance : HSub ℝ ℝ ℝ), q(inferInstance : HMul ℝ ℝ ℝ),
       q(inferInstance : Neg ℝ)] (bound.proof goal)
-
-/-- An exact rational threshold with its real numeral and proof of application. -/
-structure Endpoint where
-  /-- The threshold. -/
-  value : Rat
-  /-- Whether the endpoint is excluded. -/
-  strict : Bool
-  /-- The real expression for the threshold. -/
-  literal : Expr
-  /-- A proof of the comparison between the literal and the requested expression. -/
-  proof : Expr
-
-/-- Get a proven lower or upper endpoint, combining known bounds on summands. -/
-def endpoint? (graph : Graph) (term : Expr) (lower : Bool) : MetaM (Option Endpoint) := do
-  if term.hasMVar then return none
-  let some bound ← endpoint graph lower (← parse term) | return none
-  let value := if lower then bound.value else -bound.value
-  let literal ← mkRatNumeralQ q(ℝ) value
-  let goal : OrderGoal := if lower then ⟨literal, term, bound.strict⟩
-    else ⟨term, literal, bound.strict⟩
-  return some ⟨value, bound.strict, literal, ← realize { bound with value := 0 } goal⟩
 
 private def proveOrder? (graph : Graph) (goal : OrderGoal) : MetaM (Option Expr) := do
   let some bound ← span? graph (← parse goal.left) (← parse goal.right) | return none
