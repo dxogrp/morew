@@ -40,7 +40,8 @@ private meta partial def reify (ctx : Check.Context) (point original : Expr) (re
     (depth : Nat := 0) (selection? : Option AtomSelection := none) : CheckM Result := do
   tick ctx original
   ctx.memoize original required selection? <|
-    analyze ctx point original required depth selection?
+    tryCatchThe Expr.Error (analyze ctx point original required depth selection?) fun error =>
+      throwThe Expr.Error (clearArgumentFailure error)
 where
   analyze (ctx : Check.Context) (point original : Expr) (required : Curvature)
       (depth : Nat) (selection? : Option AtomSelection) : CheckM Result := do
@@ -310,6 +311,9 @@ where
       let first ← mkProjection app.argument `fst
       let firstSource ← mkLambdaFVars #[point] first
       let denominator ← mkProjection app.argument `snd
+      let deriveDenominator : CheckM Result :=
+        tryCatchThe Expr.Error (reify ctx point denominator .concave depth) fun error =>
+          throwThe Expr.Error (argumentFailure 1 error)
       let first ← match ← liftM (m := MetaM) (affine ctx firstSource .direct) with
         | .ok certificate => pure certificate
         | .error _ =>
@@ -332,7 +336,7 @@ where
                 some (.declaration ``Morew.DCP.Atoms.norm2)
               else none
             let norm ← reify ctx point normSource .convex depth selection?
-            let second ← reify ctx point denominator .concave depth
+            let second ← deriveDenominator
             let ranges := norm.ranges.join second.ranges
             let range ← domainProof ranges
             let result ← mkAppM adapter #[firstSource, ← mkLambdaFVars #[point] denominator,
@@ -340,7 +344,7 @@ where
             return {
               derivation := ← finish ctx point body result required
               ranges := (← outputRanges ctx point body source app range).join ranges }
-      let second ← reify ctx point denominator .concave depth
+      let second ← deriveDenominator
       let range ← domainProof second.ranges
       let result ← mkAppM ``Morew.DCP.Derivation.compCertifiedProdAntitone
         #[app.atom, first, second.derivation, range, monoProof]
@@ -412,9 +416,10 @@ where
           let i ← mkAppM ``Fin.ofNat #[mkNatLit n, mkNatLit k]
           let (derivation, childRanges) ← tryCatchThe Expr.Error (deriveAt ctx i) fun specialized => do
             -- A symbolic failure on one operand can disappear at a concrete index.
-            if error.expression.replaceFVar symbolic i != specialized.expression then
-              throwThe Expr.Error specialized
-            throwThe Expr.Error (preferUniformEvidenceFailure error specialized)
+            let failure := if error.expression.replaceFVar symbolic i != specialized.expression then
+                specialized
+              else preferUniformEvidenceFailure error specialized
+            throwThe Expr.Error (argumentFailure k failure)
           values := values.push derivation
           ranges := ranges.join childRanges
         let familyType ← withLocalDeclD `i index fun i => do

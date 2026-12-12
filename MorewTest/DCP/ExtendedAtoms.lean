@@ -262,6 +262,19 @@ run_elab do
     check source { domain := q({p : ℝ × ℝ | 0 ≤ p.1}), convexity := q($hx) } .concave false config
     check source { domain := q({p : ℝ × ℝ | 0 ≤ p.2}), convexity := q($hy) } .concave false config
 
+-- Either signed square rule can certify the numerator before the denominator fails.
+run_elab do
+  for source in #[
+      q(fun p : ℝ × ℝ => Real.exp p.1 ^ 2 / (1 + p.2 ^ 2)),
+      q(fun p : ℝ × ℝ => (-Real.exp p.1) ^ 2 / (1 + p.2 ^ 2)),
+      q(fun p : ℝ × ℝ => Fn.norm2 ![Real.exp p.1] ^ 2 / (1 + p.2 ^ 2))] do
+    let .error error ← Morew.Elab.DCP.derive source (← univDomain source) .convex
+      | throwError "certified a perspective with a convex denominator"
+    unless error.reason.hasTag (· == `morew.dcp.curvature) &&
+        error.expression.isAppOfArity ``HPow.hPow 6 &&
+        error.expression.getAppArgs[4]!.isAppOf ``Prod.snd do
+      throwError "lost the denominator curvature failure for {source}: {error.reason}"
+
 -- All vector perspectives require a positive denominator, even at dimension zero.
 run_elab do
   for n in #[q(0 : ℕ), q(2 : ℕ)] do
