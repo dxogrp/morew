@@ -322,7 +322,7 @@ run_elab do
         domain := q({p : (Fin $n → ℝ) × ℝ | 0 ≤ p.2})
         convexity := q((convex_Ici (𝕜 := ℝ) (0 : ℝ)).linear_preimage $scale) } .convex false config
 
--- Norm spellings compose at symbolic dimension with a positive concave denominator.
+-- Equivalent perspectives compose at symbolic dimension with a positive concave denominator.
 run_elab do
   let domain ← MorewTest.Affine.elaborate (← `(fun n : ℕ => {p : (Fin n → ℝ) × ℝ | 0 ≤ p.2}))
   let convexity ← MorewTest.Affine.elaborate (← `(fun n : ℕ =>
@@ -333,10 +333,26 @@ run_elab do
       ← `(fun (n : ℕ) (p : (Fin n → ℝ) × ℝ) =>
         ‖WithLp.toLp 2 (p.1 + 1)‖ ^ 2 / (1 + Real.sqrt p.2)),
       ← `(fun (n : ℕ) (p : (Fin n → ℝ) × ℝ) =>
-        Fn.norm2 (fun i => (p.1 i) ^ 2) ^ 2 / (1 + Real.sqrt p.2))] do
+        Fn.norm2 (fun i => (p.1 i) ^ 2) ^ 2 / (1 + Real.sqrt p.2)),
+      ← `(fun (n : ℕ) (p : (Fin n → ℝ) × ℝ) =>
+        ((∑ i, Real.exp (p.1 i) ^ 2) / (1 + Real.sqrt p.2)) ^ 2),
+      ← `(fun (n : ℕ) (p : (Fin n → ℝ) × ℝ) =>
+        let v := fun i => -(p.1 i) ^ 2
+        (v ⬝ᵥ v) / (1 + Real.sqrt p.2))] do
     let expression ← MorewTest.Affine.elaborate term
     lambdaBoundedTelescope expression 1 fun args source =>
       check source { domain := domain.beta args, convexity := convexity.beta args } .convex true
+        (some { maxExpansionDepth := 0 })
+  for term in #[
+      ← `(fun (n : ℕ) (p : (Fin n → ℝ) × ℝ) =>
+        (∑ i, Real.exp (p.1 i) ^ 2) / p.2),
+      ← `(fun (n : ℕ) (p : (Fin n → ℝ) × ℝ) =>
+        (∑ i, Real.exp (p.1 i) ^ 2) / (1 + p.2 ^ 2)),
+      ← `(fun (n : ℕ) (p : (Fin n → ℝ) × ℝ) =>
+        (∑ i, (1 - (p.1 i) ^ 2) ^ 2) / (1 + p.2))] do
+    let expression ← MorewTest.Affine.elaborate term
+    lambdaBoundedTelescope expression 1 fun args source =>
+      check source { domain := domain.beta args, convexity := convexity.beta args } .convex false
         (some { maxExpansionDepth := 0 })
 
 end MorewTest.DCP.ExtendedAtoms

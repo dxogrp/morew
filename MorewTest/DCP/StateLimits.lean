@@ -127,6 +127,62 @@ run_elab do
 
 end
 
+section
+open Morew Morew.DCP
+
+private noncomputable def normFive : Atom Set.univ .convex (Fn.norm2 (n := 5)) := Atoms.norm2
+
+attribute [local morew_dcp] normFive
+
+-- A registration for a different dimension must not trigger expansion of a failed norm.
+run_elab do
+  let domain ← MorewTest.Affine.elaborate (← `({p : ℝ × ℝ | 1 ≤ p.2}))
+  let convexity ← MorewTest.Affine.elaborate (← `((convex_Ici (𝕜 := ℝ) (1 : ℝ)).linear_preimage
+    (LinearMap.snd ℝ ℝ ℝ)))
+  for term in #[
+      ← `(fun p : ℝ × ℝ => let v := ![Real.exp p.1, 1 - p.1 ^ 2]; dotProduct v v / p.2),
+      ← `(fun p : ℝ × ℝ => let v := ![Real.exp p.1, 1 - p.1 ^ 2]; (∑ i, v i ^ 2) / p.2)] do
+    let source ← MorewTest.Affine.elaborate term
+    let session ← AnalysisSession.create (some { maxSearchSteps := 2048 })
+    let .error error ← session.derive source { domain, convexity } .convex
+      | throwError "accepted a coordinate without the required sign"
+    unless (← Check.denialMarker session) == 0 &&
+        error.reason.hasTag (· == `morew.dcp.domainEvidence) do
+      throwError "expected a coordinate sign failure within the search budget: {error.reason}"
+
+private noncomputable def basicNormFive : Atom Set.univ .convex (Fn.norm2 (n := 5)) where
+  sound := Atoms.norm2.sound
+
+attribute [-morew_dcp] Atoms.norm2
+attribute [local morew_dcp] basicNormFive
+
+-- Both local rules match dimension five, but only the second supplies monotonicity.
+-- Other dimensions need expansion when the default rule is disabled.
+run_elab do
+  let domain ← MorewTest.Affine.elaborate (← `({p : ℝ × ℝ | 1 ≤ p.2}))
+  let convexity ← MorewTest.Affine.elaborate (← `((convex_Ici (𝕜 := ℝ) (1 : ℝ)).linear_preimage
+    (LinearMap.snd ℝ ℝ ℝ)))
+  let source ← MorewTest.Affine.elaborate (← `(fun (n : ℕ) (p : ℝ × ℝ) =>
+    (∑ _i : Fin n, Real.exp p.1 ^ 2) / p.2))
+  for n in #[2, 5] do
+    let body := source.beta #[mkNatLit n]
+    check body { domain, convexity } .convex (n == 5) (some { maxExpansionDepth := 0 })
+    check body { domain, convexity } .convex true
+end
+
+-- A failed perspective composition retains the nested helper's resource limit.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : Fin 3 → ℝ =>
+    (∑ i, nestedHelper (x i) ^ 2) / (1 + x 0)))
+  let domain ← MorewTest.Affine.elaborate (← `({x : Fin 3 → ℝ | 0 ≤ x 0}))
+  let convexity ← MorewTest.Affine.elaborate (← `((convex_Ici (𝕜 := ℝ) (0 : ℝ)).linear_preimage
+    (LinearMap.proj 0 : (Fin 3 → ℝ) →ₗ[ℝ] ℝ)))
+  let .error error ← derive source { domain, convexity } .convex (some { maxExpansionDepth := 1 })
+    | throwError "nested vector helper exceeded its expansion depth"
+  unless Reduction.isExpansionLimit error.reason do
+    throwError "lost the expansion limit: {error.reason}"
+  check source { domain, convexity } .convex true
+
 -- Intersection inventories retain scoped input-type evidence before operand evidence.
 run_elab do
   withLocalDeclD `ι (mkSort (Level.succ Level.zero)) fun index => do

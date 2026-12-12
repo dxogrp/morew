@@ -46,6 +46,8 @@ private def minimum :=
 private def maximum := problem (x : ℝ) maximize x
 
 private def sine := problem (x : ℝ) minimize Real.exp x + Real.sin x
+private def sineCoordinate :=
+  problem (x : ℝ) minimize ∑ i : Fin 2, (Real.exp x + ![Real.exp x, Real.sin x] i)
 private def exponential := problem (x : ℝ) maximize Real.exp x
 private def determinant :=
   problem (P : Matrix (Fin 2) (Fin 2) ℝ)
@@ -61,6 +63,10 @@ private def squareBound :=
 #guard_error_fragments ["objective", "Real.sin", "unsupported"] in
 assert_dcp_atomic%
 reformulation unsupportedSine : sine := by dcp
+
+#guard_error_fragments ["objective", "Real.sin", "unsupported"] in
+assert_dcp_atomic%
+reformulation unsupportedCoordinate : sineCoordinate := by dcp
 
 #guard_error_fragments ["objective", "Real.exp", "expected concave", "proves convex"] in
 assert_dcp_atomic%
@@ -79,6 +85,19 @@ private def logarithmOfRoot := problem (x : ℝ) maximize Real.log (Real.sqrt x 
 #guard_error_fragments ["objective", "missing domain evidence", "MapsTo", "Ici", "dcp using"] in
 assert_dcp_atomic%
 reformulation missingRootDomain : logarithmOfRoot := by dcp
+
+-- Both logarithms have guards. Only the second square root lacks one.
+private def coordinateRoots :=
+  problem (x y : Fin 2 → ℝ)
+    maximize ∑ i, (Real.log (x i) + Real.sqrt (y i))
+    subject to
+      first : 0 < x 0
+      second : 0 < x 1
+      root : 0 ≤ y 0
+
+#guard_error_fragments ["objective", "missing domain evidence", "Ici"] in
+assert_dcp_atomic%
+reformulation missingCoordinateRoot : coordinateRoots := by dcp
 
 -- Denying a later search step preserves the selected obligation and its source.
 open Morew.Elab.DCP in

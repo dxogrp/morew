@@ -37,7 +37,8 @@ private meta def retainEvidenceFailure (earlier? : Option Expr.Error)
     throwThe Expr.Error (preferEvidenceFailure error (earlier?.getD error))
 
 private meta partial def reify (ctx : Check.Context) (point original : Expr) (required : Curvature)
-    (depth : Nat := 0) (selection? : Option AtomSelection := none) : CheckM Result := do
+    (depth : Nat := 0) (selection? : Option AtomSelection := none)
+    (expandAfterMatch : Bool := true) : CheckM Result := do
   tick ctx original
   ctx.memoize original required selection? <|
     tryCatchThe Expr.Error (analyze ctx point original required depth selection?) fun error =>
@@ -175,6 +176,8 @@ where
           failure? := some (preferEvidenceFailure error (failure?.getD error))
       if let some error := matchFailure? then
         failure? := some (preferEvidenceFailure error (failure?.getD error))
+      if matchedAtom && !expandAfterMatch then
+        if let some error := failure? then throwThe Expr.Error error
       let expanded ← retainEvidenceFailure failure? (expand none)
       if let some result := expanded then return result
       -- Nested helpers in native affine operations become available only after ordinary DCP rules.
@@ -338,15 +341,36 @@ where
         reject app.argument "expected monotonicity in the second argument with the first fixed"
       let first ← mkProjection app.argument `fst
       let firstSource ← mkLambdaFVars #[point] first
+      let denominator ← mkProjection app.argument `snd
+      let deriveDenominator : CheckM Result :=
+        tryCatchThe Expr.Error (reify ctx point denominator .concave depth) fun error =>
+          throwThe Expr.Error (argumentFailure 1 error)
       let first ← match ← liftM (m := MetaM) (affine ctx firstSource .direct) with
         | .ok certificate => pure certificate
         | .error _ =>
-          let .ok certificate ← liftM (m := MetaM) (affine ctx firstSource (.expanding depth))
-            | reject first "the first argument is not affine"
-          pure certificate
-      let second ← tryCatchThe Expr.Error
-          (reify ctx point (← mkProjection app.argument `snd) .concave depth) fun error =>
-        throwThe Expr.Error (argumentFailure 1 error)
+          if let .ok certificate ← liftM (m := MetaM) (affine ctx firstSource (.expanding depth)) then
+            pure certificate
+          else
+            -- Only these matched templates identify their numerator with the
+            -- squared norm. Reify the norm once, without retrying the quotient.
+            let adapter ← match app.atom.getAppFn.constName? with
+              | some ``Morew.DCP.Atoms.sumSquaresDiv => pure ``Morew.DCP.Derivation.compSumSquaresDiv
+              | some ``Morew.DCP.Atoms.dotProductSelfDiv =>
+                pure ``Morew.DCP.Derivation.compDotProductSelfDiv
+              | _ => reject first "the first argument is not affine"
+            -- Try all scoped rules, but do not unfold the generated norm into
+            -- equivalent spellings after a matched rule failed to compose.
+            let normSource ← mkAppM ``Morew.Fn.norm2 #[first]
+            let norm ← reify ctx point normSource .convex depth (expandAfterMatch := false)
+            let second ← deriveDenominator
+            let ranges := norm.ranges.join second.ranges
+            let range ← domainProof ranges
+            let result ← mkAppM adapter #[firstSource, ← mkLambdaFVars #[point] denominator,
+              norm.derivation, second.derivation, range]
+            return {
+              derivation := ← finish ctx point body result required
+              ranges := (← outputRanges ctx point body source app range).join ranges }
+      let second ← deriveDenominator
       let range ← domainProof second.ranges
       let result ← mkAppM ``Morew.DCP.Derivation.compCertifiedProdAntitone
         #[app.atom, first, second.derivation, range, monoProof]
@@ -399,9 +423,11 @@ where
   indexedFamily (ctx : Check.Context) (argument index : Expr) (motiveAt : Expr → MetaM Expr)
       (deriveAt : Check.Context → Expr → CheckM (Expr × OutputRanges)) :
       CheckM (Expr × OutputRanges) := do
-    let uniform ← attempt ctx argument <| withLocalDeclD `i index fun i => do
-      let (derivation, ranges) ← deriveAt (← ctx.enterBinder) i
-      return (← mkLambdaFVars #[i] derivation, ← ranges.bind (mkLambdaFVars #[i] ·))
+    let (symbolic, uniform) ← withLocalDeclD `i index fun i => do
+      let result ← attempt ctx argument do
+        let (derivation, ranges) ← deriveAt (← ctx.enterBinder) i
+        return (← mkLambdaFVars #[i] derivation, ← ranges.bind (mkLambdaFVars #[i] ·))
+      return (i, result)
     match uniform with
       | .ok result => return result
       | .error error =>
@@ -414,8 +440,12 @@ where
         let mut ranges : OutputRanges := none
         for k in [:n] do
           let i ← mkAppM ``Fin.ofNat #[mkNatLit n, mkNatLit k]
-          let (derivation, childRanges) ← tryCatchThe Expr.Error (deriveAt ctx i) fun specialized =>
-            throwThe Expr.Error (argumentFailure k (preferUniformEvidenceFailure error specialized))
+          let (derivation, childRanges) ← tryCatchThe Expr.Error (deriveAt ctx i) fun specialized => do
+            -- A symbolic failure on one operand can disappear at a concrete index.
+            let failure := if error.expression.replaceFVar symbolic i != specialized.expression then
+                specialized
+              else preferUniformEvidenceFailure error specialized
+            throwThe Expr.Error (argumentFailure k failure)
           values := values.push derivation
           ranges := ranges.join childRanges
         let familyType ← withLocalDeclD `i index fun i => do

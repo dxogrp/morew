@@ -481,7 +481,13 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
     for name in Morew.Elab.Evidence.MatrixRules.structuralRules matrix do
       if let some proof ← matrixRule goal name depth then return some proof
     return ← rule goal ``isSymmOfPosSemidef #[matrix] depth
-  if goal.isAppOf ``Matrix.PosDef then return none
+  if goal.isAppOf ``Matrix.PosDef then
+    let matrix ← Expr.reduceStructure goal.appArg!
+    unless matrix.isAppOf ``OfNat.ofNat do return none
+    let some n ← Expr.squareRealMatrixDimension? (← inferType matrix) | return none
+    let n : Q(ℕ) := n
+    unless ← isDefEq matrix q(1 : Matrix (Fin $n) (Fin $n) ℝ) do return none
+    return ← matrixRule goal ``Matrix.PosDef.one depth
   if goal.isAppOf ``Matrix.PosSemidef then
     let matrix := goal.getAppArgs.back!
     if matrix.isAppOf ``Neg.neg then
