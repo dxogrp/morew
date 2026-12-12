@@ -104,10 +104,13 @@ meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr := #[])
     (ranges : OutputRanges := none) (point? : Option Expr := none) :
     MetaM (Except Evidence.Failure Expr) := do
   let denials := (← denialMarker ctx.session)
-  let result ← Evidence.proveWithBudget goal (charge ctx.session .evidence) facts
-    ctx.session.evidence.prove?
-    (remaining? := some ctx.session.remaining) (checkedRanges := ranges.map (·.useRelevant))
-    (evaluation? := point?.map (·, ctx.domain.domain))
+  let domainFacts? ← if goal.isAppOf ``Set.MapsTo then ctx.session.domainFacts? ctx.domain.domain
+    else pure none
+  let result ← Evidence.Search.prove goal {
+    facts, domainFacts?, extra := ctx.session.evidence.prove?
+    charge := charge ctx.session .evidence, remaining? := some ctx.session.remaining
+    checkedRanges := ranges.map (·.useRelevant), evaluation? := point?.map (·, ctx.domain.domain)
+    rules := fun _ _ _ => pure none, ranges := none }
   match result with
   | .ok proof => return .ok proof
   | .error failure =>

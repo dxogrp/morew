@@ -76,7 +76,10 @@ def availableFacts : SearchM (Array Expr × ExprMap Expr) := do
     let type ← inferType proof
     if !byType.contains type && (← Morew.Elab.Evidence.complete proof) then
       byType := byType.insert type proof
-      facts := facts.push proof
+      -- Keep the whole membership available to range certificates. Its projections
+      -- are selected by the domain index before matching and arithmetic.
+      unless (← read).membership? == some proof do
+        facts := facts.push proof
   return (facts, byType)
 
 /-- Reveal the head of a premise alias without unfolding the operands of comparisons. -/

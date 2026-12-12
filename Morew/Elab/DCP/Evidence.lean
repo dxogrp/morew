@@ -10,6 +10,7 @@ public import Morew.Elab.Evidence
 public import Mathlib.Data.Fin.VecNotation
 public import Mathlib.Tactic.Linarith
 
+public meta import Morew.Elab.DCP.Evidence.DomainFacts
 public meta import Morew.Elab.DCP.Evidence.Ranges
 public meta import Morew.Elab.Finite
 
@@ -70,7 +71,8 @@ private partial def proveIntrinsicPremise (goal : Expr) (depth : Nat)
     if canDecompose then attempt goal (proveStructural structuralGoal depth)
     else pure none
   let some comparison := comparison? | return ← structural
-  let (proof, linear) ← tryFocusedLinearFacts comparison intrinsic.linear
+  let linear ← extendDomainFacts comparison intrinsic.linear depth
+  let (proof, linear) ← tryFocusedLinearFacts comparison linear
   if proof.isSome then return proof
   if linear.families.isEmpty then return ← structural
   if structuralPass && canDecompose then
@@ -112,6 +114,8 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
       return some proof
     if let some proof ← checkedMapsTo? goal facts then return some proof
     if let some proof ← checkedRangeSign? goal (pure (facts, byType)) then return some proof
+    let (result, facts) ← DomainFacts.forGoal goal facts
+    if let some proof := result then return some proof
     for fact in facts do
       if let some proof ← fromFact goal fact depth .reducible then return some proof
     -- A guard on a whole affine matrix can use different instance wrappers
@@ -231,8 +235,8 @@ private partial def specializeLocalComparisons (goal : Expr) (initialTargets : A
   if initial.families.isEmpty || initialTargets.isEmpty then return (none, initial)
   withComparisonSearch .direct do
     let structural := (← read).intrinsic?.any (·.pass == .structural)
-    let templates := initial.families.foldl (· ++ ·) #[]
-    let graph ← if followLinks then initial.comparisonGraph (← comparisonGraphView?) else pure {}
+    let mut templates := initial.families.foldl (· ++ ·) #[]
+    let mut graph ← if followLinks then initial.comparisonGraph (← comparisonGraphView?) else pure {}
     -- Follow links at known indices. A new bound can connect another term at
     -- an existing index, but repeatedly generating indices can starve ranges.
     let mut linear := initial
@@ -272,6 +276,12 @@ private partial def specializeLocalComparisons (goal : Expr) (initialTargets : A
               else
                 neighbors := neighbors ++
                   (← comparisonTerms (← inferType comparison) (opaqueNonlinear := true))
+              let previous := linear
+              linear ← extendDomainFacts (← inferType comparison) linear depth
+              if previous.proofs.size < linear.proofs.size then
+                graph ← linear.comparisonGraph (← comparisonGraphView?)
+              for i in [previous.families.size:linear.families.size] do
+                templates := templates ++ linear.families[i]!
       for endpoint in neighbors do
         if !scheduled.contains endpoint then
           scheduled := scheduled.insert endpoint
@@ -331,17 +341,12 @@ private partial def collectGoalSigns (goal : Expr) (initial : LinearFacts) (dept
       pure linear
   tryFocusedLinearFacts goal linear
 
--- Read local comparison proofs and the scopes in which their templates apply.
-private partial def localLinearFacts (goal originalGoal : Expr) (facts : Array Expr) (depth : Nat) :
+-- Prepare each newly reached guard once, with the same scope and charges
+-- as the initial comparisons. Only complete guards can supply new indices.
+private partial def addLinearSources (initial : LinearFacts) (facts : Array Expr) (depth : Nat) :
     SearchM LinearFacts := do
-  let mut localValues := #[]
-  for declaration in ← getLCtx do
-    unless declaration.isImplementationDetail ||
-        !(← Morew.Elab.Evidence.complete declaration.toExpr) do
-      unless ← isProp declaration.type do
-        localValues := localValues.push declaration.toExpr
-  let mut linear : LinearFacts := { localValues }
-  let exactProofs ← IO.mkRef ({} : ExactProofs)
+  let mut linear := initial
+  let exactProofs ← IO.mkRef initial.exactProofs
   for fact in facts do
     let type ← inferType fact
     if linear.sourceTypes.contains type then continue
@@ -355,13 +360,35 @@ private partial def localLinearFacts (goal originalGoal : Expr) (facts : Array E
         family := family.push template
     unless family.isEmpty do
       linear := { linear with families := linear.families.push family }
-  let exactProofs ← exactProofs.get
-  let memberships ← exactProofs.byType.toArray.filterMapM fun (type, _) => do
+  return { linear with exactProofs := ← exactProofs.get }
+
+private partial def extendDomainFacts (comparison : Expr) (initial : LinearFacts) (depth : Nat) :
+    SearchM LinearFacts := do
+  let facts ← DomainFacts.additional comparison initial
+  if facts.isEmpty then return initial
+  let linear ← addLinearSources initial facts depth
+  let added := linear.proofs.extract initial.proofs.size linear.proofs.size
+  let types ← added.mapM fun proof => do inferType proof
+  return { linear with indexSources := initial.indexSources ++ types }
+
+-- Read local comparison proofs and the scopes in which their templates apply.
+private partial def localLinearFacts (goal originalGoal : Expr) (facts : Array Expr) (depth : Nat) :
+    SearchM LinearFacts := do
+  let mut localValues := #[]
+  for declaration in ← getLCtx do
+    unless declaration.isImplementationDetail ||
+        !(← Morew.Elab.Evidence.complete declaration.toExpr) do
+      unless ← isProp declaration.type do
+        localValues := localValues.push declaration.toExpr
+  let linear ← addLinearSources { localValues } facts depth
+  let linear ← if !linear.proofs.isEmpty && #[``LT.lt, ``LE.le, ``Eq].any goal.isAppOf then
+      extendDomainFacts goal linear depth
+    else pure linear
+  let memberships ← linear.exactProofs.byType.toArray.filterMapM fun (type, _) => do
     let type ← premiseShape type
     return if type.isAppOfArity ``Membership.mem 5 then some type.appArg! else none
   let localComparisons ← linear.proofs.mapM fun proof => do inferType proof
   return { linear with
-    exactProofs
     indexSources := #[originalGoal, goal] ++ memberships ++ localComparisons }
 
 -- Specialization uses the local sources before any ranges are added.
@@ -419,6 +446,11 @@ private partial def proveLinear (goal originalGoal : Expr) (facts : Array Expr)
         pending := (← mkAppM ``And.left #[fact]) :: (← mkAppM ``And.right #[fact]) :: pending
         continue
       let some comparison ← realComparison? type | continue
+      linear ← linear.addGroundComparison fact type comparison
+    for fact in ← DomainFacts.additional goal linear do
+      let type ← inferType fact
+      let some comparison ← realComparison? type | continue
+      unless ← spend do break
       linear ← linear.addGroundComparison fact type comparison
     return (← tryFocusedLinearFacts goal linear).1
   let (result, initial) ← match initial? with
@@ -584,7 +616,13 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
         let search := proveCore target (depth + 1)
         let result ← if goal.isAppOfArity ``Set.MapsTo 5 then
             withReader (fun context => { context with
-              evaluation? := some (binding, goal.getAppArgs[3]!) }) search
+              evaluation? := some (binding, goal.getAppArgs[3]!), membership? := none }) search
+          else if let some index := (← read).domainFacts? then do
+            let some (point, domain) := (← read).evaluation? | search
+            if domain == index.domain && (← read).membership?.isNone &&
+                (← isDefEq type (← mkAppM ``Set.Mem #[domain, point])) then
+              withReader (fun context => { context with membership? := some binding }) search
+            else search
           else search
         let some proof := result | return none
         return some (← mkLambdaFVars #[binding] proof)
@@ -901,25 +939,15 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
 
 end
 
-/-- Prove an obligation using the supplied step authority. Speculative scheduling
-slices and failed alternatives retain their shared charges. Caller state is preserved,
-and local resource failures are distinguished from unavailable evidence. The optional
-remaining allowance skips finite enumerations that cannot fit in the shared budget. -/
-def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[])
-    (extra : Expr → MetaM (Option Expr) := fun _ => pure none)
-    (rules : RuleProvider := fun _ _ _ => pure none)
-    (ranges : Option RangeProvider := none)
-    (remaining? : Option (MetaM Nat) := none)
-    (checkedRanges : Option CheckedRanges := none)
-    (evaluation? : Option (Expr × Expr) := none) :
-    MetaM (Except Failure Expr) := do
+/-- Run the checker with its scoped evidence sources and shared charging authority. -/
+def Search.prove (goal : Expr) (sources : Search.Context) : MetaM (Except Failure Expr) := do
   let saved ← saveState
   tryCatchRuntimeEx
     (State.withIsolatedMVars do
       try
         unless (← isProp goal) && (← Morew.Elab.Evidence.complete goal) do
           return .error .unavailable
-        for fact in facts do
+        for fact in sources.facts do
           unless (← isProp (← inferType fact)) && (← Morew.Elab.Evidence.complete fact) do
             return .error .unavailable
         let context ← readThe Core.Context
@@ -930,11 +958,10 @@ def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[
           -- Speculative passes have local limits but share the caller's authority.
           let denied ← IO.mkRef false
           let charge : MetaM Bool := do
-            if ← spend then return true
+            if ← sources.charge then return true
             denied.set true
             return false
-          let (proof?, state) ← ((proveCore goal 0).run
-            { facts, extra, charge, remaining?, rules, ranges, checkedRanges, evaluation? }).run {}
+          let (proof?, state) ← ((proveCore goal 0).run { sources with charge }).run {}
           let some proof := proof? | return .error <|
             if state.exhausted || (← denied.get) then .steps
             else if state.depthLimited then .depth else .unavailable
@@ -955,6 +982,20 @@ def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[
         return .error .heartbeats
       if exception.isMaxRecDepth then return .error .depth
       throw exception
+
+/-- Prove an obligation using the supplied step authority. Speculative scheduling
+slices and failed alternatives retain their shared charges. Caller state is preserved,
+and local resource failures are distinguished from unavailable evidence. The optional
+remaining allowance skips finite enumerations that cannot fit in the shared budget. -/
+def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[])
+    (extra : Expr → MetaM (Option Expr) := fun _ => pure none)
+    (rules : RuleProvider := fun _ _ _ => pure none)
+    (ranges : Option RangeProvider := none)
+    (remaining? : Option (MetaM Nat) := none)
+    (checkedRanges : Option CheckedRanges := none)
+    (evaluation? : Option (Expr × Expr) := none) :
+    MetaM (Except Failure Expr) :=
+  Search.prove goal { facts, extra, charge := spend, remaining?, rules, ranges, checkedRanges, evaluation? }
 
 private def proveWithContext? (goal : Expr) (facts : Array Expr)
     (extra : Expr → MetaM (Option Expr)) (maxSteps : Nat) (spend? : Option (MetaM Bool))

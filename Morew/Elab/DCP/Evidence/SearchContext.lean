@@ -130,6 +130,40 @@ structure IntrinsicEvidence where
   /-- The current intrinsic proof phase. -/
   pass : IntrinsicPass := .comparison
 
+/-- The terms of an admitted guard, abstracted over the evaluation point. -/
+structure DomainGuard where
+  /-- Complete comparison terms that can connect this guard to another one. -/
+  terms : Array Expr := #[]
+  /-- Heads of terms depending on quantified indices. -/
+  families : Array Expr := #[]
+  /-- A conjunct has no term to use for discovery. -/
+  independent : Bool := false
+  /-- A single comparison, when the guard itself proves one. -/
+  comparison? : Option Expr := none
+  deriving Inhabited
+
+/-- An index for one left-associated intersection. Positions describe projections,
+so no proof or local hypothesis has to survive a change of search scope. -/
+structure DomainFacts where
+  /-- The exact domain for which these projections are valid. -/
+  domain : Expr
+  /-- A pre-existing domain outside the chain of admitted guards. -/
+  hasBase : Bool := false
+  /-- Admitted guards in intersection order. -/
+  guards : Array DomainGuard := #[]
+  /-- Raw and canonical predicates for exact lookup. -/
+  positions : ExprMap Nat := {}
+  /-- Single-sided bounds by direction and endpoint. -/
+  bounds : Std.HashMap (Bool × Expr) (Array Nat) := {}
+  /-- Ground comparisons by term. -/
+  occurrences : ExprMap (Array Nat) := {}
+  /-- Quantified guards by the head of a varying term. -/
+  families : ExprMap (Array Nat) := {}
+  /-- Matrix guards, including positive margins. -/
+  matrices : Array Nat := #[]
+  /-- Premises with no varying comparison term, including closed contradictions. -/
+  independent : Array Nat := #[]
+
 /-- Evidence providers, local facts, and limits shared by recursive search. -/
 structure Context where
   /-- Supplied proofs available to the current search. -/
@@ -148,6 +182,10 @@ structure Context where
   checkedRanges : Option CheckedRanges
   /-- Evaluation point and source domain of the current `MapsTo` obligation. -/
   evaluation? : Option (Expr × Expr) := none
+  /-- Independently admitted guards for an assembled domain. -/
+  domainFacts? : Option DomainFacts := none
+  /-- Membership introduced under the current indexed MapsTo binder. -/
+  membership? : Option Expr := none
   /-- Permitted comparison searches for the current premise. -/
   comparisonSearch : ComparisonSearch := .full
   /-- The active intrinsic attempt and its local proof collection. -/
