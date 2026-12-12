@@ -11,6 +11,7 @@ public import Morew.DCP.Atoms
 public import Morew.DCP.Composition
 public import Morew.DCP.Curvature
 public import Morew.DCP.Derivation
+public import Morew.DCP.Matrix
 public import Morew.DCP.Rules
 public import Morew.Rewrite.Curvature
 
