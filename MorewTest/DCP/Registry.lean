@@ -153,6 +153,8 @@ run_elab do
   discard <| checkCandidates (← `(Real.exp (1 : ℝ) + 2)) #[]
   discard <| checkCandidates (← `(Real.log (1 + Real.exp (2 : ℝ))))
     #[``Atoms.log, ``Atoms.softplusNative]
+  discard <| checkCandidates (← `(Real.log (1 : Matrix (Fin 2) (Fin 2) ℝ).det))
+    #[``Atoms.log, ``Atoms.logDetNative]
   discard <| checkCandidates (← `((![Real.exp (1 : ℝ), 0] : Fin 2 → ℝ) 0)) #[``Atoms.exp]
   discard <| checkCandidates (← `((![Real.exp (1 : ℝ), 0] : Fin 2 → ℝ) 0 + 2)) #[]
   discard <| checkCandidates (← `(

@@ -5,6 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.Fn.Power
+public import Morew.Elab.Evidence.Matrix
 
 public import Mathlib.Algebra.Order.BigOperators.Group.Finset
 public import Mathlib.Algebra.Order.Group.PosPart
@@ -200,5 +201,15 @@ theorem posSemidefZero {n : Nat} : (0 : Matrix (Fin n) (Fin n) ℝ).PosSemidef :
 /-- A coefficient matrix in dimension zero has no entries and is positive semidefinite. -/
 theorem posSemidefEmpty (Q : Matrix (Fin 0) (Fin 0) ℝ) : Q.PosSemidef :=
   Subsingleton.elim 0 Q ▸ posSemidefZero
+
+/-- Every real positive semidefinite matrix is symmetric. -/
+theorem isSymmOfPosSemidef {n : Nat} (P : Matrix (Fin n) (Fin n) ℝ)
+    (h : P.PosSemidef) : P.IsSymm :=
+  Matrix.isHermitian_iff_isSymm.mp h.isHermitian
+
+/-- The identity itself supplies a unit positive margin. -/
+theorem posDefOfUnitMargin {n : Nat} (P : Matrix (Fin n) (Fin n) ℝ)
+    (h : (P - 1).PosSemidef) : P.PosDef := by
+  simpa only [add_sub_cancel] using Matrix.PosDef.one.add_posSemidef h
 
 end Morew.Elab.DCP.Evidence

@@ -15,6 +15,7 @@ public meta import Morew.Elab.Finite
 public meta import Morew.Elab.RealOrder
 public meta import Morew.Elab.DCP.Evidence.Facts
 public meta import Morew.Elab.DCP.Evidence.Ranges
+public meta import Morew.Elab.Evidence.Matrix
 
 /-! Bounded proof search for DCP domain obligations.
 
@@ -124,6 +125,10 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
     if let some proof ← checkedRangeSign? goal (pure (facts, byType)) then return some proof
     for fact in facts do
       if let some proof ← fromFact goal fact depth .reducible then return some proof
+    -- A guard on a whole affine matrix can use different instance wrappers
+    -- from the reified map. Match it before decomposing the matrix.
+    if isMatrixPredicate goal then
+      if let some proof ← fromPremiseAliases goal facts depth then return some proof
     let search := (← read).comparisonSearch
     let comparison? ← if search == .disabled then pure none else
       (← realComparison? goal).mapM (normalizeComparisonOperands · spend)
@@ -149,8 +154,9 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
     let mode := if comparison?.isSome then .direct else search
     if let some proof ← withComparisonSearch mode (fromRules goal depth) then
       return some proof
-    if let some proof ← withComparisonSearch mode (fromPremiseAliases goal facts depth) then
-      return some proof
+    unless isMatrixPredicate goal do
+      if let some proof ← withComparisonSearch mode (fromPremiseAliases goal facts depth) then
+        return some proof
     let some comparison := comparison? | return none
     proveLinear comparison goal facts depth linear?
 
@@ -483,6 +489,19 @@ private partial def proveLiteralComparison (goal body lookup : Expr) (depth : Na
         if proof.isSome then return proof
       proveCore premise (depth + 1)
 
+-- Recover the parameters and algebra of a polymorphic matrix theorem from the
+-- exact target, leaving its premises to ordinary bounded search.
+private partial def matrixRule (goal : Expr) (name : Name) (depth : Nat) :
+    SearchM (Option Expr) :=
+  attempt goal do
+    unless ← spend do return none
+    let proof ← mkFreshExprMVar goal
+    let rule ← mkConstWithFreshMVarLevels name
+    -- A certified affine map can present matrix arithmetic through the
+    -- canonical pointwise instances instead of Matrix's instance wrappers.
+    let pending ← proof.mvarId!.apply rule
+    solveArguments goal { proof, pending := pending.toArray.map mkMVar } depth
+
 private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
   if goal.isAppOfArity ``LT.lt 4 then
     let args := goal.getAppArgs
@@ -492,6 +511,12 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
           return some (← mkAppOptM ``Fin.pos' #[some args[3]!, none]) then
         return some proof
       if let some proof ← rule goal ``Nat.pos_of_ne_zero #[] depth then return some proof
+  if goal.isAppOf ``Matrix.IsSymm then
+    let matrix ← Expr.reduceStructure goal.appArg!
+    for name in Morew.Elab.Evidence.MatrixRules.structuralRules matrix do
+      if let some proof ← matrixRule goal name depth then return some proof
+    return ← rule goal ``isSymmOfPosSemidef #[matrix] depth
+  if goal.isAppOf ``Matrix.PosDef then return none
   if goal.isAppOf ``Matrix.PosSemidef then
     let matrix := goal.getAppArgs.back!
     if matrix.isAppOf ``Neg.neg then
@@ -508,7 +533,8 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
       if let some proof ← rule goal ``posSemidefDiagonal #[args[2]!, args[4]!] depth then
         return some proof
     if let some proof ← rule goal ``posSemidefZero #[] depth then return some proof
-    return ← rule goal ``posSemidefEmpty #[matrix] depth
+    if let some proof ← rule goal ``posSemidefEmpty #[matrix] depth then return some proof
+    return ← matrixRule goal ``Matrix.PosDef.posSemidef depth
   if goal.isAppOf ``Membership.mem then
     let simplified ← simp goal (← membershipContext)
     if simplified.1.expr != goal then
@@ -585,7 +611,7 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
           let proof ← mkFalseElim target (mkApp excluded binding)
           return some (← mkLambdaFVars #[binding] proof)
         let search := proveCore target (depth + 1)
-        let result ← if goal.isAppOfArity ``Set.MapsTo 5 && (← read).checkedRanges.isSome then
+        let result ← if goal.isAppOfArity ``Set.MapsTo 5 then
             withReader (fun context => { context with
               evaluation? := some (binding, goal.getAppArgs[3]!) }) search
           else search
@@ -596,6 +622,13 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
       if let some proof ← concreteCoordinates then return some proof
   if reduced.isAppOfArity ``Eq 3 then
     let args := reduced.getAppArgs
+    -- For repeated off-diagonal blocks the transpose equality is symmetry
+    -- of the block itself. Use its guards and structural rules.
+    if args[1]!.isAppOf ``Matrix.transpose then
+      let block := args[1]!.appArg!
+      if ← withReducible (isDefEq block args[2]!) then
+        let symmetric ← mkAppM ``Matrix.IsSymm #[block]
+        if let some proof ← proveCore symmetric (depth + 1) then return some proof
     if ← isDefEq args[1]! args[2]! then return some (← mkEqRefl args[1]!)
   -- Keep native operation instances intact when choosing elementary sign rules.
   let structural ← Expr.reduceStructure goal
@@ -614,7 +647,8 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
   proveNumeric goal
 
 private partial def solveArguments (goal : Expr) (fact : ScopedFact)
-    (depth : Nat) (transparency : TransparencyMode := .reducible) : SearchM (Option Expr) := do
+    (depth : Nat) (transparency : TransparencyMode := .reducible)
+    (fixedMargin? : Option Expr := none) : SearchM (Option Expr) := do
   -- An index omitted from the conclusion can come from membership in a fixed support.
   for argument in fact.pending do
     let argument ← instantiateMVars argument
@@ -631,8 +665,14 @@ private partial def solveArguments (goal : Expr) (fact : ScopedFact)
               (← withTransparency transparency (isDefEq candidateType membership)) do
             return none
           argument.mvarId!.assign candidate.proof
-          solveArguments goal fact depth transparency then
+          solveArguments goal fact depth transparency fixedMargin? then
         return some result
+  -- A margin may depend on the support index, but never on the decision point.
+  if let some margin := fixedMargin? then
+    let margin ← instantiateMVars margin
+    if margin.hasMVar then return none
+    if let some (point, _) := (← read).evaluation? then
+      if ← Expr.depends point margin then return none
   -- Check fixed bounds before spending the allowance on pointwise premises.
   let pending ← if fact.pending.size < 2 then pure fact.pending else do
     let mut fixedBounds := #[]
@@ -665,7 +705,11 @@ private partial def visitFact (goal : Expr) (fact : ScopedFact) (mode : FactMode
   unless ← spend do return none
   if let some result ← attempt goal (accept fact) then
     return some result
-  let type ← whnf (← inferType fact.proof)
+  let type ← inferType fact.proof
+  if isMatrixPredicate type then return none
+  let type ← if type.isAppOf ``Membership.mem then
+      whnfHeadPred type fun type => pure (!isMatrixPredicate type)
+    else whnf type
   if mode == .scoped then
     if let .forallE _ domain _ _ := type then
       let argument ← mkFreshExprMVar domain
@@ -688,7 +732,7 @@ private partial def fromFact (goal fact : Expr) (depth : Nat)
         return none
       solveArguments goal fact depth transparency
 
--- Match ordinary premise aliases only against a goal with the same proposition head.
+-- Match premise aliases by proposition head, including matrix-domain implications.
 private partial def fromPremiseAliases (goal : Expr) (facts : Array Expr)
     (depth : Nat) : SearchM (Option Expr) := do
   let shape ← premiseShape goal
@@ -701,7 +745,12 @@ private partial def fromPremiseAliases (goal : Expr) (facts : Array Expr)
   for proof in facts do
     if let some proof ← visitFact goal { proof } .scoped fun fact => do
         let type ← inferType fact.proof
-        let premise ← premiseShape type sameHead
+        let premise ← if isMatrixPredicate shape && type.isAppOf ``Membership.mem then
+            reduceMembership type
+          else premiseShape type sameHead
+        if isMatrixPredicate shape && !sameHead premise then
+          let some (bound, margin?) ← matrixImplication? shape premise fact | return none
+          return ← solveArguments goal bound depth .default margin?
         unless sameHead premise && (← isDefEq premise shape) do return none
         solveArguments goal fact depth .default then
       return some proof
@@ -980,7 +1029,8 @@ def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[
     (rules : RuleProvider := fun _ _ _ => pure none)
     (ranges : Option RangeProvider := none)
     (remaining? : Option (MetaM Nat) := none)
-    (checkedRanges : Option CheckedRanges := none) :
+    (checkedRanges : Option CheckedRanges := none)
+    (evaluation? : Option (Expr × Expr) := none) :
     MetaM (Except Failure Expr) := do
   let saved ← saveState
   tryCatchRuntimeEx
@@ -1003,7 +1053,7 @@ def proveWithBudget (goal : Expr) (spend : MetaM Bool) (facts : Array Expr := #[
             denied.set true
             return false
           let (proof?, state) ← ((proveCore goal 0).run
-            { facts, extra, charge, remaining?, rules, ranges, checkedRanges }).run {}
+            { facts, extra, charge, remaining?, rules, ranges, checkedRanges, evaluation? }).run {}
           let some proof := proof? | return .error <|
             if state.exhausted || (← denied.get) then .steps
             else if state.depthLimited then .depth else .unavailable

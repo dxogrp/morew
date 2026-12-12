@@ -198,34 +198,38 @@ private def productFields? (inputType : Expr) : MetaM (Option (Expr × Expr)) :=
   unless inputType.isAppOfArity ``Prod 2 do return none
   let args := inputType.getAppArgs
   let vector := args[0]!
-  let scalar := args[1]!
-  unless ← isDefEq scalar (mkConst ``Real) do return none
+  let second := args[1]!
+  let scalar ← isDefEq second (mkConst ``Real)
   if let .forallE _ index value _ ← whnf vector then
-    unless (← whnf index).isAppOfArity ``Fin 1 && !value.hasLooseBVars do return none
+    let index ← whnf index
+    unless index.isAppOfArity ``Fin 1 && !value.hasLooseBVars do return none
     unless ← isDefEq value (mkConst ``Real) do return none
-  else unless (← Expr.euclideanDimension? vector).isSome do return none
-  return some (vector, scalar)
+    unless scalar do
+      let some n ← Expr.squareRealMatrixDimension? second | return none
+      unless ← isDefEq n index.appArg! do return none
+  else unless scalar && (← Expr.euclideanDimension? vector).isSome do return none
+  return some (vector, second)
 
-private def matchProduct (function vectorType scalarType body : Expr) (maxCoordinates : Nat)
+private def matchProduct (function vectorType secondType body : Expr) (maxCoordinates : Nat)
     (reduceSource : Expr → MetaM Expr) (chargeCoordinates : Nat → MetaM Bool) : MetaM Expr := do
   if maxCoordinates < 2 then
     throwError "atom product fields exceed the search budget (limit {maxCoordinates})"
   unless ← chargeCoordinates 2 do
     throwError "atom product fields exceed the remaining search budget"
   let vector ← mkFreshExprMVar vectorType
-  let scalar ← mkFreshExprMVar scalarType
+  let second ← mkFreshExprMVar secondType
   withLocalDeclD `vector vectorType fun vectorPlaceholder =>
-    withLocalDeclD `scalar scalarType fun scalarPlaceholder => do
-      let pair ← mkAppM ``Prod.mk #[vectorPlaceholder, scalarPlaceholder]
+    withLocalDeclD `second secondType fun secondPlaceholder => do
+      let pair ← mkAppM ``Prod.mk #[vectorPlaceholder, secondPlaceholder]
       let values := ({} : FVarIdMap Expr).insert vectorPlaceholder.fvarId! vector
-      let values := values.insert scalarPlaceholder.fvarId! scalar
+      let values := values.insert secondPlaceholder.fvarId! second
       -- A sum may expose the vector only at an opened Fin index.
       let input : WholeInput := {
         placeholder := vectorPlaceholder, argument := vector, deferred := ← IO.mkRef #[] }
       let captures : Captures := { values, wholeInput? := some input }
       matchValue reduceSource captures (mkApp function pair) body
       checkDeferredInputs reduceSource captures input
-  mkAppM ``Prod.mk #[vector, scalar]
+  mkAppM ``Prod.mk #[vector, second]
 
 private def matchCoordinates (function inputType body : Expr) (maxCoordinates : Nat)
     (reduceSource : Expr → MetaM Expr) (chargeCoordinates : Nat → MetaM Bool) : MetaM Expr := do
@@ -330,8 +334,8 @@ private def attempt (original point body : Expr) (prove? : Prove)
   let (inputType, _, _, function) ← Registry.atom type
   -- Source occurrences first constrain fixed data and operation instances.
   let argument ← if reconstruct then
-      if let some (vector, scalar) ← productFields? inputType then
-        matchProduct function vector scalar body maxCoordinates reduceSource chargeCoordinates
+      if let some (vector, second) ← productFields? inputType then
+        matchProduct function vector second body maxCoordinates reduceSource chargeCoordinates
       else
         matchCoordinates function inputType body maxCoordinates reduceSource chargeCoordinates
     else do

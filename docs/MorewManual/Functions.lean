@@ -289,8 +289,7 @@ Its linear epigraph representation requires $`k\leq n`.
 
 The sets $`\mathbf{S}^n`, $`\mathbf{S}_+^n`, and $`\mathbf{S}_{++}^n` contain
 the symmetric, positive semidefinite, and positive definite $`n\times n`
-matrices, respectively, with $`n>0`. The order $`A\preceq B` means
-$`B-A\in\mathbf{S}_+^n`.
+matrices, respectively. The order $`A\preceq B` means $`B-A\in\mathbf{S}_+^n`.
 
 :::table (tag := "functions-matrix") +header
 *
@@ -343,14 +342,15 @@ $`B-A\in\mathbf{S}_+^n`.
   * {functionSymbol increasing}[] under $`\preceq`
 :::
 
-For the matrix norm, use `open scoped Matrix.Norms.L2Operator`.
+For the spectral norm, use `open scoped Matrix.Norms.L2Operator`.
 The numbers $`\sigma_i(A)` are the singular values of $`A`.
-`Fn.logDet P` may also be written `Real.log P.det`.
+`Fn.matFrac x P` and `Fn.logDet P` may also be written
+`x ⬝ᵥ (P⁻¹ *ᵥ x)` and `Real.log P.det`, respectively.
 `Fn.quadForm x Q` is defined for every real square `Q` and is zero on empty vectors.
 
-The constraints `P.PosSemidef` and `P.PosDef` express membership in
-$`\mathbf{S}_+^n` and $`\mathbf{S}_{++}^n`. Both sets are convex; see the
-[matrix constraint API](api/Morew/Conic/PSD.html).
+The [matrix constraints](api/Morew/Conic/PSD.html) `P.IsSymm`, `P.PosSemidef`,
+and `P.PosDef` express membership in the convex sets $`\mathbf{S}^n`,
+$`\mathbf{S}_+^n`, and $`\mathbf{S}_{++}^n`, respectively.
 
 # Other smooth functions
 

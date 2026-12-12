@@ -253,7 +253,10 @@ private meta def prepareDomainCore (source : Expr) (domain : DomainContext) :
     for group in groups do
       let expectedModule ← moduleType group
       for module in modules do
-        unless ← isDefEq (← inferType module) expectedModule do continue
+        -- The pair will be installed as local instances. Their additive monoids
+        -- must agree at instance transparency, including inside matrix products.
+        unless ← withTransparency .instances (isDefEq (← inferType module) expectedModule) do
+          continue
         if ← matchesAlgebra group module then return some (group, module)
     return none
   let mut algebra? ← selectAlgebra groups modules

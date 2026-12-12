@@ -196,6 +196,9 @@ where
         ctx.deferConstantInputs
         reject body "the selected atom has incompatible curvature"
       return ← composeArguments (constantInputs := true)
+    -- PSD-order comparisons on matrix atoms do not authorize nonlinear composition.
+    let matrixInput := app.inputType.isAppOf ``Matrix ||
+      (app.inputType.isAppOfArity ``Prod 2 && app.inputType.appArg!.isAppOf ``Matrix)
     -- Constant outer atoms need only domain evidence; otherwise try exact affine inputs.
     let direct ← attempt ctx body do
       let (certificate, range) ← if app.curvature == .constant then
@@ -213,18 +216,28 @@ where
             #[← mkAppM ``Morew.DCP.Derivation.atom #[app.atom], smaller, ctx.domain.convexity]
           pure (certificate, range)
         else
-          let .ok argument ← liftM (m := MetaM) (affine ctx source .direct)
-            | reject app.argument "the atom argument is not affine"
-          let range ← domainProof none
-          let certificate ← mkAppM ``Morew.DCP.Derivation.compCertifiedAffine
-            #[app.atom, argument, ctx.domain.convexity, range]
-          pure (certificate, range)
+          let composeAffine : Expr → CheckM Expr := fun argument => do
+            mkAppM ``Morew.DCP.Derivation.compCertifiedAffine
+              #[app.atom, argument, ctx.domain.convexity]
+          let composition ← if matrixInput then
+              withMatrixAffine ctx source app.argument depth composeAffine
+            else do
+              let .ok argument ← liftM (m := MetaM) (affine ctx source .direct)
+                | reject app.argument "the atom argument is not affine"
+              composeAffine argument
+          -- The remaining premise retains the checked expansion of named helpers,
+          -- so structural symmetry can use their matrix operations directly.
+          let range ← if matrixInput then
+              mapsTo ctx (← inferType composition).bindingDomain! app.argument
+            else domainProof none
+          pure (mkApp composition range, range)
       return {
         derivation := ← finish ctx point body certificate required
         ranges := ← outputRanges ctx point body source app range : Result }
     match direct with
     | .ok result => return result
     | .error directError =>
+      if matrixInput then throwThe Expr.Error directError
       -- A supported monotone direction already admits affine children. Trying
       -- it first avoids repeated affine probes in a chain of nonlinear atoms.
       match ← attempt ctx body (composeMonotone ctx point body source required depth app domainProof) with
@@ -531,8 +544,9 @@ where
 
 /-- Prove a domain obligation using the same evidence and resource limits as derivation. -/
 meta def AnalysisSession.proveWithReason (session : AnalysisSession) (domain : DomainContext)
-    (goal : Expr) (facts : Array Expr := #[]) : MetaM (Except Evidence.Failure Expr) := do
-  proveEvidence (← Check.Context.create session domain) goal facts
+    (goal : Expr) (facts : Array Expr := #[]) (point? : Option Expr := none) :
+    MetaM (Except Evidence.Failure Expr) := do
+  proveEvidence (← Check.Context.create session domain) goal facts (point? := point?)
 
 /-- Prove a domain obligation, leaving proof failures unreported. -/
 meta def AnalysisSession.prove (session : AnalysisSession) (domain : DomainContext)

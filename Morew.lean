@@ -13,8 +13,10 @@ public import Morew.Conic.Exponential.Repr
 public import Morew.Conic.PSD
 public import Morew.Conic.PSD.LambdaMax
 public import Morew.Conic.PSD.LogDet
+public import Morew.Conic.PSD.LogDetBounds
 public import Morew.Conic.PSD.MatrixFraction
 public import Morew.Conic.PSD.NuclearNorm
+public import Morew.Conic.PSD.NuclearNormBounds
 public import Morew.Conic.PSD.PosDef
 public import Morew.Conic.PSD.Repr
 public import Morew.Conic.PSD.SpectralNorm
@@ -35,14 +37,18 @@ public import Morew.DCP.Atoms.Basic
 public import Morew.DCP.Atoms.Exponential
 public import Morew.DCP.Atoms.GeometricMean
 public import Morew.DCP.Atoms.Huber
+public import Morew.DCP.Atoms.LogDet
+public import Morew.DCP.Atoms.MatrixFraction
 public import Morew.DCP.Atoms.Norm
 public import Morew.DCP.Atoms.Power
 public import Morew.DCP.Atoms.Quadratic
 public import Morew.DCP.Atoms.Risk
+public import Morew.DCP.Atoms.Spectral
 public import Morew.DCP.Basic
 public import Morew.DCP.Composition
 public import Morew.DCP.Curvature
 public import Morew.DCP.Derivation
+public import Morew.DCP.Matrix
 public import Morew.DCP.Rules
 public import Morew.Elab.Affine
 public import Morew.Elab.Affine.Expansion
@@ -81,6 +87,7 @@ public import Morew.Elab.DCP.Match
 public import Morew.Elab.DCP.Reduction
 public import Morew.Elab.DCP.Registry
 public import Morew.Elab.Evidence
+public import Morew.Elab.Evidence.Matrix
 public import Morew.Elab.Evidence.Sign
 public import Morew.Elab.Expansion
 public import Morew.Elab.Expr

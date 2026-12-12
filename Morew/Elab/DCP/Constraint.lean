@@ -5,6 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.Elab.DCP.Check
+public import Morew.DCP.Matrix
 public meta import Morew.Elab.Rewrite.Decomposition
 public meta import Morew.Elab.State
 
@@ -137,8 +138,16 @@ where
       | _ => false
     return if elementary then rank else rank + 1
 
+private def matrixDomain? (body : Expr) : Option Name :=
+  match body.getAppFn.constName? with
+  | some ``Matrix.IsSymm => some ``Morew.DCP.convex_isSymm
+  | some ``Matrix.PosSemidef => some ``Morew.DCP.convex_posSemidef
+  | some ``Matrix.PosDef => some ``Morew.DCP.convex_posDef
+  | _ => none
+
 private partial def comparisonDepth? (point body : Expr) : MetaM (Option Nat) := do
   let body ← Expr.reduceStructure body
+  if (matrixDomain? body).isSome then return some 0
   if let .forallE name type rest info := body then
     withLocalDecl name info type fun binding => comparisonDepth? point (rest.instantiate1 binding)
   else if let some (_, _, left, right) := relation? body then
@@ -257,6 +266,18 @@ private partial def certify (session : AnalysisSession) (prepared : PreparedDoma
     return ← mkAppM ``Morew.DCP.ConstraintDerivation.and #[left, right]
   if let some expanded ← interval? session point body then
     return ← certify session prepared point expanded
+  if let some convexity := matrixDomain? body then
+    let matrix := body.appArg!
+    let some n ← Expr.squareRealMatrixDimension? (← inferType matrix)
+      | reject body "expected a real square matrix indexed by Fin"
+    let convex ← mkAppOptM convexity #[some n]
+    let target := (← inferType convex).appArg!
+    unless ← isDefEq (← mkAppM ``Membership.mem #[target, matrix]) body do
+      reject body "unsupported matrix predicate instance"
+    let ctx ← Check.Context.create session domain
+    return ← Check.withMatrixAffine ctx (← mkLambdaFVars #[point] matrix) matrix 0 fun certificate =>
+      mkAppM ``Morew.DCP.ConstraintDerivation.certifiedAffineMem
+        #[certificate, target, domain.convexity, convex]
   if let some (relation, type, lhs, rhs) := relation? body then
     unless ← canonicalRelation body relation type do
       reject body (match relation with
@@ -313,7 +334,7 @@ private partial def certify (session : AnalysisSession) (prepared : PreparedDoma
       return ← withInstances [finite] <|
         mkAppM ``Morew.DCP.ConstraintDerivation.allOfFintype #[domain.convexity, terms]
   else
-    reject body "expected True, conjunctions, canonical comparisons, interval membership, or finite families"
+    reject body "expected True, conjunctions, comparisons, intervals, matrix domains, or finite families"
 
 private def conjunction (proofs : List Expr) : MetaM Expr := do
   match proofs with
