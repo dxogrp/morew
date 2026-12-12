@@ -15,6 +15,16 @@ namespace MorewTest.DCP.MatrixAtoms
 
 open Matrix Morew Morew.DCP MorewTest.DCP.Check
 
+-- A fixed identity supplies positive definiteness and hence semidefiniteness.
+run_elab do
+  for term in #[
+      ← `(fun (n : ℕ) (x : Fin n → ℝ) => Fn.matFrac x 1),
+      ← `(fun (n : ℕ) (x : Fin n → ℝ) => x ⬝ᵥ ((1 : Matrix (Fin n) (Fin n) ℝ)⁻¹ *ᵥ x)),
+      ← `(fun (n : ℕ) (x : Fin n → ℝ) => Fn.quadForm x 1),
+      ← `(fun (n : ℕ) (x : Fin n → ℝ) => x ⬝ᵥ ((1 : Matrix (Fin n) (Fin n) ℝ) *ᵥ x))] do
+    assertDCP term .convex 1
+  assertRejected (← `(fun x : Fin 2 → ℝ => Fn.matFrac x 0)) .convex
+
 -- Spectral comparisons are valid on symmetric matrices with nonempty spectrum.
 run_elab do
   assertDCP (← `(fun (n : ℕ) [NeZero n] (A : SymmMatrix n) =>
