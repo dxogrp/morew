@@ -127,6 +127,22 @@ run_elab do
 
 end
 
+-- A failed coordinate should not be retried through the generated norm's expansion.
+run_elab do
+  let domain ← MorewTest.Affine.elaborate (← `({p : ℝ × ℝ | 1 ≤ p.2}))
+  let convexity ← MorewTest.Affine.elaborate (← `((convex_Ici (𝕜 := ℝ) (1 : ℝ)).linear_preimage
+    (LinearMap.snd ℝ ℝ ℝ)))
+  for term in #[
+      ← `(fun p : ℝ × ℝ => let v := ![1 - p.1 ^ 2]; dotProduct v v / p.2),
+      ← `(fun p : ℝ × ℝ => let v := ![1 - p.1 ^ 2]; (∑ i, v i ^ 2) / p.2)] do
+    let source ← MorewTest.Affine.elaborate term
+    let session ← AnalysisSession.create (some { maxSearchSteps := 2048 })
+    let .error error ← session.derive source { domain, convexity } .convex
+      | throwError "accepted a coordinate without the required sign"
+    unless (← Check.denialMarker session) == 0 &&
+        error.reason.hasTag (· == `morew.dcp.domainEvidence) do
+      throwError "expected a coordinate sign failure within the search budget: {error.reason}"
+
 -- A failed perspective composition retains the nested helper's resource limit.
 run_elab do
   let source ← MorewTest.Affine.elaborate (← `(fun x : Fin 3 → ℝ =>

@@ -174,12 +174,12 @@ meta def preferEvidenceFailure (preferred other : Expr.Error) : Expr.Error :=
     other
   else if evidencePriority other > evidencePriority preferred then other else preferred
 
-/-- Keep a symbolic obligation only when the same evidence is missing at a
-specific index. A syntax or curvature error belongs to the failing coordinate. -/
+/-- Retain a symbolic premise for the same operand. Domain obligations can have
+different targets even for the same operand, so keep the concrete obligation. -/
 meta def preferUniformEvidenceFailure (uniform specialized : Expr.Error) : Expr.Error :=
   let sameTag (tag : Name) :=
     uniform.reason.hasTag (· == tag) && specialized.reason.hasTag (· == tag)
-  if sameTag domainEvidenceTag || sameTag scalarSignTag || sameTag matrixAffineTag ||
+  if sameTag scalarSignTag || sameTag matrixAffineTag ||
       (Match.isMissingPremise uniform.reason && Match.isMissingPremise specialized.reason) then
     uniform
   else specialized

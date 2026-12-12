@@ -86,6 +86,19 @@ private def logarithmOfRoot := problem (x : ℝ) maximize Real.log (Real.sqrt x 
 assert_dcp_atomic%
 reformulation missingRootDomain : logarithmOfRoot := by dcp
 
+-- Both logarithms have guards. Only the second square root lacks one.
+private def coordinateRoots :=
+  problem (x y : Fin 2 → ℝ)
+    maximize ∑ i, (Real.log (x i) + Real.sqrt (y i))
+    subject to
+      first : 0 < x 0
+      second : 0 < x 1
+      root : 0 ≤ y 0
+
+#guard_error_fragments ["objective", "missing domain evidence", "Ici"] in
+assert_dcp_atomic%
+reformulation missingCoordinateRoot : coordinateRoots := by dcp
+
 -- Denying a later search step preserves the selected obligation and its source.
 open Morew.Elab.DCP in
 run_elab do

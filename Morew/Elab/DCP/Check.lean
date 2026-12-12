@@ -323,7 +323,15 @@ where
               | some ``Morew.DCP.Atoms.dotProductSelfDiv =>
                 pure ``Morew.DCP.Derivation.compDotProductSelfDiv
               | _ => reject first "the first argument is not affine"
-            let norm ← reify ctx point (← mkAppM ``Morew.Fn.norm2 #[first]) .convex depth
+            -- Avoid unfolding the generated norm into equivalent native spellings
+            -- after a failed coordinate. Respect scoped changes to its registrations.
+            let normSource ← mkAppM ``Morew.Fn.norm2 #[first]
+            let candidates ← Registry.candidates normSource
+            let selection? : Option AtomSelection :=
+              if candidates == #[``Morew.DCP.Atoms.norm2] then
+                some (.declaration ``Morew.DCP.Atoms.norm2)
+              else none
+            let norm ← reify ctx point normSource .convex depth selection?
             let second ← reify ctx point denominator .concave depth
             let ranges := norm.ranges.join second.ranges
             let range ← domainProof ranges
@@ -385,9 +393,11 @@ where
   indexedFamily (ctx : Check.Context) (argument index : Expr) (motiveAt : Expr → MetaM Expr)
       (deriveAt : Check.Context → Expr → CheckM (Expr × OutputRanges)) :
       CheckM (Expr × OutputRanges) := do
-    let uniform ← attempt ctx argument <| withLocalDeclD `i index fun i => do
-      let (derivation, ranges) ← deriveAt (← ctx.enterBinder) i
-      return (← mkLambdaFVars #[i] derivation, ← ranges.bind (mkLambdaFVars #[i] ·))
+    let (symbolic, uniform) ← withLocalDeclD `i index fun i => do
+      let result ← attempt ctx argument do
+        let (derivation, ranges) ← deriveAt (← ctx.enterBinder) i
+        return (← mkLambdaFVars #[i] derivation, ← ranges.bind (mkLambdaFVars #[i] ·))
+      return (i, result)
     match uniform with
       | .ok result => return result
       | .error error =>
@@ -400,7 +410,10 @@ where
         let mut ranges : OutputRanges := none
         for k in [:n] do
           let i ← mkAppM ``Fin.ofNat #[mkNatLit n, mkNatLit k]
-          let (derivation, childRanges) ← tryCatchThe Expr.Error (deriveAt ctx i) fun specialized =>
+          let (derivation, childRanges) ← tryCatchThe Expr.Error (deriveAt ctx i) fun specialized => do
+            -- A symbolic failure on one operand can disappear at a concrete index.
+            if error.expression.replaceFVar symbolic i != specialized.expression then
+              throwThe Expr.Error specialized
             throwThe Expr.Error (preferUniformEvidenceFailure error specialized)
           values := values.push derivation
           ranges := ranges.join childRanges
