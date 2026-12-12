@@ -216,20 +216,21 @@ where
             #[← mkAppM ``Morew.DCP.Derivation.atom #[app.atom], smaller, ctx.domain.convexity]
           pure (certificate, range)
         else
-          let argument ← if matrixInput then withMatrixAffine ctx source app.argument depth pure
+          let composeAffine : Expr → CheckM Expr := fun argument => do
+            mkAppM ``Morew.DCP.Derivation.compCertifiedAffine
+              #[app.atom, argument, ctx.domain.convexity]
+          let composition ← if matrixInput then
+              withMatrixAffine ctx source app.argument depth composeAffine
             else do
               let .ok argument ← liftM (m := MetaM) (affine ctx source .direct)
                 | reject app.argument "the atom argument is not affine"
-              pure argument
-          -- The affine certificate retains the checked expansion of named helpers.
-          -- Its matrix operations can supply structural symmetry without unfolding again.
+              composeAffine argument
+          -- The remaining premise retains the checked expansion of named helpers,
+          -- so structural symmetry can use their matrix operations directly.
           let range ← if matrixInput then
-              let expanded := (← inferType argument).getAppArgs.back!
-              mapsTo ctx expanded app.argument app.domain
+              mapsTo ctx (← inferType composition).bindingDomain! app.argument
             else domainProof none
-          let certificate ← mkAppM ``Morew.DCP.Derivation.compCertifiedAffine
-            #[app.atom, argument, ctx.domain.convexity, range]
-          pure (certificate, range)
+          pure (mkApp composition range, range)
       return {
         derivation := ← finish ctx point body certificate required
         ranges := ← outputRanges ctx point body source app range : Result }

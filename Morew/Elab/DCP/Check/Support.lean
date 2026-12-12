@@ -149,14 +149,15 @@ meta def preferUniformEvidenceFailure (uniform specialized : Expr.Error) : Expr.
   if priority != 0 && priority == evidencePriority specialized then uniform else specialized
 
 /-- Prove that the supplied function maps the evaluation domain into an atom's domain. -/
-meta def mapsTo (ctx : Context) (source argument target : Expr)
+meta def mapsTo (ctx : Context) (goal argument : Expr)
     (ranges : OutputRanges := none) : CheckM Expr := do
+  let_expr Set.MapsTo _ _ source domain target := goal
+    | reject argument "expected an atom domain obligation"
   if target.isAppOf ``Set.univ then
-    return ← mkAppM ``Set.mapsTo_univ #[source, ctx.domain.domain]
+    return ← mkAppM ``Set.mapsTo_univ #[source, domain]
   if let .lam _ _ (.bvar 0) _ := source then
-    if target == ctx.domain.domain then
+    if target == domain then
       return ← mkAppM ``Set.mapsTo_id #[target]
-  let goal ← mkAppM ``Set.MapsTo #[source, ctx.domain.domain, target]
   match ← proveEvidence ctx goal (ranges := ranges) with
   | .ok proof => return proof
   | .error failure =>
@@ -174,7 +175,8 @@ meta def inputRange (ctx : Context) (source : Expr) (app : Match.Application) :
   return fun ranges => do
     if let some error ← failure.get then
       unless ← ranges.mayHaveFact do throwThe Expr.Error error
-    let result ← liftM (m := MetaM) ((mapsTo ctx source app.argument app.domain ranges).run)
+    let goal ← mkAppM ``Set.MapsTo #[source, ctx.domain.domain, app.domain]
+    let result ← liftM (m := MetaM) ((mapsTo ctx goal app.argument ranges).run)
     if let .error error := result then
       unless ← ranges.mayHaveFact do failure.set (some error)
     ExceptT.mk (pure result)
@@ -224,7 +226,12 @@ meta def affine (ctx : Context) (source : Expr) (mode : AffineMode) :
     match result with
     | .error error => throwThe Expr.Error error
     | .ok certificate =>
-      return ← mkAppM ``Morew.Affine.Certified.mk #[certificate.map, certificate.pointwiseEquality]).run
+      -- A projection may retain a matrix alias inside a product. Use the
+      -- source types for instance search, even if the map spells them differently.
+      let .forallE _ input output _ ← whnf (← inferType source)
+        | throwError "expected an affine function"
+      let constructor ← mkAppOptM ``Morew.Affine.Certified.mk #[some input, some output]
+      return ← mkAppM' constructor #[certificate.map, certificate.pointwiseEquality]).run
 
 /-- Check an affine matrix argument under the enclosing expansion limits.
 Keep its codomain instances available when building the enclosing certificate. -/
@@ -237,8 +244,9 @@ meta def withMatrixAffine (ctx : Context) (source argument : Expr) (depth : Nat)
       reject argument (.tagged matrixAffineTag
         m!"matrix composition requires affine arguments. {error.reason}")
   let type ← inferType argument
-  if type.isAppOf ``Matrix || type.isAppOf ``Prod then return ← certify
-  -- Typeclass search cannot unfold every alias for the matrix codomain.
+  if type.isAppOf ``Matrix then return ← certify
+  -- Matrix aliases and vector–matrix pairs need their own compatible algebra
+  -- when the decision matrix already has local pointwise instances.
   let (group, module) ← Affine.Space.canonicalSpace type
   withInstances `_dcpMatrix [group, module] certify
 

@@ -97,8 +97,34 @@ example : GlobalEquiv matrixFraction certifiedMatrixFraction := certifiedMatrixF
 example (p : FeasiblePoint certifiedMatrixFraction) :
     (certifiedMatrixFraction.equiv.backward.map p).val = p.val := rfl
 
+section
+variable (a b : Fin 2 → ℝ)
+
+def fixedVectorFraction :=
+  problem (P : Matrix (Fin 2) (Fin 2) ℝ)
+    minimize Fn.matFrac a P
+    subject to
+      risk : b ⬝ᵥ (P⁻¹ *ᵥ b) ≤ 1
+      normalization : P.trace = 2
+      domain : P.PosDef
+
+reformulation certifiedFixedVectorFraction : (fixedVectorFraction a b) := by dcp
+
+example : (certifiedFixedVectorFraction.dcpForm a b).data.toProblem = fixedVectorFraction a b :=
+  (certifiedFixedVectorFraction.dcpForm a b).represents
+
+end
+
 -- Inline certificates and stored forms must agree on the algebra of a vector–matrix pair.
 def MatrixAlias := Matrix (Fin 2) (Fin 2) ℝ
+
+def reversedFraction :=
+  problem (P : MatrixAlias) (x : Fin 2 → ℝ)
+    minimize Fn.matFrac x P
+    subject to
+      domain : Matrix.PosDef P
+
+reformulation certifiedReversedFraction : reversedFraction := by dcp
 
 def aliasedFraction :=
   problem (x : Fin 2 → ℝ) (P : MatrixAlias)
