@@ -28,12 +28,7 @@ private meta def canonicalMargin : Expr :=
 
 private meta def canonicalIdentity : Expr := q(fun (n : Nat) => (1 : Matrix (Fin n) (Fin n) ℝ))
 
-theorem posDefOfMargin {n : Nat} (P : Matrix (Fin n) (Fin n) ℝ)
-    (epsilon : ℝ) (positive : 0 < epsilon) (bound : (P - epsilon • 1).PosSemidef) :
-    P.PosDef := by
-  have identity : (epsilon • (1 : Matrix (Fin n) (Fin n) ℝ)).PosDef :=
-    Matrix.PosDef.one.smul positive
-  simpa only [add_sub_cancel] using identity.add_posSemidef bound
+alias posDefOfMargin := Evidence.MatrixRules.posDefOfMargin
 
 private meta def samePrefix (actual expected : Expr) (operands : Nat) : MetaM Bool := do
   return (← Expr.operationPrefixMismatch? actual expected operands).isNone

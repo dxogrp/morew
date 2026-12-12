@@ -54,6 +54,34 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun i : Fin 3 => 0 < (![1, 0, 3] : Fin 3 → ℝ) i)) false
   checkEvidence (← `(fun i : Fin 2 => 0 < (![![-1, 2], ![0, 3]] : Fin 2 → Fin 2 → ℝ) i 1))
 
+-- Matrix evidence retains the matrix and the support of each quantified premise.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (n : ℕ) (P : Matrix (Fin n) (Fin n) ℝ)
+    (_ : P.PosDef) => P.PosSemidef))
+  checkEvidence (← `(fun n => Set.MapsTo (fun P : Matrix (Fin n) (Fin n) ℝ => P)
+    {P | P.PosSemidef} {P | P.IsSymm}))
+  checkEvidence (← `(fun (n : ℕ) (s : Finset ℕ) (A : ℕ → Matrix (Fin n) (Fin n) ℝ)
+    (_ : ∀ i ∈ s, (A i).IsSymm) (x : ℕ → ℝ) => (∑ i ∈ s, x i • A i).IsSymm))
+  checkEvidence (← `(fun (n : ℕ) (s t : Finset ℕ) (A : ℕ → Matrix (Fin n) (Fin n) ℝ)
+    (_ : ∀ i ∈ s, (A i).IsSymm) (x : ℕ → ℝ) => (∑ i ∈ t, x i • A i).IsSymm)) false
+
+-- Positive definiteness requires a strictly positive margin on the same matrix.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun n => Set.MapsTo (fun P : Matrix (Fin n) (Fin n) ℝ => P)
+    {P | (P - 1).PosSemidef} {P | P.PosDef}))
+  checkEvidence (← `(fun (n : ℕ) (ε : ℝ) (_ : 0 < ε) =>
+    Set.MapsTo (fun P : Matrix (Fin n) (Fin n) ℝ => P)
+      {P | (P - ε • 1).PosSemidef} {P | P.PosDef}))
+  checkEvidence (← `(fun (P Q : Matrix (Fin 2) (Fin 2) ℝ)
+    (_ : P.PosSemidef) (_ : (Q - 1).PosSemidef) => P.PosDef)) false
+  checkEvidence (← `(fun (P : Matrix (Fin 2) (Fin 2) ℝ) (ε : ℝ)
+    (_ : 0 ≤ ε) (_ : (P - ε • 1).PosSemidef) => P.PosDef)) false
+  checkEvidence (← `(fun (P : Matrix (Fin 2) (Fin 2) ℝ)
+    (_ : (P - @HSMul.hSMul ℝ (Matrix (Fin 2) (Fin 2) ℝ) _
+      ⟨fun _ _ => 0⟩ 1 1).PosSemidef) => P.PosDef)) false
+  checkEvidence (← `(Set.MapsTo (fun p : Matrix (Fin 2) (Fin 2) ℝ × ℝ => p.1)
+    {p | 0 < p.2 ∧ (p.1 - p.2 • 1).PosSemidef} {P | P.PosDef})) false
+
 -- Intrinsic signs must not spend their allowance specializing unrelated bounds.
 run_cmd Lean.Elab.Command.liftTermElabM do
   let source ← MorewTest.Affine.elaborate (← `(fun (f : ℕ → ℝ) (x y : ℝ) =>

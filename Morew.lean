@@ -85,6 +85,7 @@ public import Morew.Elab.DCP.Match
 public import Morew.Elab.DCP.Reduction
 public import Morew.Elab.DCP.Registry
 public import Morew.Elab.Evidence
+public import Morew.Elab.Evidence.Matrix
 public import Morew.Elab.Evidence.Sign
 public import Morew.Elab.Expansion
 public import Morew.Elab.Expr

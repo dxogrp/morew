@@ -52,11 +52,16 @@ def membershipContext : MetaM Simp.Context := do
   Simp.mkContext (config := { zeta := false, contextual := false })
     (simpTheorems := #[theorems])
 
+/-- Preserve matrix predicates as whole obligations, including their operation instances. -/
+def isMatrixPredicate (type : Expr) : Bool :=
+  type.isAppOf ``Matrix.IsSymm || type.isAppOf ``Matrix.PosSemidef || type.isAppOf ``Matrix.PosDef
+
 /-- Projected certificate domains may not match the membership simp rules.
 Expose their predicates without reducing the instances of real comparisons. -/
 def reduceMembership (expression : Expr) : MetaM Expr :=
   whnfHeadPred expression fun expression =>
-    pure (!(expression.isForall || #[``And, ``Or, ``Not, ``Eq, ``Ne, ``LE.le, ``LT.lt,
+    pure (!(isMatrixPredicate expression || expression.isForall ||
+      #[``And, ``Or, ``Not, ``Eq, ``Ne, ``LE.le, ``LT.lt,
       ``True, ``False].any expression.isAppOf))
 
 private def exposeMembership? (proof type : Expr) : MetaM (Option Expr) := do
@@ -93,11 +98,40 @@ def availableFacts : SearchM (Array Expr × ExprMap Expr) := do
 def premiseShape (type : Expr) (stop : Expr → Bool := fun _ => false) : SearchM Expr :=
   controlAt MetaM fun run =>
     withTransparency .default <| whnfHeadPred type fun type => run do
-      if stop type || !type.getAppFn.isConst ||
+      if stop type || isMatrixPredicate type || !type.getAppFn.isConst ||
           #[``Membership.mem, ``Set.MapsTo, ``Fact, ``LE.le, ``LT.lt, ``Eq, ``Ne,
             ``Not, ``And, ``Or, ``Iff, ``True, ``False].any type.isAppOf then
         return false
       spend
+
+/-- Match a PSD lower bound on the requested matrix. Keep the scalar sign as a
+premise for the same search that specializes the bound's original hypotheses. -/
+def positiveMargin? (goal premise : Expr) (fact : ScopedFact) : SearchM (Option ScopedFact) := do
+  let bound ← Expr.reduceStructure premise.appArg!
+  unless bound.isAppOfArity ``HSub.hSub 6 do return none
+  let matrix := goal.appArg!
+  unless ← isDefEq bound.getAppArgs[4]! matrix do return none
+  let some dimension ← Expr.squareRealMatrixDimension? (← inferType matrix) | return none
+  let lower ← Expr.reduceStructure bound.appArg!
+  let unitMargin := q(fun (n : ℕ) (P : Matrix (Fin n) (Fin n) ℝ) => P - 1)
+  let expectedBound := unitMargin.beta #[dimension, matrix]
+  unless ← canonical bound expectedBound 2 do return none
+  if lower.isAppOf ``OfNat.ofNat then
+    unless ← isDefEq lower expectedBound.appArg! do return none
+    let proof ← mkAppM ``posDefOfUnitMargin #[matrix, fact.proof]
+    return some { fact with proof }
+  unless lower.isAppOfArity ``HSMul.hSMul 6 do return none
+  let epsilon : Q(ℝ) ← instantiateMVars lower.getAppArgs[4]!
+  if epsilon.hasMVar || !(← isDefEq (← inferType epsilon) q(ℝ)) then return none
+  if let some (point, _) := (← read).evaluation? then
+    if ← Expr.depends point epsilon then return none
+  let scale := q(fun (n : ℕ) (ε : ℝ) => ε • (1 : Matrix (Fin n) (Fin n) ℝ))
+  let expected := scale.beta #[dimension, epsilon]
+  unless (← canonical lower expected 2) && (← isDefEq lower expected) do return none
+  let positive ← mkFreshExprMVar q(0 < $epsilon)
+  let proof ← mkAppM ``Morew.Elab.Evidence.MatrixRules.posDefOfMargin
+    #[matrix, epsilon, positive, fact.proof]
+  return some { proof, pending := fact.pending.push positive }
 
 private def scopedProofHead? (type : Expr) : MetaM (Option ScopedProofHead) := do
   let type ← withReducible (whnf type)
@@ -141,6 +175,7 @@ partial def linearTemplates (proof : Expr) (parameters : Array Expr := #[])
           { exact with byHead := exact.byHead.insert head (templates.push template) }
   if let some exposed ← exposeMembership? proof type then
     return ← linearTemplates exposed parameters exactProofs?
+  if isMatrixPredicate type then return #[]
   let type ← whnf type
   if let .forallE name domain _ info := type then
     return ← withLocalDecl name info domain fun argument =>

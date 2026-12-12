@@ -15,6 +15,7 @@ public meta import Morew.Elab.Finite
 public meta import Morew.Elab.RealOrder
 public meta import Morew.Elab.DCP.Evidence.Facts
 public meta import Morew.Elab.DCP.Evidence.Ranges
+public meta import Morew.Elab.Evidence.Matrix
 
 /-! Bounded proof search for DCP domain obligations.
 
@@ -483,6 +484,17 @@ private partial def proveLiteralComparison (goal body lookup : Expr) (depth : Na
         if proof.isSome then return proof
       proveCore premise (depth + 1)
 
+-- Recover the parameters and algebra of a polymorphic matrix theorem from the
+-- exact target, leaving its premises to ordinary bounded search.
+private partial def matrixRule (goal : Expr) (name : Name) (depth : Nat) :
+    SearchM (Option Expr) :=
+  attempt goal do
+    unless ← spend do return none
+    let proof ← mkFreshExprMVar goal
+    let rule ← mkConstWithFreshMVarLevels name
+    let pending ← withReducible (proof.mvarId!.apply rule)
+    solveArguments goal { proof, pending := pending.toArray.map mkMVar } depth
+
 private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
   if goal.isAppOfArity ``LT.lt 4 then
     let args := goal.getAppArgs
@@ -492,6 +504,12 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
           return some (← mkAppOptM ``Fin.pos' #[some args[3]!, none]) then
         return some proof
       if let some proof ← rule goal ``Nat.pos_of_ne_zero #[] depth then return some proof
+  if goal.isAppOf ``Matrix.IsSymm then
+    let matrix ← Expr.reduceStructure goal.appArg!
+    for name in Morew.Elab.Evidence.MatrixRules.structuralRules matrix do
+      if let some proof ← matrixRule goal name depth then return some proof
+    return ← rule goal ``isSymmOfPosSemidef #[matrix] depth
+  if goal.isAppOf ``Matrix.PosDef then return none
   if goal.isAppOf ``Matrix.PosSemidef then
     let matrix := goal.getAppArgs.back!
     if matrix.isAppOf ``Neg.neg then
@@ -508,7 +526,8 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
       if let some proof ← rule goal ``posSemidefDiagonal #[args[2]!, args[4]!] depth then
         return some proof
     if let some proof ← rule goal ``posSemidefZero #[] depth then return some proof
-    return ← rule goal ``posSemidefEmpty #[matrix] depth
+    if let some proof ← rule goal ``posSemidefEmpty #[matrix] depth then return some proof
+    return ← matrixRule goal ``Matrix.PosDef.posSemidef depth
   if goal.isAppOf ``Membership.mem then
     let simplified ← simp goal (← membershipContext)
     if simplified.1.expr != goal then
@@ -585,7 +604,7 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
           let proof ← mkFalseElim target (mkApp excluded binding)
           return some (← mkLambdaFVars #[binding] proof)
         let search := proveCore target (depth + 1)
-        let result ← if goal.isAppOfArity ``Set.MapsTo 5 && (← read).checkedRanges.isSome then
+        let result ← if goal.isAppOfArity ``Set.MapsTo 5 then
             withReader (fun context => { context with
               evaluation? := some (binding, goal.getAppArgs[3]!) }) search
           else search
@@ -665,7 +684,11 @@ private partial def visitFact (goal : Expr) (fact : ScopedFact) (mode : FactMode
   unless ← spend do return none
   if let some result ← attempt goal (accept fact) then
     return some result
-  let type ← whnf (← inferType fact.proof)
+  let type ← inferType fact.proof
+  if isMatrixPredicate type then return none
+  let type ← if type.isAppOf ``Membership.mem then
+      whnfHeadPred type fun type => pure (!isMatrixPredicate type)
+    else whnf type
   if mode == .scoped then
     if let .forallE _ domain _ _ := type then
       let argument ← mkFreshExprMVar domain
@@ -701,7 +724,12 @@ private partial def fromPremiseAliases (goal : Expr) (facts : Array Expr)
   for proof in facts do
     if let some proof ← visitFact goal { proof } .scoped fun fact => do
         let type ← inferType fact.proof
-        let premise ← premiseShape type sameHead
+        let premise ← if isMatrixPredicate shape && type.isAppOf ``Membership.mem then
+            reduceMembership type
+          else premiseShape type sameHead
+        if shape.isAppOf ``Matrix.PosDef && premise.isAppOf ``Matrix.PosSemidef then
+          let some bound ← positiveMargin? shape premise fact | return none
+          return ← solveArguments goal bound depth .default
         unless sameHead premise && (← isDefEq premise shape) do return none
         solveArguments goal fact depth .default then
       return some proof

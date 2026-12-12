@@ -4,7 +4,7 @@ SPDX-License-Identifier: Apache-2.0
 -/
 module
 
-public import Morew.Matrix.SymmMatrix
+public import Morew.Elab.Evidence.Matrix
 public import Morew.Elab.Affine.Expansion
 public import Morew.Elab.Evidence
 public import Mathlib.Tactic.FinCases
@@ -19,48 +19,13 @@ namespace Morew.Elab.Cone.Symmetry
 
 open Lean Lean.Meta
 
-theorem congruence {m n : Type*} [Fintype m]
-    (A : Matrix m m ℝ) (C : Matrix m n ℝ) (h : A.IsSymm) :
-    (C.transpose * A * C).IsSymm := by
-  simp only [Matrix.IsSymm, Matrix.transpose_mul, Matrix.transpose_transpose,
-    h.eq, Matrix.mul_assoc]
-
-theorem congruenceRight {m n : Type*} [Fintype n]
-    (A : Matrix n n ℝ) (C : Matrix m n ℝ) (h : A.IsSymm) :
-    (C * A * C.transpose).IsSymm := by
-  simp only [Matrix.IsSymm, Matrix.transpose_mul, Matrix.transpose_transpose,
-    h.eq, Matrix.mul_assoc]
+alias congruence := Evidence.MatrixRules.congruence
+alias congruenceRight := Evidence.MatrixRules.congruenceRight
 
 theorem sumSymmetric {ι n : Type*} (s : Finset ι)
     (f : ι → Matrix n n ℝ) (h : ∀ i, (f i).IsSymm) :
-    (∑ i ∈ s, f i).IsSymm := by
-  simp only [Matrix.IsSymm, Matrix.transpose_sum, fun i => (h i).eq]
-
-private meta def structuralRules (matrix : Expr) : Array Name := Id.run do
-  let head := matrix.getAppFn.constName?
-  if head == some ``HAdd.hAdd then
-    return #[``Matrix.IsSymm.add, ``Matrix.isSymm_add_transpose_self,
-      ``Matrix.isSymm_transpose_add_self]
-  if head == some ``HSub.hSub then return #[``Matrix.IsSymm.sub]
-  if head == some ``Neg.neg then return #[``Matrix.IsSymm.neg]
-  if head == some ``HSMul.hSMul then return #[``Matrix.IsSymm.smul]
-  if head == some ``HMul.hMul then return #[``congruence, ``congruenceRight]
-  if head == some ``Matrix.transpose then return #[``Matrix.IsSymm.transpose]
-  if head == some ``Matrix.diagonal then return #[``Matrix.isSymm_diagonal]
-  if head == some ``Finset.sum then return #[``sumSymmetric]
-  if head == some ``Matrix.fromBlocks then return #[``Matrix.IsSymm.fromBlocks]
-  if head == some ``Matrix.fromBlocksFin then
-    return #[``Matrix.IsSymm.fromBlocksFin]
-  if head == some ``Matrix.reindex then return #[``Matrix.IsSymm.reindex]
-  if head == some ``DFunLike.coe && matrix.getAppNumArgs == 6 then
-    let operation := matrix.getAppArgs[4]!
-    if operation.isAppOf ``Matrix.reindex then return #[``Matrix.IsSymm.reindex]
-  if head == some ``Matrix.submatrix then return #[``Matrix.IsSymm.submatrix]
-  if head == some ``Morew.SymmMatrix.toMatrix then
-    return #[``Morew.SymmMatrix.toMatrix_isSymm]
-  if head == some ``OfNat.ofNat then return #[``Matrix.isSymm_zero, ``Matrix.isSymm_one]
-  if head == some ``Zero.zero then return #[``Matrix.isSymm_zero]
-  return #[]
+    (∑ i ∈ s, f i).IsSymm :=
+  Evidence.MatrixRules.sumSymmetricOn s f fun i _ => h i
 
 -- Use bounded coordinate proofs for concrete sizes and structural proofs for symbolic sizes.
 private meta def literalProof (goal : MVarId) (matrix : Expr) : MetaM Unit := do
@@ -123,7 +88,7 @@ private meta partial def solve (goal : MVarId) (hypotheses : Array Expr) (fuel :
     catch _ => saved.restore
   if target.isAppOf ``Matrix.IsSymm then
     let matrix ← Expr.reduceStructure target.getAppArgs.back!
-    for name in structuralRules matrix do
+    for name in Evidence.MatrixRules.structuralRules matrix do
       try
         let rule ← mkConstWithFreshMVarLevels name
         -- Match `A + Aᵀ` before expanding unrelated diagonal entries.
