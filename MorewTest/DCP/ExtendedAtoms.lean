@@ -201,6 +201,8 @@ run_elab do
   checkNative (← `(fun x : Fin 3 → ℝ => Fn.quadForm x (-Matrix.diagonal ![1, 0, 3]))) .concave
   checkNative (← `(fun (n : ℕ) (d : Fin n → ℝ) (_h : ∀ i, 0 ≤ d i)
     (x : Fin n → ℝ) => Fn.quadForm x (Matrix.diagonal d))) .convex 3
+  checkNative (← `(fun (n : ℕ) (d : Fin n → ℝ) (_h : 0 ≤ d)
+    (x : Fin n → ℝ) => Fn.quadForm x (Matrix.diagonal d))) .convex 3
   assertDCP (← `(fun (Q : Matrix (Fin 0) (Fin 0) ℝ) (x : Fin 0 → ℝ) =>
     Fn.quadForm x Q)) .concave 1
   assertRejected (← `(fun (Q : Matrix (Fin 2) (Fin 2) ℝ) (x : Fin 2 → ℝ) =>

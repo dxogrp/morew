@@ -99,6 +99,21 @@ private def Facts.link (index : Facts) (comparison : Expr) : MetaM Facts := do
     links := links.insert term ((links[term]?.getD #[]).push first)
   return { index with links }
 
+-- A pointwise vector bound supplies exactly its coordinate comparisons.
+-- Check the whole proposition so a local order instance cannot change the rule.
+private def vectorBound? (type : Expr) : MetaM (Option Expr) := do
+  let reversed := type.isAppOfArity ``GE.ge 4
+  unless reversed || type.isAppOfArity ``LE.le 4 do return none
+  let args := type.getAppArgs
+  let .forallE _ index target _ ← whnf args[0]! | return none
+  unless (← whnf index).isAppOfArity ``Fin 1 && !target.hasLooseBVars &&
+      (← isDefEq target q(ℝ)) do return none
+  let expected ← withLocalDeclD `i index fun i => do
+    let left : Q(ℝ) := mkApp args[if reversed then 3 else 2]! i
+    let right : Q(ℝ) := mkApp args[if reversed then 2 else 3]! i
+    mkForallFVars #[i] (RealOrder.le left right)
+  return if ← isDefEq type expected then some expected else none
+
 /-- Split conjunctions once, retaining the actual proof and support binders.
 No implication other than a finite-support premise is used as a rule. -/
 partial def Facts.add (index : Facts) (proof : Expr) (parameters : Array Expr := #[]) :
@@ -119,6 +134,8 @@ partial def Facts.add (index : Facts) (proof : Expr) (parameters : Array Expr :=
         exact := index.exact.insert normalized proof
         comparisons := index.comparisons.push proof }
     return ← index.insert normalized proof parameters
+  if let some bound ← vectorBound? type then
+    return ← index.add (← mkAppOptM ``id #[some bound, some proof]) parameters
   if isMatrixPredicate type then return ← index.insert type proof parameters
   if support type then
     return if parameters.isEmpty then { index with memberships := index.memberships.push proof }
@@ -164,8 +181,8 @@ def ScopedTemplate.openFact (template : ScopedTemplate) : MetaM ScopedFact := do
   let (pending, _, _) ← lambdaMetaTelescope template.proof (some template.arity)
   return { proof := template.proof.beta pending, pending }
 
--- Match only a complete support proposition. An unassigned coordinate without
--- a corresponding membership is never guessed from the local context.
+/-- Match only a complete support proposition. An unassigned coordinate without
+a corresponding membership is never guessed from the local context. -/
 partial def specialize (fact : ScopedFact) (memberships : Array Expr) (i : Nat := 0) :
     SearchM (Array Expr) := do
   let some arg := fact.pending[i]? | do

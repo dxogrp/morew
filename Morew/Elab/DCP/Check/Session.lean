@@ -163,6 +163,7 @@ namespace Check
 
 /-- All range certificates proved by a child, closed over its own binders. -/
 meta structure OutputRanges where
+  /-- Range proofs with the binders needed to instantiate them. -/
   entries : Array Evidence.Search.Range := #[]
 
 /-- Preserve every useful bound when two certified subexpressions are combined. -/

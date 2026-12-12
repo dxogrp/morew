@@ -42,7 +42,8 @@ private inductive Term where
   | literal (value : Rat)
   | scale (a : Rat) (arg : Term)
   | add (key : Expr) (left right : Term)
-  deriving Inhabited
+
+private instance : Nonempty Term := ⟨.literal 0⟩
 
 private def Term.operand : Term → Operand
   | .atom x _ => ⟨x, 1, 0⟩
@@ -116,13 +117,11 @@ private inductive Witness where
   | given (fact : Premise)
   | add (left right : Witness)
   | scale (coefficient : Rat) (arg : Witness)
-  deriving Inhabited
 
 private structure Bound where
   value : Rat := 0
   strict : Bool := false
   witness : Witness := .empty
-  deriving Inhabited
 
 private def Bound.mul (b : Bound) (a : Rat) : Bound :=
   if a == 1 then b else { b with value := a * b.value, witness := .scale a b.witness }
@@ -214,7 +213,7 @@ private def distances (edges : Edges) (start : Expr) (charge : Nat → MetaM Uni
     for key in active do
       let some outgoing := edges[key]? | continue
       charge outgoing.size
-      let path := previous[key]!
+      let some path := previous[key]? | continue
       for edge in outgoing do
         if edge.dst == start || (start != zero && edge.slope != 1) then continue
         let candidate := (path.mul edge.slope).plus edge.bound
@@ -228,6 +227,8 @@ private def distances (edges : Edges) (start : Expr) (charge : Nat → MetaM Uni
   return best
 
 /-- Fixed graph of real bounds and shared source distances for one evidence context. -/
+-- All projections are private, so structureInType cannot inspect their types.
+@[nolint structureInType]
 structure Graph where
   private edges : Edges
   private lower : Distances

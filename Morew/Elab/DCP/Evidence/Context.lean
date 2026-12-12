@@ -45,11 +45,15 @@ structure ScopedTemplate where
 
 /-- Indexed propositions in one scope. Templates have only coordinate and support binders. -/
 structure Facts where
+  /-- Ground facts keyed by their exact proposition. -/
   exact : ExprMap Expr := {}
+  /-- Closed families grouped by the head of the conclusion. -/
   templates : Std.HashMap Name (Array ScopedTemplate) := {}
+  /-- Canonical scalar comparisons with complete proofs. -/
   comparisons : Array Expr := #[]
   /-- Adjacency of normalized operands in ground comparisons. -/
   links : ExprMap (Array Expr) := {}
+  /-- Available finite support memberships. -/
   memberships : Array Expr := #[]
 
 /-- The terms of an admitted guard, abstracted over the evaluation point. -/
@@ -83,21 +87,33 @@ structure DomainFacts where
 /-- The source and domain of a checked range remain in its proof type.
 Leading binders are closed by the enclosing sum or coordinate family. -/
 structure Range where
+  /-- The range inclusion, closed over all enclosing indices. -/
   proof : Expr
+  /-- Number of leading index or membership binders. -/
   arity : Nat := 0
 
 /-- Domain and hypotheses are fixed throughout an evaluation. Only a binder
 can introduce another local fact. -/
 structure Context where
+  /-- Additional hypotheses admitted by the caller. -/
   facts : Array Expr := #[]
+  /-- Reserve one unit of work. -/
   charge : MetaM Bool := pure true
+  /-- Available work before finite decomposition. -/
   remaining? : Option (MetaM Nat) := none
+  /-- Optional provider of checked proofs. -/
   extra : Expr → MetaM (Option Expr) := fun _ => pure none
+  /-- Range inclusions from the current children. -/
   ranges : Array Range := #[]
+  /-- Decision point and evaluation domain of the current obligation. -/
   evaluation? : Option (Expr × Expr) := none
+  /-- Projections for the fixed evaluation domain. -/
   domainFacts? : Option DomainFacts := none
+  /-- Proof that the evaluation point belongs to the domain. -/
   membership? : Option Expr := none
+  /-- Facts collected before entering the current rule. -/
   index : Facts := {}
+  /-- Active obligations used for cycle detection. -/
   active : ExprSet := {}
 
 /-- Evidence search with a scoped context and resource-failure state. -/
