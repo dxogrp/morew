@@ -79,8 +79,10 @@ def hasLocalHead (term : Expr) : Bool :=
 
 private def ComparisonGraph.add (graph : ComparisonGraph) (comparison : Expr) :
     MetaM ComparisonGraph := do
+  -- Keep whole endpoints alongside their terms. Matching a single endpoint
+  -- can determine several indices without guessing combinations.
   let terms : Array ComparisonTerm :=
-    (← comparisonTerms comparison (opaqueNonlinear := true)).map fun term =>
+    (← comparisonTargets #[comparison]).map fun term =>
       ⟨term, comparisonTermKey term⟩
   let index := graph.terms.size
   let mut occurrences := graph.occurrences

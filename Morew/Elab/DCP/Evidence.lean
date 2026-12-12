@@ -251,18 +251,20 @@ private partial def specializeLocalComparisons (goal : Expr) (initialTargets : A
       Core.checkSystem "DCP scoped comparison relevance"
       let key := comparisonTermKey target
       let mut neighbors := #[]
-      -- A target can enter the complete comparisons through any specialized bound.
+      -- A whole linked endpoint can anchor several indices at once. Match
+      -- it as written, without forming combinations of its individual terms.
       for index in graph.occurrences[key]?.getD #[] do
         if visited.contains index then continue
         visited := visited.insert index
         for term in graph.terms[index]! do
           neighbors := neighbors.push term.expr
-      if cursor ≤ initialTargets.size || hasLocalHead target then
+      let linkedEndpoint := cursor > initialTargets.size && !hasLocalHead target
+      if !linkedEndpoint || target.isApp then
         for template in templates do
           if (← get).exhausted then break
           if let some comparison ← attemptProof none do
               matchLinearFact #[target] (← template.openFact) (pure linear.byType) depth
-                (some linear.indexInScope) (endpointsOnly := !followLinks) then
+                (some linear.indexInScope) (endpointsOnly := !followLinks || linkedEndpoint) then
             linear ← linear.add comparison
             if structural then
               if let some proof := linear.byType[goal]? then return (some proof, linear)
@@ -274,8 +276,7 @@ private partial def specializeLocalComparisons (goal : Expr) (initialTargets : A
                 for term in linear.graph.terms.back! do
                   neighbors := neighbors.push term.expr
               else
-                neighbors := neighbors ++
-                  (← comparisonTerms (← inferType comparison) (opaqueNonlinear := true))
+                neighbors := neighbors ++ (← comparisonTargets #[← inferType comparison])
               let previous := linear
               linear ← extendDomainFacts (← inferType comparison) linear depth
               if previous.proofs.size < linear.proofs.size then
