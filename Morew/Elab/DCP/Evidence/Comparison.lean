@@ -4,9 +4,8 @@ SPDX-License-Identifier: Apache-2.0
 -/
 module
 
-public import Mathlib.Data.Fin.VecNotation
 meta import Mathlib.Tactic.NormNum
-public meta import Morew.Elab.Expr
+public meta import Morew.Elab.DCP.Evidence.Normalization
 public meta import Morew.Elab.RealOrder
 
 /-! Recognition and normalization of real comparisons for DCP evidence search. -/
@@ -142,25 +141,6 @@ def signView? (goal : Expr) : MetaM (Option (Sign × Expr)) := do
     if ← isDefEq goal (signGoal sign args[2]!) then return some (sign, args[2]!)
   return none
 
-/-- Expose the vector lookup wrapped by matrix literal notation. -/
-def matrixOfLookup? (value : Expr) : Option Expr := do
-  guard (value.isAppOf ``DFunLike.coe)
-  let args := value.getAppArgs
-  guard (args.size ≥ 7 && args[4]!.isAppOfArity ``Matrix.of 3)
-  return mkAppN args[5]! (args.extract 6 args.size)
-
-/-- Reduce a literal coordinate of an explicitly constructed vector, preserving
-named mathematical operations in the selected coordinate. Symbolic indices and
-arbitrary vector functions remain unchanged. -/
-partial def reduceCoordinates [Monad m] [MonadLiftT MetaM m]
-    (expression : Expr) (charge : m Bool := pure true) : m Expr := do
-  let expression ← Expr.reduceStructure expression (preserveLets := true)
-  if expression.isAppOfArity ``Matrix.vecCons 5 then
-    unless ← charge do return expression
-    if let some coordinate ← Expr.literalVectorCoordinate? expression then
-      return ← reduceCoordinates coordinate charge
-  return expression
-
 /-- Recognize real equality or canonical real order, orienting inequalities as `≤` or `<`. -/
 def realComparison? (proposition : Expr) : MetaM (Option Expr) := do
   let proposition ← Expr.reduceStructure proposition
@@ -184,166 +164,6 @@ def realComparison? (proposition : Expr) : MetaM (Option Expr) := do
   let expected := if strict then RealOrder.lt left right else RealOrder.le left right
   unless ← isDefEq proposition expected do return none
   return some expected
-
--- Check the result type before unfolding an index, without reducing unrelated
--- applications in a comparison endpoint.
-private def finiteResultType? (env : Environment) (term : Expr) : Option Expr := do
-  let type ← if term.isAppOfArity ``OfNat.ofNat 3 then
-      some term.getAppArgs[0]!
-    else do
-      let name ← term.getAppFn.constName?
-      let info ← env.find? name
-      guard (term.getAppNumArgs == info.type.getNumHeadForalls)
-      pure info.type.getForallBody
-  if type.isAppOfArity ``Fin 1 then return type
-  let name ← type.getAppFn.constName?
-  guard (getReducibilityStatusCore env name == .reducible)
-  return type
-
--- Keep the bound proof from the reduced constructor. A reconstructed index with
--- the same type as its source is definitionally equal to that source.
-private def reduceFiniteIndex (term : Expr) : MetaM TransformStep := do
-  let index ← withTransparency .default (whnf term)
-  unless index.isAppOfArity ``Fin.mk 3 do return .continue
-  let args := index.getAppArgs
-  let value ← withTransparency .default (whnf args[1]!)
-  let reduced ← withTransparency .default (Meta.reduce value)
-  -- The original bound must still apply after reducing a symbolic computation.
-  let value ← if value == reduced then pure value else
-    withTransparency .default do
-      if ← withoutModifyingState (isDefEq value reduced) then pure reduced else pure value
-  if let .proj ``Fin 0 source := value then
-    let sourceType ← inferType source
-    let indexType := mkApp (mkConst ``Fin) args[0]!
-    if sourceType == indexType then return .visit source
-    unless sourceType.hasMVar || indexType.hasMVar do
-      if ← withReducible (isDefEq sourceType indexType) then
-        return .visit source
-  return .done (mkApp3 (mkConst ``Fin.mk) args[0]! value args[2]!)
-
-/-- Key a comparison term by the dimension and value of its explicit finite
-indices. The key is used for discovery, while the actual terms retain their proofs. -/
-def comparisonTermKey (term : Expr) : Expr :=
-  term.replace fun index =>
-    if index.isAppOfArity ``Fin.mk 3 then some index.appFn! else none
-
-/-- Normalize fixed coordinates and finite indices in comparison endpoints,
-including within arithmetic operands. -/
-def reduceLinearCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
-    (expression : Expr) (charge : m Bool) : m Expr := do
-  let expression ← reduceCoordinates expression charge
-  let hasVector := (expression.find? (·.isConstOf ``Matrix.vecCons)).isSome
-  let env ← (getEnv : MetaM Environment)
-  unless hasVector || (expression.find? fun term => (finiteResultType? env term).isSome).isSome do
-    return expression
-  let (result, _) ← transformWithCache expression {} (skipInstances := true) (pre := fun term => do
-    let finiteType? := finiteResultType? env term
-    if hasVector || finiteType?.isSome then
-      unless ← charge do return .done term
-    if let some type := finiteType? then
-      if type.isAppOfArity ``Fin 1 then return ← reduceFiniteIndex term
-      let actualType ← withReducible (whnf (← inferType term))
-      if actualType.isAppOfArity ``Fin 1 then return ← reduceFiniteIndex term
-    if term.isAppOf ``Matrix.vecCons then
-      let args := term.getAppArgs
-      if args.size ≥ 5 then
-        let coordinate := mkAppN term.getAppFn (args.extract 0 5)
-        let reduced ← reduceCoordinates coordinate charge
-        if reduced != coordinate then
-          return .visit (← Expr.reduceStructure (mkAppN reduced (args.extract 5 args.size)))
-    return .continue)
-  return result
-
-/-- Inspect the head and operands of a comparison or elementary arithmetic
-application without entering its types or instances. -/
-def arithmeticApplication? (term : Expr) : Option (Name × Array Expr) := do
-  let head ← term.getAppFn.constName?
-  let arity ← match head with
-    | ``Eq | ``Neg.neg => some 3
-    | ``LE.le | ``LT.lt => some 4
-    | ``HAdd.hAdd | ``HSub.hSub | ``HMul.hMul | ``HSMul.hSMul | ``HDiv.hDiv => some 6
-    | _ => none
-  let args := term.getAppArgs
-  guard (args.size == arity)
-  let count := if head == ``Neg.neg then 1 else 2
-  return (head, args.extract (arity - count) arity)
-
-/-- Recognize scalar casts with a closed argument. -/
-def isNumeralCast (term : Expr) : Bool :=
-  if term.getAppNumArgs != 3 then false else
-    let head := term.getAppFn
-    let value := term.appArg!
-    (head.isConstOf ``Nat.cast || head.isConstOf ``Int.cast || head.isConstOf ``Rat.cast ||
-      head.isConstOf ``NatCast.natCast || head.isConstOf ``IntCast.intCast ||
-      head.isConstOf ``RatCast.ratCast) &&
-      !(value.hasFVar || value.hasMVar || value.hasLooseBVars)
-
-private def scalarOperands? (term : Expr) : Option (Array Expr) := do
-  let (head, operands) ← arithmeticApplication? term
-  guard (head != ``Eq && head != ``LE.le && head != ``LT.lt)
-  return operands
-
--- Real scalar multiplication is definitionally ordinary multiplication.
--- Compare the typed expressions before using the same view in relevance search.
-private def realScalarProduct (term : Expr) : MetaM Expr := do
-  unless term.isAppOfArity ``HSMul.hSMul 6 do return term
-  let args := term.getAppArgs
-  withReducibleAndInstances <| withoutModifyingState do
-    unless ← isDefEq args[0]! q(ℝ) do return term
-    unless ← isDefEq args[1]! q(ℝ) do return term
-    let a : Q(ℝ) := args[4]!
-    let b : Q(ℝ) := args[5]!
-    let product : Q(ℝ) := q($a * $b)
-    if ← isDefEq term product then return product
-    return term
-
--- Only expose aliases that lead to arithmetic, scalar leaves, or vector lookups.
--- Native operations and class projections retain their original applications.
-private def exposeOperandAlias [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
-    (env : Environment) (original : Expr) (charge : m Bool) : m Expr := do
-  let mut term := original
-  repeat
-    if (scalarOperands? term).isSome || term.isFVar || term.isProj ||
-        term.isAppOfArity ``OfNat.ofNat 3 || isNumeralCast term ||
-        term.isAppOf ``Matrix.vecCons || term.isAppOf ``Matrix.vecEmpty ||
-        (matrixOfLookup? term).isSome then
-      return term
-    let some name := term.getAppFn.constName? | return original
-    unless getReducibilityStatusCore env name == .reducible do return original
-    if (← (getProjectionFnInfo? name : MetaM _)).isSome then return original
-    unless ← charge do return original
-    (Core.checkSystem "DCP comparison alias unfolding" : MetaM Unit)
-    let some expanded ← (do delta? term : MetaM (Option Expr)) | return original
-    if expanded == term then return original
-    term ← reduceLinearCoordinates expanded charge
-
-/-- Normalize a scalar comparison operand definitionally, using the caller's
-budget for coordinate reduction and alias unfolding. Rebuild only arithmetic
-operands so the original types and operation instances are retained. -/
-partial def normalizeComparisonOperand [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
-    (operand : Expr) (charge : m Bool) : m Expr := do
-  let env ← (getEnv : MetaM Environment)
-  let rec visit (operand : Expr) : m Expr := controlAt MetaM fun run => Meta.withIncRecDepth do
-    Core.checkSystem "DCP comparison operand normalization"
-    run do
-      let operand ← exposeOperandAlias env operand charge
-      let some operands := scalarOperands? operand | return operand
-      let normalized ← operands.mapM visit
-      let operand := if normalized == operands then operand else
-        let args := operand.getAppArgs
-        mkAppN operand.getAppFn (args.extract 0 (args.size - operands.size) ++ normalized)
-      realScalarProduct operand
-  visit (← reduceLinearCoordinates operand charge)
-
-/-- Normalize both operands of a comparison recognized by `realComparison?`. -/
-def normalizeComparisonOperands [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
-    (comparison : Expr) (charge : m Bool) : m Expr := do
-  let args := comparison.getAppArgs
-  let leftIndex := args.size - 2
-  let rightIndex := args.size - 1
-  let left ← normalizeComparisonOperand args[leftIndex]! charge
-  let right ← normalizeComparisonOperand args[rightIndex]! charge
-  return mkAppN comparison.getAppFn ((args.set! leftIndex left).set! rightIndex right)
 
 private partial def needsArithmeticNormalization (term : Expr) : Bool :=
   term.isAppOfArity ``HSMul.hSMul 6 || isNumeralCast term ||

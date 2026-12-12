@@ -95,12 +95,18 @@ structure ComparisonGraph where
   /-- Comparison positions containing each canonical term key. -/
   occurrences : ExprMap (Array Nat) := {}
 
+/-- Bounds by direction and endpoint. Local entries are proofs, while
+admitted guards store positions relative to a particular domain. -/
+abbrev BoundIndex (α : Type) := Std.HashMap (Bool × Expr) (Array α)
+
 /-- These complete proofs and templates belong to this goal's local scope. -/
 structure LinearFacts where
   /-- Complete comparison proofs in insertion order. -/
   proofs : Array Expr := #[]
   /-- Comparison proofs indexed by exact proposition. -/
   byType : ExprMap Expr := {}
+  /-- Directional bounds for structural premises in this scope. -/
+  bounds : BoundIndex Expr := {}
   /-- Connectivity index for the retained comparisons. -/
   graph : ComparisonGraph := {}
   /-- Exact proofs and scoped templates available to premise matching. -/
@@ -130,6 +136,36 @@ structure IntrinsicEvidence where
   /-- The current intrinsic proof phase. -/
   pass : IntrinsicPass := .comparison
 
+/-- The terms of an admitted guard, abstracted over the evaluation point. -/
+structure DomainGuard where
+  /-- Complete comparison terms that can connect this guard to another one. -/
+  terms : Array Expr := #[]
+  /-- Heads of terms depending on quantified indices. -/
+  families : Array Expr := #[]
+  /-- A single comparison, when the guard itself proves one. -/
+  comparison? : Option Expr := none
+  deriving Inhabited
+
+/-- An index for one left-associated intersection. Positions describe projections,
+so no proof or local hypothesis has to survive a change of search scope. -/
+structure DomainFacts where
+  /-- The exact domain for which these projections are valid. -/
+  domain : Expr
+  /-- A pre-existing domain outside the chain of admitted guards. -/
+  hasBase : Bool := false
+  /-- Admitted guards in intersection order. -/
+  guards : Array DomainGuard := #[]
+  /-- Raw and canonical predicates for exact lookup. -/
+  positions : ExprMap Nat := {}
+  /-- Single-sided bounds by direction and endpoint. -/
+  bounds : BoundIndex Nat := {}
+  /-- Ground comparisons by term. -/
+  occurrences : ExprMap (Array Nat) := {}
+  /-- Quantified guards by the head of a varying term. -/
+  families : ExprMap (Array Nat) := {}
+  /-- Matrix guards, including positive margins. -/
+  matrices : Array Nat := #[]
+
 /-- Evidence providers, local facts, and limits shared by recursive search. -/
 structure Context where
   /-- Supplied proofs available to the current search. -/
@@ -148,6 +184,10 @@ structure Context where
   checkedRanges : Option CheckedRanges
   /-- Evaluation point and source domain of the current `MapsTo` obligation. -/
   evaluation? : Option (Expr × Expr) := none
+  /-- Independently admitted guards for an assembled domain. -/
+  domainFacts? : Option DomainFacts := none
+  /-- Membership introduced under the current indexed MapsTo binder. -/
+  membership? : Option Expr := none
   /-- Permitted comparison searches for the current premise. -/
   comparisonSearch : ComparisonSearch := .full
   /-- The active intrinsic attempt and its local proof collection. -/
@@ -224,21 +264,47 @@ inductive FactMode where
   | complete
   deriving BEq
 
-/-- Intrinsic rules are speculative: reserve most of the caller's allowance for
-whole-expression bounds. Every attempted step still charges the shared budget.
-Local slice exhaustion is not a failure of the overall evidence search. -/
-def withIntrinsicBudget (linear : LinearFacts) (search : SearchM (Option α))
-    (pass : IntrinsicPass := .comparison) : SearchM (Option α) := do
-  let context ← read
-  let allowance ← match context.remaining? with
-    | some remaining => pure (min 32 ((← remaining) / 4))
-    | none => pure 32
+/-- Reserve most of the caller's allowance for whole-expression bounds.
+Independent sign requests share this reservation, including failed attempts. -/
+structure IntrinsicBudget where
+  /-- Steps still available across all requests. -/
+  steps : IO.Ref Nat
+  /-- Heartbeats for an individual structural attempt. -/
+  structuralSlice : Nat
+  /-- Deadline including a selected arithmetic proof. -/
+  arithmeticLimit : Nat
+
+/-- Each distinct term can request a structural proof, subject to the same
+aggregate fraction of the caller's step and heartbeat allowances. -/
+def reserveIntrinsic (terms : Nat := 1) : SearchM IntrinsicBudget := do
+  let cap := 32 * terms
+  let steps ← match (← read).remaining? with
+    | some remaining => pure (min cap ((← remaining) / 4))
+    | none => pure cap
   let core ← readThe Core.Context
   let elapsed := (← IO.getNumHeartbeats) - core.initHeartbeats
   let heartbeats := core.maxHeartbeats - elapsed
-  let structuralLimit := elapsed + heartbeats / 8
-  let arithmeticLimit := elapsed + heartbeats / 4
-  if allowance == 0 || structuralLimit == elapsed then return none
+  return {
+    steps := ← IO.mkRef steps
+    structuralSlice := heartbeats / 8
+    arithmeticLimit := elapsed + heartbeats / 4 }
+
+/-- Isolate a speculative attempt without refunding its shared charges.
+Local slice exhaustion is not a failure of the overall evidence search. -/
+def withIntrinsicBudget (linear : LinearFacts) (search : SearchM (Option α))
+    (pass : IntrinsicPass := .comparison) (budget? : Option IntrinsicBudget := none) :
+    SearchM (Option α) := do
+  let context ← read
+  let budget ← match budget? with
+    | some budget => pure budget
+    | none => reserveIntrinsic
+  let core ← readThe Core.Context
+  let allowance := min 32 (← budget.steps.get)
+  let elapsed := (← IO.getNumHeartbeats) - core.initHeartbeats
+  if allowance == 0 || elapsed ≥ budget.arithmeticLimit then
+    budget.steps.set 0
+    return none
+  let structuralLimit := min budget.arithmeticLimit (elapsed + budget.structuralSlice)
   let remaining ← IO.mkRef allowance
   let connectedArithmetic ← IO.mkRef false
   let charge : MetaM Bool := do
@@ -248,7 +314,10 @@ def withIntrinsicBudget (linear : LinearFacts) (search : SearchM (Option α))
     let steps ← remaining.get
     if steps == 0 then return false
     remaining.set (steps - 1)
-    context.charge
+    budget.steps.modify (· - 1)
+    if ← context.charge then return true
+    budget.steps.set 0
+    return false
   let action : MetaM (Option α) :=
     (search.run { context with
       intrinsic? := some { linear, connectedArithmetic, pass }
@@ -257,7 +326,7 @@ def withIntrinsicBudget (linear : LinearFacts) (search : SearchM (Option α))
       remaining? := some remaining.get }).run' {}
   let saved ← (saveState : MetaM SavedState)
   tryCatchRuntimeEx
-    (withTheReader Core.Context (fun core => { core with maxHeartbeats := arithmeticLimit })
+    (withTheReader Core.Context (fun core => { core with maxHeartbeats := budget.arithmeticLimit })
       (liftM (m := MetaM) action))
     fun exception => do
       saved.restore

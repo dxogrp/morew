@@ -108,14 +108,35 @@ def differenceOrder (sign : Sign) (a b : Expr) : OrderGoal :=
   | .nonpos => ⟨a, b, false⟩
   | .negative => ⟨a, b, true⟩
 
-/-- Determine which side of a comparison needs a sign, including signs of differences. -/
-def signSearchOrder (goal : Expr) : MetaM (Option OrderGoal) := do
+/-- Recover the sign of a difference from the corresponding operand comparison. -/
+def differenceProof (sign : Sign) (a b : Q(ℝ)) (proof : Expr) : Expr :=
+  match sign with
+  | .nonneg =>
+    let proof : Q($b ≤ $a) := proof
+    q(sub_nonneg.mpr $proof)
+  | .positive =>
+    let proof : Q($b < $a) := proof
+    q(sub_pos.mpr $proof)
+  | .nonpos =>
+    let proof : Q($a ≤ $b) := proof
+    q(sub_nonpos.mpr $proof)
+  | .negative =>
+    let proof : Q($a < $b) := proof
+    q(sub_lt_zero.mpr $proof)
+
+/-- Recognize a bound and how to transport its proof to the original comparison. -/
+def signBound? (goal : Expr) : MetaM (Option (OrderGoal × (Expr → Expr))) := do
   if let some (sign, value) ← signView? goal then
     if let some (``HSub.hSub, operands) := arithmeticApplication? value then
       let a : Q(ℝ) := operands[0]!
       let b : Q(ℝ) := operands[1]!
-      if ← canonical value q($a - $b) 2 then return some (differenceOrder sign a b)
-  return OrderGoal.ofComparison? goal
+      if ← canonical value q($a - $b) 2 then
+        return some (differenceOrder sign a b, differenceProof sign a b)
+  return (OrderGoal.ofComparison? goal).map (·, id)
+
+/-- Determine which side of a comparison needs a sign, including signs of differences. -/
+def signSearchOrder (goal : Expr) : MetaM (Option OrderGoal) := do
+  return (← signBound? goal).map Prod.fst
 
 -- Match the coefficient-free operand in the same structural view as local
 -- comparison discovery. Its proof is checked separately.
@@ -141,22 +162,29 @@ private def removeClosedScale (bound : OrderGoal) (proof endpoint : Expr) (lower
   let some positive ← proveNumeric (signGoal .positive factor) | return none
   return some (← bound.cancelPositiveFactor proof endpoint factor positive lower factorLeft)
 
-/-- Strengthen a known bound by comparing its closed endpoint with the requested
-threshold. Keep general arithmetic for comparisons that need more facts. -/
-def tryClosedThreshold (goal : Expr) (proofs : Array Expr) : SearchM (Option Expr) := do
-  let some target := OrderGoal.ofComparison? goal | return none
-  let lower := isClosedExpression target.left
-  if lower == isClosedExpression target.right then return none
+/-- Strengthen a bound using a numeric threshold or a proof of the residual
+comparison supplied by the caller. -/
+def tryThreshold (target : OrderGoal) (lower : Bool) (proofs : Array Expr)
+    (lookup? : Option (OrderGoal → SearchM (Option Expr))) : SearchM (Option Expr) := do
+  let solve (residual : OrderGoal) : SearchM (Option Expr) := do
+    if let some lookup := lookup? then
+      if let some proof ← lookup residual then return some proof
+    if isClosedExpression residual.left && isClosedExpression residual.right then
+      return ← proveNumeric residual.expr
+    return none
+  let goal := target.expr
   let shared := !lower
   let endpoint := target.endpoint shared
   for proof in proofs do
-    Core.checkSystem "DCP closed comparison bounds"
+    Core.checkSystem "DCP comparison bounds"
     let some bound := OrderGoal.ofComparison? (← inferType proof) | continue
-    unless isClosedExpression (bound.endpoint lower) do continue
+    if lookup?.isNone && !isClosedExpression (bound.endpoint lower) then continue
     let value := bound.endpoint shared
     let unscaled ← if endpoint == value then pure true else do
-      pure ((← Expr.reduceStructure endpoint (preserveLets := true)) ==
-        (← Expr.reduceStructure value (preserveLets := true)))
+      -- Enumeration and written Fin literals carry different bound proofs.
+      let key (term : Expr) : MetaM Expr := do
+        return comparisonTermKey (← Expr.reduceStructure term (preserveLets := true))
+      pure ((← key endpoint) == (← key value))
     if unscaled && target.strict && !bound.strict && target.endpoint lower == bound.endpoint lower then
       continue
     let normalized ← if unscaled then pure endpoint else
@@ -170,12 +198,19 @@ def tryClosedThreshold (goal : Expr) (proofs : Array Expr) : SearchM (Option Exp
         let residual := { target.replace shared (bound.endpoint lower)
           with strict := target.strict && !bound.strict }
         if residual.strict && residual.left == residual.right then return none
-        let some numerical ← proveNumeric residual.expr | return none
+        let some premise ← solve residual | return none
         if lower then
-          residual.transProof bound numerical proof target.strict
-        else bound.transProof residual proof numerical target.strict then
+          residual.transProof bound premise proof target.strict
+        else bound.transProof residual proof premise target.strict then
       return some result
   return none
+
+/-- Strengthen a known bound by comparing its closed endpoint with the requested threshold. -/
+def tryClosedThreshold (goal : Expr) (proofs : Array Expr) : SearchM (Option Expr) := do
+  let some target := OrderGoal.ofComparison? goal | return none
+  let lower := !hasComparisonAnchor target.left
+  if lower == !hasComparisonAnchor target.right then return none
+  tryThreshold target lower proofs none
 
 -- Subtraction and negation reverse the sign that helps at an operand.
 private partial def preferredTermSign (term source : Expr) (negative : Bool) : Option Bool := do
@@ -194,8 +229,9 @@ def signTargets (goal : Expr) (initial : LinearFacts) : MetaM (Array (Expr × Bo
   let mut seen : ExprSet := {}
   let mut terms : Array (Expr × Bool) := #[]
   for comparison in comparisons do
-    let order? ← signSearchOrder comparison
-    for term in ← comparisonTerms comparison (opaqueNonlinear := true) do
+    -- preferredTermSign already reverses polarity under subtraction.
+    let order? := OrderGoal.ofComparison? comparison
+    for term in ← connectedTerms comparison do
       if seen.contains term then continue
       seen := seen.insert term
       unless hasNonnegativeSignRule term || hasGeneralSignRule term do continue

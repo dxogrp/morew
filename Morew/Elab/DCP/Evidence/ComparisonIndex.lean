@@ -20,13 +20,20 @@ def comparisonEndpoints (comparison : Expr) : Array Expr :=
   let args := comparison.getAppArgs
   #[args[args.size - 2]!, args[args.size - 1]!]
 
--- Closed applications can supply an index for an offered range. Arithmetic
--- endpoints can supply several indices through their operands.
-private partial def hasClosedRangeAnchor (term : Expr) : Bool :=
-  if let some (_, operands) := arithmeticApplication? term then
-    operands.any hasClosedRangeAnchor
+-- A named constant or a fixed application can connect two comparisons.
+-- Numerals and casts of numerals must not connect unrelated bounds.
+private partial def hasClosedAnchor (term : Expr) : Bool :=
+  if isNumeralCast term then
+    hasClosedAnchor term.appArg!
+  else if let some (_, operands) := arithmeticApplication? term then
+    operands.any hasClosedAnchor
   else
-    term.isProj || (term.isApp && !term.isAppOfArity ``OfNat.ofNat 3 && !isNumeralCast term)
+    term.isConst || term.isProj || (term.isApp && !term.isAppOfArity ``OfNat.ofNat 3)
+
+/-- A comparison can supply a typed match through a local value or a
+named closed term, including an application at a fixed index. -/
+def hasComparisonAnchor (term : Expr) : Bool :=
+  term.hasFVar || term.hasMVar || hasClosedAnchor term
 
 /-- Keep projections and function applications intact as arithmetic terms. -/
 def comparisonTerms (comparison : Expr) (seen : ExprSet := {})
@@ -52,18 +59,23 @@ def comparisonTerms (comparison : Expr) (seen : ExprSet := {})
         continue
     let term ← if opaqueNonlinear then Expr.reduceStructure value (preserveLets := true)
       else pure value
-    if openTerm || hasClosedRangeAnchor term then
+    if openTerm || hasClosedAnchor term then
       terms := terms.push term
   return terms
 
+/-- Retain symbolic coefficients and named closed parameters when following
+a comparison through the guard index or a local proof. -/
+def connectedTerms (comparison : Expr) : MetaM (Array Expr) :=
+  comparisonTerms comparison (opaqueNonlinear := true) (closedRangeAnchors := true)
+
 /-- Collect typed endpoints and terms for matching scoped comparison templates. -/
-def comparisonTargets (comparisons : Array Expr) (closedRangeAnchors : Bool := false) :
+def comparisonTargets (comparisons : Array Expr) (closedRangeAnchors : Bool := true) :
     MetaM (Array Expr) := do
   let mut seen : ExprSet := {}
   let mut targets := #[]
   for comparison in comparisons do
     let endpoints := (comparisonEndpoints comparison).filter fun term =>
-      term.hasFVar || (closedRangeAnchors && hasClosedRangeAnchor term)
+      if closedRangeAnchors then hasComparisonAnchor term else term.hasFVar
     let terms ← comparisonTerms comparison (opaqueNonlinear := true)
       (closedRangeAnchors := closedRangeAnchors)
     for term in endpoints ++ terms do
@@ -77,10 +89,29 @@ def hasLocalHead (term : Expr) : Bool :=
   let head := term.getAppFn
   head.isFVar || head.isProj
 
+/-- A local function or a projection from a local product stays fixed
+when the indices of a scoped comparison are instantiated. -/
+def fixedLocalHead? (ctx : LocalContext) (term : Expr) : Option Expr := do
+  let head := term.getAppFn
+  let rec fixed : Expr → Bool
+    | .proj ``Prod _ base => fixed base
+    | .fvar id => (ctx.find? id).any (!·.isLet)
+    | _ => false
+  guard (fixed head)
+  return head
+
+/-- Fixed coordinates of a named function can supply an index just as
+coordinates of a local function do. -/
+def isIndexedTarget (term : Expr) : Bool :=
+  term.isApp && (hasLocalHead term ||
+    (!term.hasFVar && (arithmeticApplication? term).isNone && hasClosedAnchor term))
+
 private def ComparisonGraph.add (graph : ComparisonGraph) (comparison : Expr) :
     MetaM ComparisonGraph := do
+  -- Keep whole endpoints alongside their terms. Matching a single endpoint
+  -- can determine several indices without guessing combinations.
   let terms : Array ComparisonTerm :=
-    (← comparisonTerms comparison (opaqueNonlinear := true)).map fun term =>
+    (← comparisonTargets #[comparison]).map fun term =>
       ⟨term, comparisonTermKey term⟩
   let index := graph.terms.size
   let mut occurrences := graph.occurrences
@@ -105,6 +136,18 @@ def LinearFacts.comparisonGraph (facts : LinearFacts) (view? : Option (UInt64 ×
     graph ← graph.add (← inferType proof)
   return graph
 
+/-- Record both possible directions of an inequality, excluding literal
+endpoints that would connect otherwise unrelated bounds. -/
+def indexBound (bounds : BoundIndex α) (order : OrderGoal) (entry : α)
+    (key : Expr → Expr := comparisonTermKey) : BoundIndex α := Id.run do
+  let mut bounds := bounds
+  for lower in #[true, false] do
+    let endpoint := order.endpoint (!lower)
+    unless hasComparisonAnchor endpoint do continue
+    let k := (lower, key endpoint)
+    bounds := bounds.insert k ((bounds[k]?.getD #[]).push entry)
+  return bounds
+
 /-- Insert a new comparison proof and update its typed connectivity index. -/
 def LinearFacts.add (facts : LinearFacts) (proof : Expr) : MetaM LinearFacts := do
   let type ← inferType proof
@@ -112,8 +155,11 @@ def LinearFacts.add (facts : LinearFacts) (proof : Expr) : MetaM LinearFacts := 
   let view? ← comparisonGraphView?
   let graph ← if view?.isSome then (← facts.comparisonGraph view?).add type
     else pure {}
+  let bounds := match OrderGoal.ofComparison? type with
+    | some order => indexBound facts.bounds order proof
+    | none => facts.bounds
   return { facts with
-    proofs := facts.proofs.push proof, byType := facts.byType.insert type proof, graph }
+    proofs := facts.proofs.push proof, byType := facts.byType.insert type proof, graph, bounds }
 
 /-- Admit a complete proof of an already recognized comparison. -/
 def LinearFacts.addGroundComparison (facts : LinearFacts) (proof type comparison : Expr) :
@@ -132,7 +178,7 @@ def LinearFacts.focusedComparisons (facts : LinearFacts) (goal : Expr) :
   let mut relevant : Std.HashSet Nat := {}
   for index in [:facts.proofs.size] do
     if graph.terms[index]!.isEmpty then relevant := relevant.insert index
-  let terms ← comparisonTerms goal (opaqueNonlinear := true)
+  let terms ← connectedTerms goal
   let mut pending := terms.toList.map comparisonTermKey
   let mut seen : ExprSet := {}
   while let key :: rest := pending do

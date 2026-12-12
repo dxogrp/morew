@@ -57,14 +57,26 @@ private def exposeMembership? (proof type : Expr) : MetaM (Option Expr) := do
   if reduced != type then return some (← mkAppOptM ``id #[some reduced, some proof])
   return none
 
-/-- Collect supplied and local proofs without repeating exact proposition types. -/
-def availableFacts : SearchM (Array Expr × ExprMap Expr) := do
+private def addLocalBound (bounds : BoundIndex Expr) (type proof : Expr) :
+    MetaM (BoundIndex Expr) := do
+  if type.hasMVar || !#[``LT.lt, ``LE.le, ``GT.gt, ``GE.ge].any type.isAppOf then return bounds
+  let some comparison ← realComparison? type | return bounds
+  let some order := OrderGoal.ofComparison? comparison | return bounds
+  let proof := if type == comparison then proof else mkApp2 (mkConst ``id [.zero]) comparison proof
+  return indexBound bounds order proof
+
+/-- Index local bounds in the same pass that collects exact proofs. The
+index lives only in this obligation's scope. -/
+def collectAvailableFacts (withBounds : Bool) :
+    SearchM (Array Expr × ExprMap Expr × BoundIndex Expr) := do
+  let mut bounds := {}
   let mut facts := #[]
   let mut byType : ExprMap Expr := {}
   for proof in (← read).facts do
     let type ← inferType proof
     unless byType.contains type do
       byType := byType.insert type proof
+      if withBounds then bounds ← addLocalBound bounds type proof
       facts := facts.push proof
   for declaration in ← getLCtx do
     if declaration.isImplementationDetail || byType.contains declaration.type then continue
@@ -76,7 +88,16 @@ def availableFacts : SearchM (Array Expr × ExprMap Expr) := do
     let type ← inferType proof
     if !byType.contains type && (← Morew.Elab.Evidence.complete proof) then
       byType := byType.insert type proof
-      facts := facts.push proof
+      if withBounds then bounds ← addLocalBound bounds type proof
+      -- Keep the whole membership available to range certificates. Its projections
+      -- are selected by the domain index before matching and arithmetic.
+      unless (← read).membership? == some proof do
+        facts := facts.push proof
+  return (facts, byType, bounds)
+
+/-- Collect supplied and local proofs without repeating exact proposition types. -/
+def availableFacts : SearchM (Array Expr × ExprMap Expr) := do
+  let (facts, byType, _) ← collectAvailableFacts false
   return (facts, byType)
 
 /-- Reveal the head of a premise alias without unfolding the operands of comparisons. -/
@@ -281,10 +302,10 @@ def tryFocusedLinearFacts (goal : Expr) (linear : LinearFacts)
     unless comparison.isAppOf ``Eq || hasArithmetic comparison do
       let some order ← signSearchOrder goal | return (none, linear)
       unless #[order.left, order.right].any
-          (fun term => term.hasFVar && (arithmeticApplication? term).isSome) do
+          (fun term => hasComparisonAnchor term && (arithmeticApplication? term).isSome) do
         return (none, linear)
-      let terms ← comparisonTerms comparison (opaqueNonlinear := true)
-      let goalTerms := (← comparisonTerms goal (opaqueNonlinear := true)).map comparisonTermKey
+      let terms ← connectedTerms comparison
+      let goalTerms := (← connectedTerms goal).map comparisonTermKey
       unless !terms.isEmpty && terms.all (fun term => goalTerms.contains (comparisonTermKey term)) do
         return (none, linear)
   let compare : SearchM (Option Expr × LinearFacts) := do

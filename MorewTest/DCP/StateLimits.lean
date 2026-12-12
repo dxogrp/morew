@@ -127,6 +127,30 @@ run_elab do
 
 end
 
+-- A missing guard should leave a budget for later obligations. A new
+-- intersection can supply that guard, and resetting the domain must drop it.
+open Qq in
+run_elab do
+  let session ← AnalysisSession.create (some { maxSearchSteps := 128 })
+  let base := q(Set.univ : Set (Fin 32 → ℝ))
+  let mut domain := base
+  for i in [:31] do
+    let k : Q(Fin 32) := toExpr (Fin.ofNat 32 (i + 1))
+    domain ← session.intersectDomain domain q(Set.ofPred (fun x : Fin 32 → ℝ => 1 ≤ x $k))
+  let query (domain : Expr) := do
+    let goal ← mkAppM ``Set.MapsTo #[q(fun x : Fin 32 → ℝ => x 0), domain, q(Set.Ioi (0 : ℝ))]
+    Evidence.Search.prove goal {
+      domainFacts? := ← session.domainFacts? domain
+      facts := #[], charge := Check.charge session .evidence, remaining? := some session.remaining
+      extra := fun _ => pure none, rules := fun _ _ _ => pure none, ranges := none, checkedRanges := none }
+  let .error .unavailable ← query domain | throwError "expected a missing coordinate guard"
+  domain ← session.intersectDomain domain q(Set.ofPred (fun x : Fin 32 → ℝ => 1 ≤ x 0))
+  let .ok proof ← query domain | throwError "missed a newly admitted lower bound"
+  MorewTest.checkCompleteWithKernel proof "incomplete lower bound proof"
+  let reset ← session.intersectDomain base q(Set.ofPred (fun x : Fin 32 → ℝ => 0 ≤ x 0))
+  let .error .unavailable ← query reset | throwError "retained a guard from a different domain"
+  unless (← Check.denialMarker session) == 0 do throwError "guard lookup exhausted the shared budget"
+
 section
 open Morew Morew.DCP
 

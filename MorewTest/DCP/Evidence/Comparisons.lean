@@ -48,6 +48,8 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 
 -- Specialize finite facts at coordinates mentioned by a relevant comparison.
 run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (x y : Fin 2 → ℝ) (t : ℝ)
+    (_ : ∀ i j, 1 ≤ x i + y j) (_ : x 0 + y 1 ≤ t) => 0 < t))
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (t : ℝ)
     (_ : ∀ i, 1 ≤ x i) (_ : x 0 ≤ t) => 0 < t))
   checkEvidence (← `(fun (x : Fin 2 → ℝ) (t : ℝ) (s : Finset (Fin 2))

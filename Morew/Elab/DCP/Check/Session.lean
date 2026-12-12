@@ -49,20 +49,12 @@ private meta def SearchSteps.charge (steps : SearchSteps) (count : Nat) : Search
   | .evidence => { steps with evidence := steps.evidence + count }
   | .constraint => { steps with constraint := steps.constraint + count }
 
--- Positions in the current left-associated intersection. Store predicates, never
--- proofs that could refer to a point or membership hypothesis in another scope.
-private meta structure GuardIndex where
-  domain : Expr
-  depth : Nat
-  positions : ExprMap Nat
-
 private meta structure Session where
   steps : SearchSteps := {}
   denials : Nat := 0
   deferredConstants : Nat := 0
   active : Array (Expr × Curvature) := #[]
-  pointwiseTheorems? : Option SimpTheorems := none
-  guards? : Option GuardIndex := none
+  guards? : Option Evidence.Search.DomainFacts := none
 
 initialize registerTraceClass `morew.dcp.search
 
@@ -92,78 +84,30 @@ meta def AnalysisSession.finiteInstances (session : AnalysisSession) (domain : E
   session.finiteInventory.finiteInstances domain
 
 /-- Read the fixed simp theorems for scalar coordinates of pointwise constraints. -/
-meta def AnalysisSession.pointwiseTheorems (session : AnalysisSession) : MetaM SimpTheorems := do
-  if let some theorems := (← session.state.get).pointwiseTheorems? then return theorems
-  let mut theorems : SimpTheorems := {}
-  for name in #[``Pi.zero_apply, ``Pi.one_apply, ``Pi.ofNat_apply, ``Pi.natCast_apply, ``Pi.intCast_apply,
-      ``Pi.neg_apply, ``Pi.inv_apply, ``Pi.add_apply, ``Pi.sub_apply, ``Pi.mul_apply, ``Pi.div_apply,
-      ``Pi.pow_apply, ``Pi.smul_apply, ``Pi.smul_apply'] do
-    theorems ← theorems.addConst name
-  session.state.modify fun state => { state with pointwiseTheorems? := some theorems }
-  return theorems
+meta def AnalysisSession.pointwiseTheorems (_session : AnalysisSession) : MetaM SimpTheorems :=
+  Evidence.Comparison.coordinateTheorems
 
--- Only canonical scalar inequalities gain an additional key. Keep all other
--- predicates opaque and retain the original predicate for direct lookup.
-private meta def scalarGuardKey? (predicate : Expr) : MetaM (Option Expr) := do
-  let .lam _ input body _ := predicate | return none
-  unless #[``LT.lt, ``LE.le, ``GT.gt, ``GE.ge].any body.isAppOf do return none
-  withLocalDeclD `point input fun point => do
-    let some goal ← Evidence.Comparison.realComparison? (body.instantiate1 point) | return none
-    let args := goal.getAppArgs
-    let left ← Evidence.Comparison.reduceLinearCoordinates args[2]! (pure true : MetaM Bool)
-    let right ← Evidence.Comparison.reduceLinearCoordinates args[3]! (pure true : MetaM Bool)
-    let key := Evidence.Comparison.comparisonTermKey (mkApp2 goal.appFn!.appFn! left right)
-    return some (← mkLambdaFVars #[point] key)
+/-- Use only the index belonging to the current evaluation domain. -/
+meta def AnalysisSession.domainFacts? (session : AnalysisSession) (domain : Expr) :
+    MetaM (Option Evidence.Search.DomainFacts) := do
+  return (← session.state.get).guards?.filter (·.domain == domain)
 
-/-- Record each admitted guard at its intersection depth. A change of domain
-starts a new index. Manual domains without a predicate still count as a step. -/
+/-- Index each independently admitted guard, resetting on a change of domain. -/
 meta def AnalysisSession.intersectDomain (session : AnalysisSession) (left right : Expr) :
     MetaM Expr := do
   let domain ← session.finiteInventory.intersect left right
   if domain.hasMVar then return domain
-  let key? ← if right.isAppOfArity ``Set.ofPred 2 then scalarGuardKey? right.appArg! else pure none
-  session.state.modify fun state =>
-    let (depth, positions) := match state.guards? with
-      | some index => if index.domain == left then (index.depth, index.positions) else (0, {})
-      | none => (0, {})
-    let positions := if right.isAppOfArity ``Set.ofPred 2 then
-        positions.insert right.appArg! depth
-      else positions
-    let positions := if let some key := key? then positions.insert key depth else positions
-    { state with guards? := some ⟨domain, depth + 1, positions⟩ }
+  let guards := (← session.domainFacts? left).getD
+    { domain := left, hasBase := !left.isAppOf ``Set.univ }
+  let guards ← guards.admit domain right
+  session.state.modify fun state => { state with guards? := some guards }
   return domain
 
-/-- Project an exact guard from membership in this domain. The fallback handles
-aliases, strictness changes, quantified premises and connected comparisons. -/
+/-- Project an exact guard from membership in this domain. -/
 meta def AnalysisSession.guardProjection? (session : AnalysisSession)
     (domain source target : Expr) : MetaM (Option Expr) := do
-  let some guards := (← session.state.get).guards? | return none
-  unless guards.domain == domain && !guards.positions.isEmpty do return none
-  let interval := #[``Set.Ioi, ``Set.Iio, ``Set.Ici, ``Set.Iic].any target.isAppOf
-  unless interval || target.isAppOf ``Set.ofPred || target.isAppOf ``setOf do return none
-  -- Set.MapsTo and Set.inter use Set.Mem even under a local Membership instance.
-  withLocalDeclD `point domain.getAppArgs[0]! fun point => do
-    let value := (mkApp source point).headBeta
-    let goal ← if interval then do
-        -- Interval membership projects order from a preorder. Validate that this
-        -- is the same operation as in a real comparison written by the user.
-        let goal ← Evidence.Search.reduceMembership (← mkAppM ``Set.Mem #[target, value])
-        pure ((← Evidence.Comparison.realComparison? goal).getD goal)
-      else
-        -- Leave arbitrary predicates opaque beyond the outer beta reduction.
-        pure (mkApp target.appArg! value).headBeta
-    let predicate ← mkLambdaFVars #[point] goal
-    let position? ← match guards.positions[predicate]? with
-      | some position => pure (some position)
-      | none => do
-        let some key ← scalarGuardKey? predicate | pure none
-        pure guards.positions[key]?
-    let some position := position? | return none
-    withLocalDeclD `h (← mkAppM ``Set.Mem #[domain, point]) fun h => do
-      let mut proof := h
-      for _ in [:guards.depth - position - 1] do
-        proof := mkProj ``And 0 proof
-      return some (← mkLambdaFVars #[point, h] (mkProj ``And 1 proof))
+  let some guards ← session.domainFacts? domain | return none
+  guards.projection? source target
 
 /-- The remaining shared search steps for this analysis. -/
 meta def AnalysisSession.remaining (session : AnalysisSession) : MetaM Nat :=
