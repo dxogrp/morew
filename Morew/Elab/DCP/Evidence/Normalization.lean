@@ -80,33 +80,6 @@ def comparisonTermKey (term : Expr) : Expr :=
   term.replace fun index =>
     if index.isAppOfArity ``Fin.mk 3 then some index.appFn! else none
 
-/-- Normalize fixed coordinates and finite indices in comparison endpoints,
-including within arithmetic operands. -/
-def reduceLinearCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
-    (expression : Expr) (charge : m Bool) : m Expr := do
-  let expression ← reduceCoordinates expression charge
-  let hasVector := (expression.find? (·.isConstOf ``Matrix.vecCons)).isSome
-  let env ← (getEnv : MetaM Environment)
-  unless hasVector || (expression.find? fun term => (finiteResultType? env term).isSome).isSome do
-    return expression
-  let (result, _) ← transformWithCache expression {} (skipInstances := true) (pre := fun term => do
-    let finiteType? := finiteResultType? env term
-    if hasVector || finiteType?.isSome then
-      unless ← charge do return .done term
-    if let some type := finiteType? then
-      if type.isAppOfArity ``Fin 1 then return ← reduceFiniteIndex term
-      let actualType ← withReducible (whnf (← inferType term))
-      if actualType.isAppOfArity ``Fin 1 then return ← reduceFiniteIndex term
-    if term.isAppOf ``Matrix.vecCons then
-      let args := term.getAppArgs
-      if args.size ≥ 5 then
-        let coordinate := mkAppN term.getAppFn (args.extract 0 5)
-        let reduced ← reduceCoordinates coordinate charge
-        if reduced != coordinate then
-          return .visit (← Expr.reduceStructure (mkAppN reduced (args.extract 5 args.size)))
-    return .continue)
-  return result
-
 /-- Inspect the head and operands of a comparison or elementary arithmetic
 application without entering its types or instances. -/
 def arithmeticApplication? (term : Expr) : Option (Name × Array Expr) := do
@@ -130,11 +103,6 @@ def isNumeralCast (term : Expr) : Bool :=
       head.isConstOf ``NatCast.natCast || head.isConstOf ``IntCast.intCast ||
       head.isConstOf ``RatCast.ratCast) &&
       !(value.hasFVar || value.hasMVar || value.hasLooseBVars)
-
-private def scalarOperands? (term : Expr) : Option (Array Expr) := do
-  let (head, operands) ← arithmeticApplication? term
-  guard (head != ``Eq && head != ``LE.le && head != ``LT.lt)
-  return operands
 
 -- Real scalar multiplication is definitionally ordinary multiplication.
 -- Compare the typed expressions before using the same view in relevance search.
@@ -164,6 +132,8 @@ def coordinateTheorems : MetaM SimpTheorems := do
   for name in #[``Pi.zero_apply, ``Pi.one_apply, ``Pi.ofNat_apply, ``Pi.natCast_apply, ``Pi.intCast_apply,
       ``Pi.neg_apply, ``Pi.inv_apply, ``Pi.add_apply, ``Pi.sub_apply, ``Pi.mul_apply, ``Pi.div_apply,
       ``Pi.pow_apply, ``Pi.smul_apply, ``Pi.smul_apply', ``Function.comp_apply, ``id_eq,
+      ``Prod.fst_add, ``Prod.snd_add, ``Prod.fst_sub, ``Prod.snd_sub, ``Prod.fst_neg, ``Prod.snd_neg,
+      ``Prod.fst_mul, ``Prod.snd_mul, ``Prod.fst_div, ``Prod.snd_div, ``Prod.smul_fst, ``Prod.smul_snd,
       ``Matrix.transpose_apply, ``Matrix.diag_apply, ``Matrix.zero_apply, ``Matrix.add_apply,
       ``Matrix.sub_apply, ``Matrix.neg_apply, ``Matrix.smul_apply] do
     rules ← rules.addConst name
@@ -191,49 +161,76 @@ private def isCoordinate (term : Expr) : Bool := Id.run do
   | ``Zero.zero | ``One.one => return n > 2
   | _ => return false
 
--- Only expose aliases that lead to arithmetic, scalar leaves, or vector lookups.
--- Native operations and class projections retain their original applications.
-private def exposeOperandAlias [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
-    (env : Environment) (original : Expr) (charge : m Bool) : m Expr := do
-  let mut term := original
-  repeat
-    if isCoordinate term then
-      unless ← charge do return original
-      let scalar ← exposeCoordinate term
-      if scalar == term then return term
-      term ← reduceLinearCoordinates scalar charge
-      continue
-    if (scalarOperands? term).isSome || term.getAppFn.isFVar || term.getAppFn.isProj ||
-        term.isAppOfArity ``OfNat.ofNat 3 || isNumeralCast term ||
-        term.isAppOf ``Matrix.vecCons || term.isAppOf ``Matrix.vecEmpty ||
-        (matrixOfLookup? term).isSome then
-      return term
-    let some name := term.getAppFn.constName? | return original
-    unless getReducibilityStatusCore env name == .reducible do return original
-    if (← (getProjectionFnInfo? name : MetaM _)).isSome then return original
-    unless ← charge do return original
-    (Core.checkSystem "DCP comparison alias unfolding" : MetaM Unit)
-    let some expanded ← (do delta? term : MetaM (Option Expr)) | return original
-    if expanded == term then return original
-    term ← reduceLinearCoordinates expanded charge
-
-/-- Normalize a scalar comparison operand definitionally, using the caller's
-budget for coordinate reduction and alias unfolding. Rebuild only arithmetic
-operands so the original types and operation instances are retained. -/
-partial def normalizeComparisonOperand [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
-    (operand : Expr) (charge : m Bool) : m Expr := do
+-- Keep named operations opaque, but normalize the coordinates in their
+-- arguments. A single traversal also covers the base of product projections.
+private def normalizeCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
+    (expression : Expr) (charge : m Bool) (operands : Bool) : m Expr := do
   let env ← (getEnv : MetaM Environment)
-  let rec visit (operand : Expr) : m Expr := controlAt MetaM fun run => Meta.withIncRecDepth do
-    Core.checkSystem "DCP comparison operand normalization"
-    run do
-      let operand ← exposeOperandAlias env (← Expr.reduceStructure operand (preserveLets := true)) charge
-      let some operands := scalarOperands? operand | return operand
-      let normalized ← operands.mapM visit
-      let operand := if normalized == operands then operand else
-        let args := operand.getAppArgs
-        mkAppN operand.getAppFn (args.extract 0 (args.size - operands.size) ++ normalized)
-      realScalarProduct operand
-  visit (← reduceLinearCoordinates operand charge)
+  let pre (term : Expr) : m TransformStep := do
+    if term.isMData then return .visit term.consumeMData
+    if operands then
+      if let .letE _ _ value body false := term then
+        unless ← charge do return .done term
+        return .visit (body.instantiate1 value)
+    if term.isAppOf ``Matrix.vecCons && term.getAppNumArgs ≥ 5 then
+      unless ← charge do return .done term
+      if let some entry ← Expr.literalVectorCoordinate? term then return .visit entry
+    if let some lookup := matrixOfLookup? term then
+      unless ← charge do return .done term
+      if ← (withoutModifyingState (isDefEq lookup term) : MetaM Bool) then return .visit lookup
+    if let some type := finiteResultType? env term then
+      unless ← charge do return .done term
+      if type.isAppOfArity ``Fin 1 then return ← reduceFiniteIndex term
+      let actualType ← withReducible (whnf (← inferType term))
+      if actualType.isAppOfArity ``Fin 1 then return ← reduceFiniteIndex term
+    if !operands then return .continue
+    if isCoordinate term then
+      unless ← charge do return .done term
+      let scalar ← exposeCoordinate term
+      if scalar != term then return .visit scalar
+      return .continue
+    let some name := term.getAppFn.constName? | return .continue
+    unless getReducibilityStatusCore env name == .reducible do return .continue
+    if name == ``Matrix.vecCons || name == ``Matrix.vecEmpty || isNumeralCast term ||
+        (← (getProjectionFnInfo? name : MetaM _)).isSome || (← isType term) then
+      return .continue
+    unless ← charge do return .done term
+    if let some expanded ← (do delta? term : MetaM (Option Expr)) then
+      if expanded != term then return .visit expanded
+    return .continue
+  let post (term : Expr) : m TransformStep := do
+    if let .proj ``Prod i base := term then
+      if operands && (arithmeticApplication? base).isSome then
+        unless ← charge do return .done term
+        let projection ← mkAppM (if i == 0 then ``Prod.fst else ``Prod.snd) #[base]
+        let scalar ← exposeCoordinate projection
+        if scalar != projection && scalar != term then return .visit scalar
+    if term.isApp || term.isProj || term.isFVar then
+      -- A range callback can change transparency. Leave named problems intact
+      -- so that the comparison graph can use the caller's reduction settings.
+      let reduced ← Expr.reduceStructure term (preserveLets := true) (unfoldProblems := false)
+      if reduced != term then return .visit reduced
+    if operands then return .done (← realScalarProduct term)
+    return .done term
+  let (result, _) ← transformWithCache expression {} (skipInstances := true)
+    (skipConstInApp := true) (pre := pre) (post := post)
+  return result
+
+/-- Normalize fixed coordinates and finite indices in comparison endpoints,
+including within arithmetic operands. -/
+def reduceLinearCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
+    (expression : Expr) (charge : m Bool) : m Expr := do
+  let expression ← reduceCoordinates expression charge
+  let env ← (getEnv : MetaM Environment)
+  if (expression.find? fun term => term.isConstOf ``Matrix.vecCons ||
+      (finiteResultType? env term).isSome).isNone then return expression
+  normalizeCoordinates expression charge false
+
+/-- Normalize a comparison operand definitionally, preserving instances and
+charging the caller for coordinate reductions and alias unfolding. -/
+def normalizeComparisonOperand [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
+    (operand : Expr) (charge : m Bool) : m Expr :=
+  normalizeCoordinates operand charge true
 
 /-- Normalize both operands of a comparison recognized by `realComparison?`. -/
 def normalizeComparisonOperands [Monad m] [MonadLiftT MetaM m] [MonadControlT MetaM m]
