@@ -622,10 +622,14 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
       if let some proof ← concreteCoordinates then return some proof
   if reduced.isAppOfArity ``Eq 3 then
     let args := reduced.getAppArgs
-    if ← isDefEq args[1]! args[2]! then return some (← mkEqRefl args[1]!)
-    -- Block symmetry requires the off-diagonal blocks to be transposes of each other.
+    -- For repeated off-diagonal blocks the transpose equality is symmetry
+    -- of the block itself. Use its guards and structural rules.
     if args[1]!.isAppOf ``Matrix.transpose then
-      if let some proof ← matrixRule goal ``Matrix.transpose_one depth then return some proof
+      let block := args[1]!.appArg!
+      if ← withReducible (isDefEq block args[2]!) then
+        let symmetric ← mkAppM ``Matrix.IsSymm #[block]
+        if let some proof ← proveCore symmetric (depth + 1) then return some proof
+    if ← isDefEq args[1]! args[2]! then return some (← mkEqRefl args[1]!)
   -- Keep native operation instances intact when choosing elementary sign rules.
   let structural ← Expr.reduceStructure goal
   if let some (sign, value) ← signView? structural then

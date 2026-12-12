@@ -28,6 +28,10 @@ run_elab do
     Fn.lambdaMin (-(L + L.transpose)))) .concave 1
   assertDCP (← `(fun A : SymmMatrix 2 =>
     Fn.lambdaMax (Matrix.fromBlocksFin A.toMatrix 1 1 A.toMatrix))) .convex
+  assertDCP (← `(fun A : SymmMatrix 2 =>
+    Fn.lambdaMax (Matrix.fromBlocksFin 1 A.toMatrix A.toMatrix 1))) .convex
+  assertRejected (← `(fun A : Matrix (Fin 2) (Fin 2) ℝ =>
+    Fn.lambdaMax (Matrix.fromBlocksFin 1 A A 1))) .convex
   assertRejected (← `(fun A : SymmMatrix 2 =>
     Fn.lambdaMax (Matrix.fromBlocksFin A.toMatrix 1 0 A.toMatrix))) .convex
   assertRejected (← `(fun A : SymmMatrix 0 => Fn.lambdaMax A.toMatrix)) .convex
