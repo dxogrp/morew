@@ -105,6 +105,11 @@ where
         (cacheReductions := true)
       let mut pending : Array DeferredAtom := candidates.map fun entry => { entry }
       let mut retryNative := true
+      -- A complete match fixes the parameter regime for this application.
+      -- Competing rules can require false premises, even when composition
+      -- fails on a different expression inside a matched argument.
+      let mut matchedAtom := false
+      let mut matchFailure? : Option Expr.Error := none
       for allowConstantInputs in phases do
         if pending.isEmpty && !retryNative then break
         let phaseCtx := ctx.withConstantInputs allowConstantInputs
@@ -119,23 +124,29 @@ where
                 continue
           let matched ← if let some matched := matched? then pure (.ok matched)
             else do
-              retainEvidenceFailure failure? <| retainEvidenceFailure phaseFailure? <|
+              retainEvidenceFailure matchFailure? <| retainEvidenceFailure failure? <|
+                retainEvidenceFailure phaseFailure? <|
                 tick ctx body .atom
               matchAtom ctx point body (.declaration entry.declaration)
-          let marker ← ctx.constantMarker
-          let candidate ← match matched with
-            | .error error => pure (.error
-                (if requiresConstantInputs then markConstantInputPremise error else error))
-            | .ok matched => attempt ctx body do
+          match matched with
+          | .error error =>
+            unless matchedAtom do
+              let error := if requiresConstantInputs then markConstantInputPremise error else error
+              matchFailure? := some (preferEvidenceFailure (matchFailure?.getD error) error)
+          | .ok matched =>
+            matchedAtom := true
+            matchFailure? := none
+            let marker ← ctx.constantMarker
+            let candidate ← attempt ctx body do
               setEnv matched.environment
               compose (phaseCtx.withSkipCompoundAffine false)
                 point body required depth matched.application
-          match candidate with
-          | .ok result => return result
-          | .error error =>
-            phaseFailure? := some (preferEvidenceFailure (phaseFailure?.getD error) error)
-            if !allowConstantInputs && (← ctx.constantMarker) != marker then
-              deferred := deferred.push { entry, matched? := matched.toOption }
+            match candidate with
+            | .ok result => return result
+            | .error error =>
+              phaseFailure? := some (preferEvidenceFailure (phaseFailure?.getD error) error)
+              if !allowConstantInputs && (← ctx.constantMarker) != marker then
+                deferred := deferred.push { entry, matched? := some matched }
         if retryNative then
           let marker ← ctx.constantMarker
           match ← attempt ctx body (arithmetic phaseCtx point body required depth) with
@@ -147,6 +158,8 @@ where
         pending := deferred
         if let some error := phaseFailure? then
           failure? := some (preferEvidenceFailure error (failure?.getD error))
+      if let some error := matchFailure? then
+        failure? := some (preferEvidenceFailure error (failure?.getD error))
       let expanded ← retainEvidenceFailure failure? (expand none)
       if let some result := expanded then return result
       -- Nested helpers in native affine operations become available only after ordinary DCP rules.
