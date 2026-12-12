@@ -204,6 +204,10 @@ private def diagonalLogForm := max_dcp_form_for%
     ⟨fun P => Real.log (Real.sqrt (P.toMatrix.diag (Fin.last 3))),
       fun P => 0 ≤ P.toMatrix 3 3 ∧ 1 ≤ Real.sqrt (P.toMatrix.transpose 3 3)⟩)
 
+private def shiftedDiagonalLogForm := max_dcp_form_for%
+  (show Problem (SymmMatrix 3) (OrderDual ℝ) from
+    ⟨fun P => Real.log ((P.toMatrix + 1).diag 0), fun P => 1 ≤ P.toMatrix 0 0 + 1⟩)
+
 private opaque price : ℝ := 2
 
 private opaque rates : Fin 3 → ℝ := fun _ => 2

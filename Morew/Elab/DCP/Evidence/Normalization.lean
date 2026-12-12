@@ -143,6 +143,15 @@ def coordinateTheorems : MetaM SimpTheorems := do
 
 /-- Expose scalar coordinates only when the operation instances agree. -/
 def exposeCoordinate (term : Expr) : MetaM Expr := do
+  -- The identity uses a decidable equality of indices. Only reduce entries
+  -- whose value computes definitionally with the actual matrix instance.
+  if term.isAppOfArity ``OfNat.ofNat 5 && !term.hasMVar then
+    let args := term.getAppArgs
+    if args[0]!.isAppOf ``Matrix && args[1]!.rawNatLit? == some 1 then
+      return ← withTransparency .default <| withoutModifyingState do
+        let value : Q(ℝ) := if ← isDefEq args[3]! args[4]! then q(1) else q(0)
+        if ← isDefEq term value then return value
+        return term
   let context ← Simp.mkContext (config := { zeta := false })
     (simpTheorems := #[← coordinateTheorems])
   let (scalar, _) ← dsimp term context
