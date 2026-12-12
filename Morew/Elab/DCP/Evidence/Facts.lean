@@ -57,14 +57,38 @@ private def exposeMembership? (proof type : Expr) : MetaM (Option Expr) := do
   if reduced != type then return some (← mkAppOptM ``id #[some reduced, some proof])
   return none
 
-/-- Collect supplied and local proofs without repeating exact proposition types. -/
-def availableFacts : SearchM (Array Expr × ExprMap Expr) := do
+/-- Record both possible directions of an inequality, excluding literal
+endpoints that would connect otherwise unrelated bounds. -/
+def indexBound (bounds : BoundIndex α) (order : OrderGoal) (entry : α)
+    (key : Expr → Expr := comparisonTermKey) : BoundIndex α := Id.run do
+  let mut bounds := bounds
+  for lower in #[true, false] do
+    let endpoint := order.endpoint (!lower)
+    if endpoint.isAppOfArity ``OfNat.ofNat 3 || isNumeralCast endpoint then continue
+    let k := (lower, key endpoint)
+    bounds := bounds.insert k ((bounds[k]?.getD #[]).push entry)
+  return bounds
+
+private def addLocalBound (bounds : BoundIndex Expr) (type proof : Expr) :
+    MetaM (BoundIndex Expr) := do
+  if type.hasMVar || !#[``LT.lt, ``LE.le, ``GT.gt, ``GE.ge].any type.isAppOf then return bounds
+  let some comparison ← realComparison? type | return bounds
+  let some order := OrderGoal.ofComparison? comparison | return bounds
+  let proof := if type == comparison then proof else mkApp2 (mkConst ``id [.zero]) comparison proof
+  return indexBound bounds order proof
+
+/-- Index local bounds in the same pass that collects exact proofs. The
+index lives only in this obligation's scope. -/
+def collectAvailableFacts (withBounds : Bool) :
+    SearchM (Array Expr × ExprMap Expr × BoundIndex Expr) := do
+  let mut bounds := {}
   let mut facts := #[]
   let mut byType : ExprMap Expr := {}
   for proof in (← read).facts do
     let type ← inferType proof
     unless byType.contains type do
       byType := byType.insert type proof
+      if withBounds then bounds ← addLocalBound bounds type proof
       facts := facts.push proof
   for declaration in ← getLCtx do
     if declaration.isImplementationDetail || byType.contains declaration.type then continue
@@ -76,10 +100,16 @@ def availableFacts : SearchM (Array Expr × ExprMap Expr) := do
     let type ← inferType proof
     if !byType.contains type && (← Morew.Elab.Evidence.complete proof) then
       byType := byType.insert type proof
+      if withBounds then bounds ← addLocalBound bounds type proof
       -- Keep the whole membership available to range certificates. Its projections
       -- are selected by the domain index before matching and arithmetic.
       unless (← read).membership? == some proof do
         facts := facts.push proof
+  return (facts, byType, bounds)
+
+/-- Collect supplied and local proofs without repeating exact proposition types. -/
+def availableFacts : SearchM (Array Expr × ExprMap Expr) := do
+  let (facts, byType, _) ← collectAvailableFacts false
   return (facts, byType)
 
 /-- Reveal the head of a premise alias without unfolding the operands of comparisons. -/

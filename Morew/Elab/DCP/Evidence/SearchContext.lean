@@ -140,6 +140,10 @@ structure DomainGuard where
   comparison? : Option Expr := none
   deriving Inhabited
 
+/-- Bounds by direction and endpoint. Local entries are proofs, while
+admitted guards store positions relative to a particular domain. -/
+abbrev BoundIndex (α : Type) := Std.HashMap (Bool × Expr) (Array α)
+
 /-- An index for one left-associated intersection. Positions describe projections,
 so no proof or local hypothesis has to survive a change of search scope. -/
 structure DomainFacts where
@@ -152,7 +156,7 @@ structure DomainFacts where
   /-- Raw and canonical predicates for exact lookup. -/
   positions : ExprMap Nat := {}
   /-- Single-sided bounds by direction and endpoint. -/
-  bounds : Std.HashMap (Bool × Expr) (Array Nat) := {}
+  bounds : BoundIndex Nat := {}
   /-- Ground comparisons by term. -/
   occurrences : ExprMap (Array Nat) := {}
   /-- Quantified guards by the head of a varying term. -/

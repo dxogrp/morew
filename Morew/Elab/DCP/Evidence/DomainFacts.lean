@@ -64,13 +64,8 @@ def admit (index : DomainFacts) (domain right : Expr) : MetaM DomainFacts := do
     if let some body := row.comparison? then
       let comparison := body.instantiate1 point
       positions := positions.insert (← mkLambdaFVars #[point] (comparisonTermKey comparison)) position
-      -- Both endpoints can have their own guards, as in 0 < t and t ≤ x i.
       if let some order := OrderGoal.ofComparison? comparison then
-        for lower in #[true, false] do
-          let endpoint := order.endpoint (!lower)
-          if endpoint.isAppOfArity ``OfNat.ofNat 3 || isNumeralCast endpoint then continue
-          let k := (lower, key point endpoint)
-          bounds := bounds.insert k ((bounds[k]?.getD #[]).push position)
+        bounds := indexBound bounds order position (key point)
     let mut occurrences := index.occurrences
     for term in row.terms do
       occurrences := occurrences.insert term ((occurrences[term]?.getD #[]).push position)
@@ -171,10 +166,39 @@ private def exactOrder? (index : DomainFacts) (point h : Expr) (byType : ExprMap
   let some position := index.positions[predicate]? | return none
   return some (index.fact point h position)
 
+-- Follow only inequalities pointing toward the requested bound. In particular,
+-- proving 0 < t from 1 ≤ t must not visit all the rows t ≤ x i. Each residual
+-- is tried once per direction, with the usual search and depth limits.
+private partial def followBounds (index : DomainFacts) (point h : Expr) (byType : ExprMap Expr)
+    (localBounds : BoundIndex Expr) (target : OrderGoal) (lower : Bool) (depth : Nat) :
+    SearchM (Option Expr) := do
+  let visited ← IO.mkRef ({} : ExprSet)
+  let rec visit (order : OrderGoal) (depth : Nat) : SearchM (Option Expr) := do
+    let k := comparisonTermKey order.expr
+    if (← visited.get).contains k then return none
+    visited.modify (·.insert k)
+    if let some proof ← index.exactOrder? point h byType order then return some proof
+    if !order.strict then
+      if let some proof ← index.exactOrder? point h byType { order with strict := true } then
+        return some (← mkAppM ``le_of_lt #[proof])
+    let endpoint := comparisonTermKey (order.endpoint !lower)
+    let localProofs := localBounds[(lower, endpoint)]?.getD #[]
+    let positions := index.bounds[(lower, endpoint.abstract #[point])]?.getD #[]
+    if localProofs.isEmpty && positions.isEmpty then return none
+    unless ← withinDepth depth do return none
+    let next := fun residual => visit residual (depth + 1)
+    if let some result ← tryThreshold order lower localProofs (some next) then return some result
+    for position in positions do
+      if (← get).exhausted then break
+      let proof := index.fact point h position
+      if let some result ← tryThreshold order lower #[proof] (some next) then return some result
+    return none
+  visit target depth
+
 /-- Try a bound on the requested endpoint first. Otherwise supply just the
 connected guard projections to the existing scoped and arithmetic rules. -/
-def forGoal (goal : Expr) (facts : Array Expr) (byType : ExprMap Expr) :
-    SearchM (Option Expr × Array Expr) := do
+def forGoal (goal : Expr) (facts : Array Expr) (byType : ExprMap Expr)
+    (localBounds : BoundIndex Expr) (depth : Nat) : SearchM (Option Expr × Array Expr) := do
   let some (index, point, h) ← current? | return (none, facts)
   let mut selected := facts
   if index.hasBase then
@@ -189,15 +213,10 @@ def forGoal (goal : Expr) (facts : Array Expr) (byType : ExprMap Expr) :
   let some comparison ← realComparison? shape | return (none, selected)
   let comparison ← normalizeComparisonOperands comparison spend
   if let some target := OrderGoal.ofComparison? comparison then
-    let lookup := index.exactOrder? point h byType
     for lower in #[true, false] do
       unless isClosedExpression (target.endpoint lower) do continue
-      let k := (lower, key point (target.endpoint !lower))
-      for position in index.bounds[k]?.getD #[] do
-        if (← get).exhausted then break
-        let proof := index.fact point h position
-        if let some result ← tryThreshold target lower #[proof] (some lookup) then
-          return (some result, selected)
+      if let some proof ← index.followBounds point h byType localBounds target lower depth then
+        return (some proof, selected)
   for position in ← index.connected point comparison do
     selected := selected.push (index.fact point h position)
   return (none, selected)

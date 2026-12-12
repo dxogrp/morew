@@ -107,14 +107,14 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
   withReader (fun context => { context with active := context.active.insert goal }) do
     if let some intrinsic := (← read).intrinsic? then
       return ← proveIntrinsicPremise goal depth intrinsic
-    let (facts, byType) ← availableFacts
+    let (facts, byType, localBounds) ← collectAvailableFacts (← read).domainFacts?.isSome
     if let some proof := byType[goal]? then return some proof
     if let some proof ← attempt goal do
         (← read).extra goal then
       return some proof
     if let some proof ← checkedMapsTo? goal facts then return some proof
     if let some proof ← checkedRangeSign? goal (pure (facts, byType)) then return some proof
-    let (result, facts) ← DomainFacts.forGoal goal facts byType
+    let (result, facts) ← DomainFacts.forGoal goal facts byType localBounds depth
     if let some proof := result then return some proof
     for fact in facts do
       if let some proof ← fromFact goal fact depth .reducible then return some proof

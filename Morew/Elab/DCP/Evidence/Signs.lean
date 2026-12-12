@@ -141,23 +141,16 @@ private def removeClosedScale (bound : OrderGoal) (proof endpoint : Expr) (lower
   let some positive ← proveNumeric (signGoal .positive factor) | return none
   return some (← bound.cancelPositiveFactor proof endpoint factor positive lower factorLeft)
 
--- An exact guard or local hypothesis can settle the residual comparison in
--- one step. Do not start a recursive search for another bound.
-private def thresholdProof? (residual : OrderGoal)
-    (lookup? : Option (OrderGoal → MetaM (Option Expr))) : SearchM (Option Expr) := do
-  if let some lookup := lookup? then
-    if let some proof ← lookup residual then return some proof
-    if !residual.strict then
-      if let some proof ← lookup { residual with strict := true } then
-        return some (← mkAppM ``le_of_lt #[proof])
-  if isClosedExpression residual.left && isClosedExpression residual.right then
-    return ← proveNumeric residual.expr
-  return none
-
-/-- Strengthen a bound using a closed comparison or a supplied exact threshold.
-Leave comparisons requiring several facts to the connected arithmetic search. -/
+/-- Strengthen a bound using a numeric threshold or a proof of the residual
+comparison supplied by the caller. -/
 def tryThreshold (target : OrderGoal) (lower : Bool) (proofs : Array Expr)
-    (lookup? : Option (OrderGoal → MetaM (Option Expr))) : SearchM (Option Expr) := do
+    (lookup? : Option (OrderGoal → SearchM (Option Expr))) : SearchM (Option Expr) := do
+  let solve (residual : OrderGoal) : SearchM (Option Expr) := do
+    if let some lookup := lookup? then
+      if let some proof ← lookup residual then return some proof
+    if isClosedExpression residual.left && isClosedExpression residual.right then
+      return ← proveNumeric residual.expr
+    return none
   let goal := target.expr
   let shared := !lower
   let endpoint := target.endpoint shared
@@ -184,7 +177,7 @@ def tryThreshold (target : OrderGoal) (lower : Bool) (proofs : Array Expr)
         let residual := { target.replace shared (bound.endpoint lower)
           with strict := target.strict && !bound.strict }
         if residual.strict && residual.left == residual.right then return none
-        let some premise ← thresholdProof? residual lookup? | return none
+        let some premise ← solve residual | return none
         if lower then
           residual.transProof bound premise proof target.strict
         else bound.transProof residual proof premise target.strict then
