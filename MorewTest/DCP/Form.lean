@@ -181,13 +181,15 @@ open Qq in
 run_elab do
   let source ← Affine.elaborate (← `(show Problem (Fin 16 → ℝ) (OrderDual ℝ) from
     ⟨fun x => ∑ i, Real.log (x i), fun _ => True⟩))
-  withLocalDeclD `δ q(ℝ) fun (δ : Q(ℝ)) =>
-    withLocalDeclD `hδ q($δ > 0) fun _ => do
-      let rows ← (Array.range 16).mapM fun i => do
-        let k : Q(Fin 16) := toExpr (Fin.ofNat 16 i)
-        pure q(fun x : Fin 16 → ℝ => $δ ≤ x $k)
+  withLocalDeclD `δ q(ℝ) fun (δ : Q(ℝ)) => do
+    let rows ← (Array.range 16).mapM fun i => do
+      let k : Q(Fin 16) := toExpr (Fin.ofNat 16 i)
+      pure q(fun x : Fin 16 → ℝ => $δ ≤ x $k)
+    let verify (rows : Array Expr) : MetaM Unit := do
       discard <| requireForm (← presentationFor source .maximize (some rows))
         (config? := some { maxSearchSteps := 1024 })
+    withLocalDeclD `hδ q($δ ≥ 1) fun _ => verify rows
+    verify (rows.push q(fun _ : Fin 16 → ℝ => 1 ≤ $δ))
 
 private abbrev entry (x : Fin 4 → ℝ × ℝ) (i : Fin 4) := x i
 
@@ -475,6 +477,8 @@ run_elab do
       ← `(show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun _ => True⟩),
       ← `(show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun _ => 1 ≤ (0 : ℝ)⟩),
       ← `(show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => 0 ≤ x⟩),
+      ← `(show Problem (ℝ × ℝ) (OrderDual ℝ) from
+        ⟨fun p => Real.log p.1, fun p => p.1 ≤ p.2 ∧ p.2 ≤ p.1 ∧ 0 ≤ p.2⟩),
       ← `(show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => 0 ≤ Real.log x⟩),
       ← `(show Problem ℝ (OrderDual ℝ) from ⟨Real.sqrt, fun x => 0 ≤ Real.sqrt x⟩),
       ← `(show Problem ℝ (OrderDual ℝ) from ⟨fun _ => 0, fun x => x ≠ 0⟩)] do
