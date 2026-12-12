@@ -6,7 +6,7 @@ module
 
 public import Morew.DCP.Atoms.Risk
 public import Morew.Elab.DCP.Evidence.Rules
-public meta import Morew.Elab.DCP.Evidence.ComparisonGraph
+public meta import Morew.Elab.DCP.Evidence.ComparisonIndex
 
 /-! Select sign obligations and prove numerical bounds, including literal coordinates. -/
 
