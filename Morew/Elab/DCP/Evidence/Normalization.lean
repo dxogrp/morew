@@ -94,15 +94,16 @@ def arithmeticApplication? (term : Expr) : Option (Name × Array Expr) := do
   let count := if head == ``Neg.neg then 1 else 2
   return (head, args.extract (arity - count) arity)
 
-/-- Recognize scalar casts with a closed argument. -/
-def isNumeralCast (term : Expr) : Bool :=
-  if term.getAppNumArgs != 3 then false else
-    let head := term.getAppFn
-    let value := term.appArg!
+private def isScalarCast (term : Expr) : Bool :=
+  let head := term.getAppFn
+  term.getAppNumArgs == 3 &&
     (head.isConstOf ``Nat.cast || head.isConstOf ``Int.cast || head.isConstOf ``Rat.cast ||
-      head.isConstOf ``NatCast.natCast || head.isConstOf ``IntCast.intCast ||
-      head.isConstOf ``RatCast.ratCast) &&
-      !(value.hasFVar || value.hasMVar || value.hasLooseBVars)
+     head.isConstOf ``NatCast.natCast || head.isConstOf ``IntCast.intCast ||
+     head.isConstOf ``RatCast.ratCast)
+
+/-- Closed scalar casts can be offered to numerical normalization. -/
+def isNumeralCast (term : Expr) : Bool :=
+  isScalarCast term && !(term.appArg!.hasFVar || term.appArg!.hasMVar || term.appArg!.hasLooseBVars)
 
 -- Real scalar multiplication is definitionally ordinary multiplication.
 -- Compare the typed expressions before using the same view in relevance search.
@@ -200,7 +201,7 @@ private def normalizeCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT M
       return .continue
     let some name := term.getAppFn.constName? | return .continue
     unless getReducibilityStatusCore env name == .reducible do return .continue
-    if name == ``Matrix.vecCons || name == ``Matrix.vecEmpty || isNumeralCast term ||
+    if name == ``Matrix.vecCons || name == ``Matrix.vecEmpty || isScalarCast term ||
         (← (getProjectionFnInfo? name : MetaM _)).isSome || (← isType term) then
       return .continue
     unless ← charge do return .done term

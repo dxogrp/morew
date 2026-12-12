@@ -23,11 +23,12 @@ def comparisonEndpoints (comparison : Expr) : Array Expr :=
 -- A named constant or a fixed application can connect two comparisons.
 -- Numerals and casts of numerals must not connect unrelated bounds.
 private partial def hasClosedAnchor (term : Expr) : Bool :=
-  if let some (_, operands) := arithmeticApplication? term then
+  if isNumeralCast term then
+    hasClosedAnchor term.appArg!
+  else if let some (_, operands) := arithmeticApplication? term then
     operands.any hasClosedAnchor
   else
-    term.isConst || term.isProj ||
-      (term.isApp && !term.isAppOfArity ``OfNat.ofNat 3 && !isNumeralCast term)
+    term.isConst || term.isProj || (term.isApp && !term.isAppOfArity ``OfNat.ofNat 3)
 
 /-- A comparison can supply a typed match through a local value or a
 named closed term, including an application at a fixed index. -/
@@ -142,7 +143,7 @@ def indexBound (bounds : BoundIndex α) (order : OrderGoal) (entry : α)
   let mut bounds := bounds
   for lower in #[true, false] do
     let endpoint := order.endpoint (!lower)
-    if endpoint.isAppOfArity ``OfNat.ofNat 3 || isNumeralCast endpoint then continue
+    unless hasComparisonAnchor endpoint do continue
     let k := (lower, key endpoint)
     bounds := bounds.insert k ((bounds[k]?.getD #[]).push entry)
   return bounds
