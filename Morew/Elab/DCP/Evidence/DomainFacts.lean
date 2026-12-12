@@ -41,7 +41,7 @@ private partial def collect (point type : Expr) (parameters : Array Expr := #[])
   let comparison ← normalizeComparisonOperands comparison (pure true : MetaM Bool)
   let mut terms := #[]
   let mut families := #[]
-  for term in ← comparisonTerms comparison (opaqueNonlinear := true) do
+  for term in ← connectedTerms comparison do
     if parameters.any (fun i => term.containsFVar i.fvarId!) then
       let head := familyHead term
       unless parameters.any (fun i => head.containsFVar i.fvarId!) do
@@ -125,7 +125,7 @@ private def fact (index : DomainFacts) (point h : Expr) (position : Nat) : Expr 
 private def connected (index : DomainFacts) (point comparison : Expr)
     (graph : ComparisonGraph := {}) :
     MetaM (Array Nat) := do
-  let mut pending := (← comparisonTerms comparison (opaqueNonlinear := true)).map (key point)
+  let mut pending := (← connectedTerms comparison).map (key point)
   let mut visited : Std.HashSet Nat := {}
   let mut seen : ExprSet := {}
   let mut selected := #[]

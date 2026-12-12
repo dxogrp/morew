@@ -205,7 +205,11 @@ private def diagonalLogForm := max_dcp_form_for%
 private opaque price : ℝ := 2
 
 private def closedPriceForm := dcp_form_for%
-  (show Problem ℝ ℝ from ⟨fun x => x ^ 2 / price, fun _ => 1 ≤ price⟩)
+  (show Problem ℝ ℝ from ⟨fun x => x ^ 2 / price, fun _ => price = 2⟩)
+
+private def closedMarginForm := max_dcp_form_for%
+  (show Problem (Fin 3 → ℝ) (OrderDual ℝ) from
+    ⟨fun x => ∑ i, Real.log (x i), fun x => 1 ≤ price ∧ ∀ i, price ≤ x i⟩)
 
 -- Each logarithm needs a different projection from the common domain.
 open Qq in
