@@ -108,6 +108,14 @@ example : GlobalEquiv matrixFraction certifiedMatrixFraction := certifiedMatrixF
 example (p : FeasiblePoint certifiedMatrixFraction) :
     (certifiedMatrixFraction.equiv.backward.map p).val = p.val := rfl
 
+def regularizedFraction (penalty : ℝ → ℝ) (ε : ℝ) :=
+  problem (x : Fin 2 → ℝ) (P : SymmMatrix 2) (t : ℝ)
+    let Q := P.toMatrix + 1
+    minimize penalty t + Fn.matFrac x Q
+    subject to
+      radius : Fn.norm2 x ≤ t
+      margin : (Q - ε • 1).PosSemidef
+
 section
 variable (a b : Fin 2 → ℝ)
 

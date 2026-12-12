@@ -43,11 +43,15 @@ private structure InputEquation where
   actual : Expr
   indexed? : Option Expr
 
+private structure InputOccurrences where
+  bare : Bool := false
+  deferred : Array InputEquation := #[]
+
 -- Local placeholders keep their identities when structural reduction instantiates parameters.
 private structure WholeInput where
   placeholder : Expr
   argument : Expr
-  deferred : IO.Ref (Array InputEquation)
+  occurrences : IO.Ref InputOccurrences
 
 private structure Captures where
   values : FVarIdMap Expr
@@ -87,6 +91,11 @@ private partial def matchValue (reduceSource : Expr → MetaM Expr) (captures : 
   let expected ← Reduction.structural expected
   if let .fvar id := expected then
     if let some value := captures.values.get? id then
+      -- A bare vector cannot be replaced by literal coordinates. Remember this
+      -- even if unification fails before we finish inspecting the template.
+      if let some input := captures.wholeInput? then
+        if expected == input.placeholder then
+          input.occurrences.modify fun seen => { seen with bare := true }
       unless ← isDefEq value actual do
         throwError "atom input does not match {actual}"
       return
@@ -113,7 +122,8 @@ private partial def matchValue (reduceSource : Expr → MetaM Expr) (captures : 
         let indexed? ← index?.mapM fun index => mkLambdaFVars indices (mkApp input.argument index)
         let expected ← mkLambdaFVars indices expected
         let actual ← mkLambdaFVars indices actual
-        input.deferred.modify fun deferred => deferred.push { expected, actual, indexed? }
+        input.occurrences.modify fun seen =>
+          { seen with deferred := seen.deferred.push { expected, actual, indexed? } }
       else unless ← isDefEq value actual do
         throwError "atom input does not match {actual}"
       return
@@ -162,7 +172,7 @@ private partial def matchValue (reduceSource : Expr → MetaM Expr) (captures : 
 
 private def checkDeferredInputs (reduceSource : Expr → MetaM Expr) (captures : Captures)
     (input : WholeInput) : MetaM Unit := do
-  let deferred ← input.deferred.get
+  let deferred := (← input.occurrences.get).deferred
   if deferred.isEmpty then return
   let validate := do
     for { expected, actual, .. } in deferred do
@@ -225,7 +235,7 @@ private def matchProduct (function vectorType secondType body : Expr) (maxCoordi
       let values := values.insert secondPlaceholder.fvarId! second
       -- A sum may expose the vector only at an opened Fin index.
       let input : WholeInput := {
-        placeholder := vectorPlaceholder, argument := vector, deferred := ← IO.mkRef #[] }
+        placeholder := vectorPlaceholder, argument := vector, occurrences := ← IO.mkRef {} }
       let captures : Captures := { values, wholeInput? := some input }
       matchValue reduceSource captures (mkApp function pair) body
       checkDeferredInputs reduceSource captures input
@@ -326,8 +336,8 @@ private def checkSource (body : Expr) : MetaM Unit := do
     throwError "the source expression contains unresolved terms or proof placeholders"
 
 private def attempt (original point body : Expr) (prove? : Prove)
-    (reconstruct : Bool) (maxCoordinates : Nat) (reduceSource : Expr → MetaM Expr)
-    (chargeCoordinates : Nat → MetaM Bool) :
+    (occurrences : IO.Ref InputOccurrences) (reconstruct : Bool) (maxCoordinates : Nat)
+    (reduceSource : Expr → MetaM Expr) (chargeCoordinates : Nat → MetaM Bool) :
     MetaM Application := do
   let (parameters, _, type) ← forallMetaTelescopeReducing (← inferType original)
   let atom := mkAppN original parameters
@@ -337,12 +347,13 @@ private def attempt (original point body : Expr) (prove? : Prove)
       if let some (vector, second) ← productFields? inputType then
         matchProduct function vector second body maxCoordinates reduceSource chargeCoordinates
       else
+        if (← occurrences.get).bare then throwError "unsupported coordinate occurrence in atom template"
         matchCoordinates function inputType body maxCoordinates reduceSource chargeCoordinates
     else do
       let argument ← mkFreshExprMVar inputType
       withLocalDeclD `input inputType fun placeholder => do
         let values := ({} : FVarIdMap Expr).insert placeholder.fvarId! argument
-        let input : WholeInput := { placeholder, argument, deferred := ← IO.mkRef #[] }
+        let input : WholeInput := { placeholder, argument, occurrences }
         let captures : Captures := { values, wholeInput? := some input }
         matchValue reduceSource captures (mkApp function placeholder) body
         checkDeferredInputs reduceSource captures input
@@ -387,8 +398,10 @@ private def checked (prepare : MetaM Expr) (point body : Expr) (prove? : Prove)
       recoverable exception
       failure exception.toMessageData
     | .ok original =>
+      let occurrences ← IO.mkRef {}
       let run := fun reconstruct =>
-        attempt original point body prove? reconstruct maxCoordinates reduceSource chargeCoordinates
+        attempt original point body prove? occurrences reconstruct maxCoordinates reduceSource
+          chargeCoordinates
       let saved ← saveState
       try
         return .ok (← run false)
@@ -396,15 +409,17 @@ private def checked (prepare : MetaM Expr) (point body : Expr) (prove? : Prove)
         recoverable first
         saved.restore
         setEnv saved.core.env
+        -- Reconstructing an already determined argument cannot prove a missing
+        -- independent premise.
+        let first := first.toMessageData
+        if isMissingPremise first then return ← failure first
         try
           return .ok (← run true)
         catch second =>
           recoverable second
-          let first := first.toMessageData
           let second := second.toMessageData
           let reason :=
-            if isMissingPremise first then first
-            else if isMissingPremise second then second
+            if isMissingPremise second then second
             else m!"{first}\n{second}"
           failure reason
 

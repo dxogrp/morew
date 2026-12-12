@@ -45,6 +45,35 @@ private def minimum :=
 
 private def maximum := problem (x : ℝ) maximize x
 
+private def sine := problem (x : ℝ) minimize Real.exp x + Real.sin x
+private def exponential := problem (x : ℝ) maximize Real.exp x
+private def determinant :=
+  problem (P : Matrix (Fin 2) (Fin 2) ℝ)
+    minimize Fn.logDet P
+    subject to
+      positive : P.PosDef
+private def squareBound :=
+  problem (x y : ℝ)
+    minimize x
+    subject to
+      bound : x ≤ y ^ 2
+
+#guard_error_fragments ["objective", "Real.sin", "unsupported"] in
+assert_dcp_atomic%
+reformulation unsupportedSine : sine := by dcp
+
+#guard_error_fragments ["objective", "Real.exp", "expected concave", "proves convex"] in
+assert_dcp_atomic%
+reformulation wrongExponentialCurvature : exponential := by dcp
+
+#guard_error_fragments ["objective", "Fn.logDet", "expected convex", "proves concave"] in
+assert_dcp_atomic%
+reformulation wrongLogDetCurvature : determinant := by dcp
+
+#guard_error_fragments ["constraint `bound`", "expected concave", "proves convex"] in
+assert_dcp_atomic%
+reformulation wrongBoundCurvature : squareBound := by dcp
+
 private def logarithmOfRoot := problem (x : ℝ) maximize Real.log (Real.sqrt x + 1)
 
 #guard_error_fragments ["objective", "missing domain evidence", "MapsTo", "Ici", "dcp using"] in
@@ -303,17 +332,25 @@ reformulation duplicate : minimum := by
   dcp at bound using lower
     at bound using lower
 
-#guard_error_fragments ["CertifiedConstraint"] in
+#guard_error_fragments ["constraint `renamed`", "CertifiedConstraint"] in
 assert_dcp_atomic%
 reformulation wrongPredicate : minimum := by
-  dcp at bound using upper
+  rename bound to renamed
+  dcp at renamed using upper
+
+-- A failed command cannot reserve its name or its generated declarations.
+reformulation wrongPredicate : minimum := by
+  rename bound to renamed
+  dcp at renamed using lower
+
+example : wrongPredicate.dcpForm.data.toProblem = minimum := wrongPredicate.dcpForm.represents
 
 #guard_error_fragments ["CertifiedConstraint"] in
 assert_dcp_atomic%
 reformulation wrongDecisionSpace : minimum := by
   dcp at bound using otherSpace
 
-#guard_error_fragments ["CertifiedMax"] in
+#guard_error_fragments ["objective", "CertifiedMax"] in
 assert_dcp_atomic%
 reformulation wrongSense : maximum := by
   dcp using affine
