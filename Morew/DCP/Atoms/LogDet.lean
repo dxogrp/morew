@@ -8,8 +8,8 @@ module
 public import Morew.DCP.Atom
 public import Morew.Fn.Matrix
 
+import Morew.Conic.PSD.TriangularBlock
 import Morew.Matrix.Determinant
-import Morew.Matrix.LogDet
 import Morew.Rewrite.Curvature
 import Mathlib.Analysis.Convex.SpecificFunctions.Basic
 
@@ -32,7 +32,7 @@ private theorem concaveOn_logDet (hn : 0 < n) :
       (diagonal (fun i => p.2.1.toMatrix i i))).PosSemidef ∧
         (∀ i, Real.exp (p.2.2 i) ≤ p.2.1.toMatrix i i) ∧ p.1.2 ≤ ∑ i, p.2.2 i}) ?_ ?_
   · intro X t
-    simpa only [Set.mem_ofPred_eq, Prod.exists] using Fn.logDet_hypograph_iff X t hn
+    simpa only [Set.mem_ofPred_eq, Prod.exists] using Conic.LogDet.hypograph_iff_exp_le X t hn
   rintro ⟨⟨X, s⟩, z, u⟩ ⟨hX, hu, hs⟩ ⟨⟨Y, t⟩, w, v⟩ ⟨hY, hv, ht⟩ a b ha hb hab
   refine ⟨?_, ?_, ?_⟩
   · rw [posSemidef_fromBlocksFin_iff] at hX hY ⊢

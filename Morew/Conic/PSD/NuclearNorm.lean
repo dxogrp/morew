@@ -5,10 +5,10 @@ SPDX-License-Identifier: Apache-2.0
 
 module
 
-public import Morew.Matrix.NuclearNorm
 public import Morew.Conic.PSD
+public import Morew.Conic.PSD.BlockCompletion
 
-/-! Exact semidefinite representation of the nuclear norm. -/
+/-! # Semidefinite cone representation of the nuclear norm -/
 
 public section
 
@@ -20,6 +20,6 @@ theorem normNuc_le_iff {m n : Nat} (A : Matrix (Fin m) (Fin n) ℝ) (t : ℝ) :
       SymmMatrix.fromBlocks W A V ∈ PSD (m + n) ∧
         (W.toMatrix.trace + V.toMatrix.trace) / 2 ≤ t := by
   simpa only [Cone.mem_psd, SymmMatrix.toMatrix_fromBlocks,
-    Matrix.posSemidef_fromBlocksFin_iff] using Fn.normNuc_le_iff_exists_posSemidef A t
+    Matrix.posSemidef_fromBlocksFin_iff] using normNuc_le_iff_exists_posSemidef A t
 
 end Morew.Conic.Spectral

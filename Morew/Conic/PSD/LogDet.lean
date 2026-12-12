@@ -6,15 +6,10 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.Conic.PSD
-public import Morew.Matrix.LogDet
+public import Morew.Conic.PSD.TriangularBlock
 public import Morew.Conic.Exponential
 
-/-!
-# Exact log-determinant hypographs
-
-Lower triangular factors give a semidefinite/exponential cone representation
-of the log-determinant hypograph on positive-definite matrices.
--/
+/-! # Semidefinite and exponential cone representation of the log-determinant -/
 
 public section
 
@@ -32,7 +27,7 @@ theorem hypograph_iff (X : Matrix (Fin n) (Fin n) ℝ) (t : ℝ) (_hn : 0 < n) :
         (Matrix.fromBlocksFin X z.toMatrix z.toMatrix.transpose
           (Matrix.diagonal (fun i => z.toMatrix i i))).PosSemidef ∧
         (∀ i, (u i, 1, z.toMatrix i i) ∈ EXP) ∧ t ≤ ∑ i, u i := by
-  simpa only [Exponential.exp_le_iff] using Fn.logDet_hypograph_iff X t _hn
+  simpa only [Exponential.exp_le_iff] using hypograph_iff_exp_le X t _hn
 
 /-- The log-determinant hypograph representation on positive-definite matrices. -/
 theorem le_logDet_iff (X : Matrix (Fin n) (Fin n) ℝ) (hX : X.PosDef)

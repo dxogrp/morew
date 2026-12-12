@@ -10,8 +10,8 @@ public import Morew.DCP.Matrix
 public import Morew.Fn.Matrix
 public import Mathlib.Analysis.CStarAlgebra.Matrix
 
+import Morew.Conic.PSD.BlockCompletion
 import Morew.Conic.PSD.LambdaMax
-import Morew.Matrix.NuclearNorm
 import Morew.Rewrite.Curvature
 import Mathlib.Analysis.Normed.Module.Convex
 
@@ -76,7 +76,7 @@ private theorem convexOn_normNuc {m n : Nat} :
         (p.2.1.toMatrix.trace + p.2.2.toMatrix.trace) / 2 ≤ p.1.2}) ?_ ?_
   · intro A t
     simpa only [Set.mem_univ, Set.mem_ofPred_eq, true_and, Prod.exists] using
-      Fn.normNuc_le_iff_exists_posSemidef A t
+      normNuc_le_iff_exists_posSemidef A t
   · rintro ⟨⟨A, t⟩, W, V⟩ ⟨hA, ht⟩ ⟨⟨B, u⟩, X, Y⟩ ⟨hB, hu⟩ a b ha hb _
     constructor
     · simpa only [Prod.fst_add, Prod.snd_add, Prod.smul_fst, Prod.smul_snd,

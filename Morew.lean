@@ -11,6 +11,7 @@ public import Morew.Conic.Exponential.Basic
 public import Morew.Conic.Exponential.Cone
 public import Morew.Conic.Exponential.Repr
 public import Morew.Conic.PSD
+public import Morew.Conic.PSD.BlockCompletion
 public import Morew.Conic.PSD.LambdaMax
 public import Morew.Conic.PSD.LogDet
 public import Morew.Conic.PSD.MatrixFraction
@@ -18,6 +19,7 @@ public import Morew.Conic.PSD.NuclearNorm
 public import Morew.Conic.PSD.PosDef
 public import Morew.Conic.PSD.Repr
 public import Morew.Conic.PSD.SpectralNorm
+public import Morew.Conic.PSD.TriangularBlock
 public import Morew.Conic.Power
 public import Morew.Conic.Power.Basic
 public import Morew.Conic.Power.Cone
@@ -160,8 +162,6 @@ public import Morew.Fn.SumLargest
 public import Morew.Matrix.Blocks
 public import Morew.Matrix.Determinant
 public import Morew.Matrix.LDL
-public import Morew.Matrix.LogDet
-public import Morew.Matrix.NuclearNorm
 public import Morew.Matrix.QuadForm
 public import Morew.Matrix.SingularVectors
 public import Morew.Matrix.SymmMatrix

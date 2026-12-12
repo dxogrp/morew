@@ -12,12 +12,7 @@ public import Morew.Fn.Matrix
 import Morew.Matrix.LDL
 import Morew.Matrix.Determinant
 
-/-!
-# Exact log-determinant hypographs
-
-A lower triangular factor and scalar exponential bounds describe the
-log-determinant hypograph on positive-definite matrices.
--/
+/-! # Triangular block bounds for the log-determinant -/
 
 public section
 
@@ -87,15 +82,9 @@ theorem posDef_and_prod_le_det_of_triangular_block
     field_simp
   exact ⟨hX, hdetQ ▸ Matrix.PosDef.det_le_det hQ hdiff⟩
 
-end Morew.Conic.LogDet
-
-namespace Morew.Fn
-
-open Conic.LogDet
-
 /-- The hypograph of the log-determinant is the projection of a semidefinite block
 constraint, exponential upper bounds, and a linear inequality. -/
-theorem logDet_hypograph_iff {n : Nat} (X : Matrix (Fin n) (Fin n) ℝ) (t : ℝ) (_hn : 0 < n) :
+theorem hypograph_iff_exp_le (X : Matrix (Fin n) (Fin n) ℝ) (t : ℝ) (_hn : 0 < n) :
     (X.PosDef ∧ t ≤ Fn.logDet X) ↔
       ∃ z : LowerTriangularEntries n, ∃ u : Fin n → ℝ,
         (Matrix.fromBlocksFin X z.toMatrix z.toMatrix.transpose
@@ -126,4 +115,4 @@ theorem logDet_hypograph_iff {n : Nat} (X : Matrix (Fin n) (Fin n) ℝ) (t : ℝ
         (Real.log_prod (fun i _ => (hd i).ne')).symm
       _ ≤ Fn.logDet X := Real.log_le_log (Finset.prod_pos fun i _ => hd i) hdet
 
-end Morew.Fn
+end Morew.Conic.LogDet

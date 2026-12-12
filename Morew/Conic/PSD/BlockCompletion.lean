@@ -9,13 +9,7 @@ public import Morew.Matrix.Trace
 public import Morew.Fn.Matrix
 public import Morew.Matrix.SymmMatrix
 
-/-!
-# Nuclear norm and positive-semidefinite block completions
-
-A positive-semidefinite block with two auxiliary diagonal blocks bounds the
-nuclear norm by half their combined trace. Matrices constructed from singular
-vectors attain the bound.
--/
+/-! # Positive-semidefinite block completions for the nuclear norm -/
 
 @[expose] public section
 
@@ -141,16 +135,10 @@ theorem normNuc_le_half_trace {W : Matrix (Fin m) (Fin m) ℝ}
     rightSingularBasis A i.val) (rightSingularVector_orthonormal A)
   linarith
 
-end Morew.Conic.Spectral
-
-namespace Morew.Fn
-
-open Conic.Spectral
-
 /-- The nuclear norm is the minimum half-trace of a positive-semidefinite
 block completion. -/
-theorem normNuc_le_iff_exists_posSemidef {m n : Nat} (A : Matrix (Fin m) (Fin n) ℝ) (t : ℝ) :
-    normNuc A ≤ t ↔ ∃ W : SymmMatrix m, ∃ V : SymmMatrix n,
+theorem normNuc_le_iff_exists_posSemidef (t : ℝ) :
+    Fn.normNuc A ≤ t ↔ ∃ W : SymmMatrix m, ∃ V : SymmMatrix n,
       (Matrix.fromBlocks W.toMatrix A A.transpose V.toMatrix).PosSemidef ∧
         (W.toMatrix.trace + V.toMatrix.trace) / 2 ≤ t := by
   constructor
@@ -161,4 +149,4 @@ theorem normNuc_le_iff_exists_posSemidef {m n : Nat} (A : Matrix (Fin m) (Fin n)
   · rintro ⟨W, V, hB, ht⟩
     exact (normNuc_le_half_trace A hB).trans ht
 
-end Morew.Fn
+end Morew.Conic.Spectral
