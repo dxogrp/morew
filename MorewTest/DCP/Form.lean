@@ -119,6 +119,29 @@ def minLogForm := dcp_form_for%
 def strictLogForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => 0 < x⟩)
 
+-- Exact guards remain usable in either order, even with many unrelated rows.
+open Qq in
+run_elab do
+  let rows ← (Array.range 47).mapM fun i => do
+    let k : Q(ℕ) := mkNatLit (i + 1)
+    pure q(fun x : ℝ => x ≤ ($k : ℝ))
+  let rows := rows.push q(fun x : ℝ => 0 < x)
+  for ordered in #[rows, rows.reverse] do
+    let presentation ← presentationFor (mkConst ``logProblem) .maximize (some ordered)
+    discard <| requireForm presentation
+
+-- Each logarithm needs a different projection from the common domain.
+open Qq in
+run_elab do
+  let mut objective : Q(ℝ → ℝ) := q(fun x => Real.log x)
+  let mut rows := #[q(fun x : ℝ => 0 < x)]
+  for i in [:20] do
+    let k : Q(ℕ) := mkNatLit (i + 1)
+    objective := q(fun x : ℝ => $objective x + Real.log (x + ($k : ℝ)))
+    rows := rows.push q(fun x : ℝ => 0 < x + ($k : ℝ))
+  let presentation ← presentationFor (mkConst ``logProblem) .maximize (some rows)
+  discard <| requireForm { presentation with objective }
+
 def reversedMarginLogForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => x ≥ 1⟩)
 

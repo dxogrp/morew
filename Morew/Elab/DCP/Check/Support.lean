@@ -180,6 +180,9 @@ meta def mapsTo (ctx : Context) (goal argument : Expr)
   if let .lam _ _ (.bvar 0) _ := source then
     if target == domain then
       return ← mkAppM ``Set.mapsTo_id #[target]
+  if let some proof ← ctx.session.guardProjection? domain source target then
+    tick ctx argument .evidence
+    return proof
   match ← proveEvidence ctx goal (ranges := ranges) with
   | .ok proof => return proof
   | .error failure =>
