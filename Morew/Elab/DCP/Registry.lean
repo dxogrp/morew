@@ -5,9 +5,8 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.DCP.Atom
-public import Morew.Elab.Rewrite.Registry
 public meta import Morew.DCP.Curvature
-public meta import Morew.Elab.DCP.Reduction
+public meta import Morew.Elab.DCP.Normalize
 
 /-! Scoped discovery of typed DCP atoms. Mathematical metadata remains in the
 registered definitions; discovery keys do not certify a matching application. -/
@@ -57,7 +56,7 @@ def atom (type : Expr) : MetaM (Expr × Expr × Expr × Expr) := do
   return (arguments[0]!, arguments[3]!, arguments[4]!, arguments[5]!)
 
 private def knownCurvature? (curvature : Expr) : MetaM (Option Curvature) := do
-  let curvature ← Morew.Elab.Rewrite.Registry.structural curvature
+  let curvature ← Normalize.structural curvature
   if curvature.isConstOf ``Curvature.constant then return some .constant
   if curvature.isConstOf ``Curvature.affine then return some .affine
   if curvature.isConstOf ``Curvature.convex then return some .convex
@@ -97,48 +96,33 @@ private partial def operandHeads (expression : Expr) : MetaM (Array OperandHead)
   let mut heads := #[]
   let arguments := expression.getAppArgs
   for argument in arguments, position in [:arguments.size] do
-    let argument ← Reduction.structural argument
+    let argument ← Normalize.structural argument
     let some name := operandHead? argument | continue
     unless (← inferType argument).isConstOf ``Real do continue
     heads := heads.push {
       position, name, exponentType? := powerExponentType? argument, operands := ← operandHeads argument }
   return heads
 
--- An unfinished structural probe leaves the candidate available for typed matching.
-private def probeOperands (action : MetaM (Array Entry)) (candidates : Array Entry) :
-    MetaM (Array Entry) := do
-  let context ← readThe Core.Context
-  let elapsed := (← IO.getNumHeartbeats) - context.initHeartbeats
-  let allowance := if context.maxHeartbeats == 0 then 100_000
-    else min 100_000 ((context.maxHeartbeats - elapsed) / 32)
-  if allowance == 0 then return candidates
-  tryCatchRuntimeEx
-    (withTheReader Core.Context (fun context => { context with maxHeartbeats := elapsed + allowance })
-      (withoutModifyingState (withNewMCtxDepth do
-        let result ← action
-        Core.checkSystem "DCP operand discovery"
-        return result)))
-    fun exception => do
-      if exception.isMaxRecDepth then return candidates
-      unless exception.isMaxHeartbeat do throw exception
-      Core.checkMaxHeartbeats "DCP operand discovery"
-      return candidates
+private def sourceView (point? : Option Expr) (source : Expr) : MetaM Expr :=
+  match point? with
+  | none => Normalize.structural source
+  | some point => Normalize.reduce point source false
 
-private partial def operandHeadMismatch (reduceSource : Expr → MetaM Expr)
-    (arguments : Array Expr) (expected : OperandHead) : MetaM Bool := do
-  Core.checkSystem "DCP operand discovery"
-  let some expression := arguments[expected.position]? | return false
-  let expression := expression.consumeMData
-  let some expression ←
-      if expression.getAppFn.isConstOf expected.name then pure (some expression)
-      else try some <$> reduceSource expression catch _ => pure none
-    | return false
-  Core.checkSystem "DCP operand discovery"
+-- Inspect only fixed operand heads. The map is local to this source, and
+-- all candidates see the same structural normal form.
+private partial def operandHeadMismatch (point? : Option Expr) (arguments : Array Expr)
+    (expected : OperandHead) :
+    StateT (ExprMap Expr) MetaM Bool := do
+  let some source := arguments[expected.position]? | return false
+  let expression ← if let some reduced := (← get)[source]? then pure reduced
+    else do
+      let reduced ← sourceView point? source
+      modify (·.insert source reduced)
+      pure reduced
   let head := expression.getAppFn
   if head.isConstOf expected.name then
     unless powerExponentMatches expected.exponentType? expression do return true
-    return ← expected.operands.anyM (operandHeadMismatch reduceSource expression.getAppArgs)
-  -- The structural view can still resolve an open or unresolved expression later.
+    return ← expected.operands.anyM (operandHeadMismatch point? expression.getAppArgs)
   return !expression.hasMVar && !expression.hasLooseBVars && (head.isConst || head.isFVar || head.isProj)
 
 private def entry (declaration : Name) : MetaM Entry := do
@@ -146,7 +130,7 @@ private def entry (declaration : Name) : MetaM Entry := do
   forallTelescopeReducing information.type fun _ type => do
     let (inputType, _, curvature, function) ← atom type
     withLocalDeclD `input inputType fun input => do
-      let body ← Reduction.structural (mkApp function input)
+      let body ← Normalize.structural (mkApp function input)
       let some head := body.getAppFn.constName?
         | throwError "cannot register {declaration}: the atom function must have a fixed operation head"
       let arguments := body.getAppArgs
@@ -216,37 +200,21 @@ private def entriesForHead (body : Expr) : CoreM (Array Entry) := do
 
 /-- Discover matching heads; complete typed matching and certification follow. -/
 def candidates (body : Expr) : MetaM (Array Name) := do
-  let body ← Reduction.structural body
+  let body ← Normalize.structural body
   return (← entriesForHead body).map (·.declaration)
 
-/-- Discover entries for a reduced source application. Use the caller's matching view
-to exclude fixed operand mismatches before charging for typed matching. Enable
-`cacheReductions` for a deterministic structural reduction of complete operands. -/
-def candidateEntries (body : Expr) (reduceSource : Expr → MetaM Expr :=
-    fun expression => Reduction.structural expression (Core.checkSystem "DCP operand discovery"))
-    (cacheReductions : Bool := false) :
-    MetaM (Array Entry) := do
-  let body ← Reduction.structural body
+/-- Fixed shape constraints narrow the name-sorted candidates for typed matching. -/
+def candidateEntries (body : Expr) (point? : Option Expr := none) : MetaM (Array Entry) := do
+  let body ← sourceView point? body
   let arguments := body.getAppArgs
   let candidates := (← entriesForHead body).filter fun entry =>
     entry.arity?.all (· == arguments.size) &&
     powerExponentMatches entry.exponentType? body &&
     (entry.natLiterals.all fun (position, expected) =>
       (arguments[position]?.bind natLiteral?).all (· == expected))
-  unless candidates.any (fun entry => !entry.operandHeads.isEmpty) do return candidates
-  probeOperands (do
-    let reduceSource ← if cacheReductions && candidates.size > 1 then do
-      let cache ← IO.mkRef ({} : ExprMap Expr)
-      pure fun operand => do
-        if let some reduced := (← cache.get)[operand]? then return reduced
-        let reduced ← reduceSource operand
-        unless operand.hasLooseBVars || reduced.hasLooseBVars do
-          unless (← Expr.hasUnresolvedStrict operand) || (← Expr.hasUnresolvedStrict reduced) do
-            cache.modify (·.insert operand reduced)
-        return reduced
-    else pure reduceSource
+  let select : StateT (ExprMap Expr) MetaM (Array Entry) :=
     candidates.filterM fun entry => do
-      Core.checkSystem "DCP operand discovery"
-      return !(← entry.operandHeads.anyM (operandHeadMismatch reduceSource arguments))) candidates
+      return !(← entry.operandHeads.anyM (operandHeadMismatch point? arguments))
+  select.run' {}
 
 end Morew.Elab.DCP.Registry

@@ -165,34 +165,6 @@ run_elab do
   discard <| checkCandidates (← `(((let a := (1 : ℝ) * Real.log (1 / 2); a) - 1) + 2))
     #[``Atoms.klDivNative]
 
-private def identityModel : Morew.Problem ℝ ℝ := ⟨fun x => x, fun _ => True⟩
-
--- Unrelated additions leave the search allowance for the ordinary sum rule.
-run_elab do
-  for term in #[← `(fun x : ℝ => x), ← `(fun _ : ℝ => (1 : ℝ)),
-      ← `(fun x : ℝ => max x 1), ← `(fun x : ℝ => |x|), ← `(fun x : ℝ => x ^ 2 - 1),
-      ← `(fun x : ℝ => (![x, 0] : Fin 2 → ℝ) 0),
-      ← `(fun x : ℝ => (x, true).1),
-      ← `(fun x : ℝ => (let a := x; a)),
-      ← `(fun x : ℝ => identityModel.objective x)] do
-    let prefixFn ← elaborateUnchecked term
-    let source ← withLocalDeclD `x (mkConst ``Real) fun x => do
-      let left := prefixFn.beta #[x]
-      let mut body := mkApp (mkConst ``Real.exp) x
-      for _ in [:8] do body ← mkAppM ``HAdd.hAdd #[left, body]
-      mkLambdaFVars #[x] body
-    let domain ← MorewTest.DCP.Check.univDomain source
-    MorewTest.DCP.Check.check source domain .convex true
-      (some { maxExpansionDepth := 0, maxSearchSteps := 32 })
-
--- Projecting a product variable gives a rigid operand and leaves the same sum budget.
-run_elab do
-  let source ← elaborateUnchecked (← `(fun p : ℝ × ℝ =>
-    p.1 + (p.1 + (p.1 + (p.1 + (p.1 + (p.1 + (p.1 + (p.1 + Real.exp p.2)))))))))
-  let domain ← MorewTest.DCP.Check.univDomain source
-  MorewTest.DCP.Check.check source domain .convex true
-    (some { maxExpansionDepth := 0, maxSearchSteps := 32 })
-
 -- Repeated inputs accept definitionally equal operands in either order.
 run_elab do
   let domain ← elaborateUnchecked (← `(Set.Ici (0 : ℝ)))
@@ -206,33 +178,23 @@ run_elab do
       ← `(fun x : ℝ => (![x, 0] : Fin 2 → ℝ) 0 * Real.log (x / 1) - x + 1),
       ← `(fun x : ℝ => x * Real.log ((![x, 0] : Fin 2 → ℝ) 0 / 1) - (![x, 0] : Fin 2 → ℝ) 0 + 1)] do
     let source ← elaborateUnchecked term
-    MorewTest.DCP.Check.check source { domain, convexity } .convex true
-      (some { maxExpansionDepth := 0 })
+    MorewTest.DCP.Check.check source { domain, convexity } .convex
 
-private def budgetProbe (x : ℝ) : ℝ := x
+private def overlap (x : ℝ) : ℝ := x
 
-@[morew_dcp] private def budgetConvex (_premise : False) : Atom Set.univ .convex budgetProbe where
+@[morew_dcp] private def overlapConvex (_premise : False) : Atom Set.univ .convex overlap where
   sound := convexOn_id convex_univ
 
-@[morew_dcp] private def budgetExactAffine : Atom Set.univ .affine budgetProbe where
+@[morew_dcp] private def overlapAffine : Atom Set.univ .affine overlap where
   sound := Curvature.Holds.affineMap (AffineMap.id ℝ ℝ) convex_univ
 
 section
-attribute [local irreducible] budgetProbe
+attribute [local irreducible] overlap
 
--- An incompatible atom must leave the small shared budget available to the matching atom.
+-- A missing premise for one atom leaves a compatible affine declaration available.
 run_elab do
-  selectedFor (← `(budgetProbe 0)) #[``budgetConvex, ``budgetExactAffine]
-  let source ← elaborateUnchecked (← `(fun x : ℝ => budgetProbe x))
-  let premiseRequests ← IO.mkRef (0 : Nat)
-  let evidence : EvidenceProvider := { prove? := fun goal => do
-    if goal.isConstOf ``False then premiseRequests.modify (· + 1)
-    return none }
-  let domain ← MorewTest.DCP.Check.univDomain source
-  MorewTest.DCP.Check.check source domain .affine true (some { maxSearchSteps := 6 })
-    (evidence := evidence)
-  unless (← premiseRequests.get) == 0 do
-    throwError "ordinary search requested a premise from an incompatible atom"
+  selectedFor (← `(overlap 0)) #[``overlapAffine, ``overlapConvex]
+  MorewTest.DCP.Check.assertDCP (← `(fun x : ℝ => overlap x)) .affine
 
 end
 
@@ -257,8 +219,7 @@ end
 run_elab do
   -- The imported atom has no ranges but remains available for curvature analysis.
   let source ← elaborateUnchecked (← `(fun x : ℝ => shiftedExp 2 x))
-  MorewTest.DCP.Check.check source (← MorewTest.DCP.Check.univDomain source) .convex true
-    (some { maxExpansionDepth := 0 })
+  MorewTest.DCP.Check.check source (← MorewTest.DCP.Check.univDomain source) .convex
 
 private meta def checkMatch (source expectedArgument : TSyntax `term) (name : Name)
     (success : Bool := true) : TermElabM Unit := do
@@ -268,7 +229,7 @@ private meta def checkMatch (source expectedArgument : TSyntax `term) (name : Na
     | throwError "expected a source function"
   withLocalDeclD `point inputType fun point => do
     let before ← getMCtx
-    let result ← Match.declaration name point (mkApp source point) (fun _ => pure none)
+    let result ← Match.declaration name point (mkApp source point)
     match result with
     | .error error =>
       if success then throwError "atom matching failed: {error.reason}"
@@ -282,10 +243,23 @@ private meta def checkMatch (source expectedArgument : TSyntax `term) (name : Na
         throwError "atom matching changed the source function"
     assertMVarCountersUnchanged before "atom matching changed caller metavariables"
 
-private def squareExponent : Nat := 2
+private noncomputable def expSum : Problem ℝ ℝ := ⟨fun x => 1 + Real.exp x, fun _ => True⟩
 
-private noncomputable def projectedSoftplusSource (x : ℝ) : ℝ :=
-  Real.log ((![((0 : ℝ), (0 : ℝ)), (1 + Real.exp x, 0)] : Fin 2 → ℝ × ℝ) 1).1
+-- Discovery and typed matching use the same source view under a fixed operand.
+run_elab do
+  let source ← elaborateUnchecked (← `(fun x : ℝ => Real.log (expSum.objective x)))
+  withLocalDeclD `point (mkConst ``Real) fun point => do
+    let body := mkApp source point
+    let entries ← Registry.candidateEntries body (some point)
+    unless entries.any (·.declaration == ``Atoms.softplusNative) do
+      throwError "discovery lost the softplus atom under a problem projection"
+    let .ok result ← Match.declaration ``Atoms.softplusNative point body
+      | throwError "matching lost the softplus atom under a problem projection"
+    checkWithKernel result.atom
+    unless ← isDefEq result.argument point do
+      throwError "matching a problem projection changed the input"
+
+private def squareExponent : Nat := 2
 
 private noncomputable def projectedSoftplus : Atom Set.univ .convex (fun x : ℝ =>
     (![Real.log ((![((0 : ℝ), (0 : ℝ)), ((1 + Real.exp x), 0)] : Fin 2 → ℝ × ℝ) 1).1,
@@ -312,11 +286,7 @@ end
 run_elab do
   let source ← elaborateUnchecked (← `(fun x : ℝ =>
     Real.log ((![((0 : ℝ), (0 : ℝ)), (1 + Real.exp x, 0)] : Fin 2 → ℝ × ℝ) 1).1))
-  MorewTest.DCP.Check.check source (← MorewTest.DCP.Check.univDomain source) .convex true
-    (some { maxExpansionDepth := 0 })
-  let helper ← elaborateUnchecked (← `(fun x : ℝ => projectedSoftplusSource x))
-  MorewTest.DCP.Check.check helper (← MorewTest.DCP.Check.univDomain helper) .convex true
-    (some { maxExpansionDepth := 1 })
+  MorewTest.DCP.Check.check source (← MorewTest.DCP.Check.univDomain source) .convex
 
 -- A literal coordinate uses its own bound when the vector tail has symbolic length.
 run_elab do
@@ -324,54 +294,7 @@ run_elab do
     Real.log ((Matrix.vecCons ((0, 0) : ℝ × ℝ)
       (fun i => (1 + Real.exp (x i), 0)) ⟨2, Nat.succ_lt_succ hn⟩).1)))
   lambdaBoundedTelescope family 2 fun _ source => do
-    MorewTest.DCP.Check.check source (← MorewTest.DCP.Check.univDomain source) .convex true
-      (some { maxExpansionDepth := 0 })
-
--- Traversing equal fixed heads can exhaust the local probe allowance before a mismatch.
-run_elab do
-  withoutModifyingState do
-    let declaration := `deepOperandProbe
-    let mut operand : Registry.OperandHead :=
-      { position := 0, name := ``HAdd.hAdd, operands := #[] }
-    let mut source := Lean.mkConst ``Real.pi
-    for _ in [:2000] do
-      operand := { position := 0, name := ``Real.exp, operands := #[operand] }
-      source := mkApp (Lean.mkConst ``Real.exp) source
-    source := mkApp (Lean.mkConst ``Real.exp) source
-    Registry.extension.add {
-      declaration
-      head := ``Real.exp
-      arity? := some 1
-      operandHeads := #[operand] }
-    let complete ← Registry.candidateEntries source
-    if complete.any (·.declaration == declaration) then
-      throwError "the complete probe missed the final operation mismatch"
-    let initHeartbeats ← IO.getNumHeartbeats
-    let bounded ← withTheReader Core.Context
-      (fun ctx => { ctx with initHeartbeats, maxHeartbeats := 3200 }) <|
-        Registry.candidateEntries source
-    unless bounded.any (·.declaration == declaration) do
-      throwError "an exhausted operand probe pruned a candidate"
-
--- Sharing a stable operand reduction preserves candidate selection.
-run_elab do
-  withoutModifyingState do
-    for (declaration, name) in #[(`sumOperand, ``HAdd.hAdd), (`differenceOperand, ``HSub.hSub)] do
-      Registry.extension.add {
-        declaration
-        head := ``Real.exp
-        arity? := some 1
-        operandHeads := #[{ position := 0, name, operands := #[] }] }
-    let identity ← elaborateUnchecked (← `(fun x : ℝ => x))
-    let argument ← elaborateUnchecked (← `((1 : ℝ) + 2))
-    let source := mkApp (Lean.mkConst ``Real.exp) (mkApp identity argument)
-    let calls ← IO.mkRef (0 : Nat)
-    let cached ← Registry.candidateEntries source (fun operand => do
-      calls.modify (· + 1)
-      Morew.Elab.DCP.Reduction.structural operand) (cacheReductions := true)
-    let ordinary ← Registry.candidateEntries source
-    unless cached == ordinary && (← calls.get) == 1 do
-      throwError "shared operand reduction changed registry discovery"
+    MorewTest.DCP.Check.check source (← MorewTest.DCP.Check.univDomain source) .convex
 
 private def repeatedCoordinateTotal :
     Atom Set.univ .affine (fun x : Fin 2 → ℝ => ∑ i, ∑ _j : Fin 2, x i) where
@@ -414,8 +337,7 @@ run_elab do
   checkMatch wrongBinder argument ``reconstructedCoordinateTotal false
   checkMatch wrongBinder argument ``castCoordinateTotal false
   let source ← elaborateUnchecked term
-  MorewTest.DCP.Check.check source (← MorewTest.DCP.Check.univDomain source) .affine true
-    (some { maxExpansionDepth := 0 })
+  MorewTest.DCP.Check.check source (← MorewTest.DCP.Check.univDomain source) .affine
 
 end
 
@@ -434,8 +356,7 @@ attribute [local morew_dcp] indexedAndBareAtom
 run_elab do
   let source ← elaborateUnchecked (← `(fun x : Fin 2 → ℝ =>
     withIndexedInput (fun i => shiftedCoordinates x i) (fun i => x i + 1)))
-  MorewTest.DCP.Check.check source (← MorewTest.DCP.Check.univDomain source) .affine true
-    (some { maxExpansionDepth := 0 })
+  MorewTest.DCP.Check.check source (← MorewTest.DCP.Check.univDomain source) .affine
   checkMatch (← `(fun x : Fin 2 → ℝ =>
     withIndexedInput (fun i => shiftedCoordinates x i) (fun i => x i + 2)))
     (← `(fun (x : Fin 2 → ℝ) (i : Fin 2) => x i + 2)) ``indexedAndBareAtom false
@@ -471,6 +392,8 @@ run_elab do
   checkMatch (← `(fun x : ℝ => x + x))
     (← `(fun x : ℝ => ![x, x])) ``incompletePair false
   checkMatch (← `(fun x : ℝ => shiftedExp 2 x))
+    (← `(fun x : ℝ => x)) ``withPremise
+  checkMatch (← `(fun x : ℝ => shiftedExp (-2) x))
     (← `(fun x : ℝ => x)) ``withPremise false
   checkMatch (← `(fun x : ℝ => (x + 1) ^ 2))
     (← `(fun x : ℝ => x + 1)) ``Morew.DCP.Atoms.square
@@ -514,50 +437,51 @@ run_elab do
     letI : Norm ℝ := ⟨fun _ => 0⟩
     ‖x‖)) (← `(fun x : ℝ => x)) ``normAtom false
 
+private noncomputable def fixedCoefficient : ℝ := 2
+
+section
+attribute [local irreducible] fixedCoefficient
+
 run_elab do
   withLocalDeclD `point (mkConst ``Real) fun point => do
-    let body ← mkAppM ``shiftedExp #[← elaborateUnchecked (← `((2 : ℝ))), point]
-    let proof ← elaborateUnchecked (← `(show (0 : ℝ) ≤ 2 by norm_num))
-    let .ok result ← Match.declaration ``withPremise point body (fun _ => pure (some proof))
-      | throwError "independent atom premise was not accepted"
-    checkWithKernel result.atom
-    let certificate ← elaborateUnchecked (← `(alternate 2))
-    let .ok explicit ← Match.certificate certificate point body (fun _ => pure none)
+    let body ← mkAppM ``shiftedExp #[mkConst ``fixedCoefficient, point]
+    let .error failure ← Match.declaration ``withPremise point body
+      | throwError "matching filled an unproved premise"
+    unless Match.isMissingPremise failure.reason do
+      throwError "matching lost the independent premise obligation"
+    let premise ← elaborateUnchecked (← `(0 ≤ fixedCoefficient))
+    withLocalDeclD `nonneg premise fun _ => do
+      let .ok result ← Match.declaration ``withPremise point body
+        | throwError "independent atom premise was not accepted"
+      checkWithKernel result.atom
+    let certificate ← elaborateUnchecked (← `(alternate fixedCoefficient))
+    let .ok explicit ← Match.certificate certificate point body
       | throwError "complete atom certificate was not accepted"
     checkWithKernel explicit.atom
-    let .error _ ← Match.certificate (Lean.mkConst ``alternate) point body (fun _ => pure none)
+    let .error _ ← Match.certificate (Lean.mkConst ``alternate) point body
       | throwError "a parameterized declaration was accepted as a complete atom certificate"
 
--- Captured operands stay available for the caller's reduction policy.
+end
+
+-- Whole-input matching preserves the actual operand for later analysis.
 run_elab do
   let duplicated ← elaborateUnchecked (← `(fun y : ℝ => y + y))
   let coefficient ← elaborateUnchecked (← `((2 : ℝ)))
-  let certificate ← elaborateUnchecked (← `(alternate 2))
   withLocalDeclD `point (mkConst ``Real) fun point => do
     let operand := mkApp duplicated point
     let body ← mkAppM ``shiftedExp #[coefficient, operand]
-    let visited ← IO.mkRef false
-    let reduceSource := fun actual => do
-      visited.set true
-      if actual == operand then throwError "the captured operand was reduced during matching"
-      Morew.Elab.Rewrite.Registry.structural actual
-    let .ok result ← Match.declaration ``shifted point body (fun _ => pure none) 4096 reduceSource
+    let .ok result ← Match.declaration ``shifted point body
       | throwError "matching did not preserve the source operand"
-    unless (← visited.get) && result.argument == operand do
-      throwError "matching did not use the source reduction policy or retain its operand"
+    unless result.argument == operand do
+      throwError "matching reduced the captured operand"
     checkWithKernel result.atom
     checkWithKernel result.argument
-    let failReduction : Expr → MetaM Expr := fun _ => throwError "source reduction stopped"
-    let .error _ ← Match.declaration ``shifted point body (fun _ => pure none) 4096 failReduction
-      | throwError "declaration matching ignored source reduction failure"
-    let .error _ ← Match.certificate certificate point body (fun _ => pure none) 4096 failReduction
-      | throwError "certificate matching ignored source reduction failure"
 
 run_elab do
   let source ← elaborateUnchecked (← `(fun x : ℝ => x ^ 2 + Real.exp x))
   withLocalDeclD `point (Lean.mkConst ``Real) fun point => do
     let before ← getMCtx
-    let .error _ ← Match.declaration ``pairSum point (mkApp source point) (fun _ => pure none) 1
+    let .error _ ← Match.declaration ``pairSum point (mkApp source point) { maxCoordinates := 1 }
       | throwError "coordinate extraction ignored its allocation bound"
     assertMVarCountersUnchanged before "bounded coordinate matching changed caller metavariables"
 
@@ -568,7 +492,7 @@ run_elab do
   withLocalDeclD `point real fun point => do
     let body ← mkAppM ``shiftedExp #[unknown, point]
     let before ← getMCtx
-    let .error _ ← Match.declaration ``shifted point body (fun _ => pure none)
+    let .error _ ← Match.declaration ``shifted point body
       | throwError "an unresolved source parameter was accepted"
     unless !(← unknown.mvarId!.isAssigned) do
       throwError "matching assigned a caller metavariable"

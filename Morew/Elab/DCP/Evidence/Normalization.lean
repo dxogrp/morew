@@ -159,9 +159,9 @@ def exposeCoordinate (term : Expr) : MetaM Expr := do
   if scalar != term && (← withoutModifyingState <| isDefEq term scalar) then return scalar
   return term
 
--- A scalar operation is already in normal form. Only an additional application
--- to an index can expose a pointwise operation.
-private def isCoordinate (term : Expr) : Bool := Id.run do
+/-- A scalar operation is already in normal form. Only an additional application
+to an index can expose a pointwise operation. -/
+def isCoordinate (term : Expr) : Bool := Id.run do
   let some name := term.getAppFn.constName? | return false
   let n := term.getAppNumArgs
   match name with
