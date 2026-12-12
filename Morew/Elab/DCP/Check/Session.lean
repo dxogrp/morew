@@ -102,12 +102,26 @@ meta def AnalysisSession.pointwiseTheorems (session : AnalysisSession) : MetaM S
   session.state.modify fun state => { state with pointwiseTheorems? := some theorems }
   return theorems
 
+-- Only canonical scalar inequalities gain an additional key. Keep all other
+-- predicates opaque and retain the original predicate for direct lookup.
+private meta def scalarGuardKey? (predicate : Expr) : MetaM (Option Expr) := do
+  let .lam _ input body _ := predicate | return none
+  unless #[``LT.lt, ``LE.le, ``GT.gt, ``GE.ge].any body.isAppOf do return none
+  withLocalDeclD `point input fun point => do
+    let some goal ← Evidence.Comparison.realComparison? (body.instantiate1 point) | return none
+    let args := goal.getAppArgs
+    let left ← Evidence.Comparison.reduceLinearCoordinates args[2]! (pure true : MetaM Bool)
+    let right ← Evidence.Comparison.reduceLinearCoordinates args[3]! (pure true : MetaM Bool)
+    let key := Evidence.Comparison.comparisonTermKey (mkApp2 goal.appFn!.appFn! left right)
+    return some (← mkLambdaFVars #[point] key)
+
 /-- Record each admitted guard at its intersection depth. A change of domain
 starts a new index. Manual domains without a predicate still count as a step. -/
 meta def AnalysisSession.intersectDomain (session : AnalysisSession) (left right : Expr) :
     MetaM Expr := do
   let domain ← session.finiteInventory.intersect left right
   if domain.hasMVar then return domain
+  let key? ← if right.isAppOfArity ``Set.ofPred 2 then scalarGuardKey? right.appArg! else pure none
   session.state.modify fun state =>
     let (depth, positions) := match state.guards? with
       | some index => if index.domain == left then (index.depth, index.positions) else (0, {})
@@ -115,6 +129,7 @@ meta def AnalysisSession.intersectDomain (session : AnalysisSession) (left right
     let positions := if right.isAppOfArity ``Set.ofPred 2 then
         positions.insert right.appArg! depth
       else positions
+    let positions := if let some key := key? then positions.insert key depth else positions
     { state with guards? := some ⟨domain, depth + 1, positions⟩ }
   return domain
 
@@ -138,7 +153,12 @@ meta def AnalysisSession.guardProjection? (session : AnalysisSession)
         -- Leave arbitrary predicates opaque beyond the outer beta reduction.
         pure (mkApp target.appArg! value).headBeta
     let predicate ← mkLambdaFVars #[point] goal
-    let some position := guards.positions[predicate]? | return none
+    let position? ← match guards.positions[predicate]? with
+      | some position => pure (some position)
+      | none => do
+        let some key ← scalarGuardKey? predicate | pure none
+        pure guards.positions[key]?
+    let some position := position? | return none
     withLocalDeclD `h (← mkAppM ``Set.Mem #[domain, point]) fun h => do
       let mut proof := h
       for _ in [:guards.depth - position - 1] do
