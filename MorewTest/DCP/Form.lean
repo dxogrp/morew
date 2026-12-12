@@ -189,16 +189,23 @@ run_elab do
       discard <| requireForm (← presentationFor source .maximize (some rows))
         (config? := some { maxSearchSteps := 1024 })
 
-private abbrev entry (x : Fin 4 → ℝ) (i : Fin 4) := x i
+private abbrev entry (x : Fin 4 → ℝ × ℝ) (i : Fin 4) := x i
 
--- Guards and domain obligations use the same coordinates before and after specialization.
+-- Coordinate changes can occur below a nonlinear head or a product projection.
 private def pointwiseLogForm := max_dcp_form_for%
-  (show Problem ((Fin 4 → ℝ) × (Fin 4 → ℝ)) (OrderDual ℝ) from
-    ⟨fun p => ∑ i, Real.log (entry p.1 i + p.2 i), fun p => ∀ i, 0 < (p.1 + p.2) i⟩)
+  (show Problem ((Fin 4 → ℝ × ℝ) × (Fin 4 → ℝ × ℝ)) (OrderDual ℝ) from
+    ⟨fun p => ∑ i, Real.log ((entry p.1 i).1 + (p.2 i).1),
+      fun p => ∀ i, 0 < ((p.1 + p.2) i).1⟩)
 
 private def diagonalLogForm := max_dcp_form_for%
-  (show Problem (Matrix (Fin 4) (Fin 4) ℝ) (OrderDual ℝ) from
-    ⟨fun P => Real.log (P.diag (Fin.last 3)), fun P => 0 < P.transpose 3 3⟩)
+  (show Problem (SymmMatrix 4) (OrderDual ℝ) from
+    ⟨fun P => Real.log (Real.sqrt (P.toMatrix.diag (Fin.last 3))),
+      fun P => 0 ≤ P.toMatrix 3 3 ∧ 1 ≤ Real.sqrt (P.toMatrix.transpose 3 3)⟩)
+
+private opaque price : ℝ := 2
+
+private def closedPriceForm := dcp_form_for%
+  (show Problem ℝ ℝ from ⟨fun x => x ^ 2 / price, fun _ => 1 ≤ price⟩)
 
 -- Each logarithm needs a different projection from the common domain.
 open Qq in
