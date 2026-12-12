@@ -163,7 +163,15 @@ private def evidencePriority (error : Expr.Error) : Nat :=
 
 /-- Prefer concrete evidence obligations across recognition alternatives. -/
 meta def preferEvidenceFailure (preferred other : Expr.Error) : Expr.Error :=
-  if evidencePriority other > evidencePriority preferred then other else preferred
+  -- At the same application, a matched rule establishes the parameter regime.
+  -- Premises of competing rules can be false in that regime.
+  if preferred.expression == other.expression &&
+      preferred.reason.hasTag (· == curvatureTag) && Match.isMissingPremise other.reason then
+    preferred
+  else if preferred.expression == other.expression &&
+      other.reason.hasTag (· == curvatureTag) && Match.isMissingPremise preferred.reason then
+    other
+  else if evidencePriority other > evidencePriority preferred then other else preferred
 
 /-- Preserve a uniform obligation when enumeration reports the same kind of missing evidence. -/
 meta def preferUniformEvidenceFailure (uniform specialized : Expr.Error) : Expr.Error :=
