@@ -21,8 +21,10 @@ namespace Morew.Elab.DCP
 open Lean Lean.Meta Qq
 open Reformulation Rewrite
 
-/-- Optional complete certificates for the exact objective and named predicates. -/
+/-- Optional certificates for the evaluation domain, objective, and named predicates. -/
 meta structure ManualCertificates where
+  /-- A `CertifiedDomain` for the current problem's feasible predicate. -/
+  domain? : Option Expr := none
   /-- A `CertifiedMin` or `CertifiedMax`, according to the presentation sense. -/
   objective? : Option Expr := none
   /-- One optional `CertifiedConstraint` per named entry; empty means all automatic. -/
@@ -91,9 +93,9 @@ private meta def selectFormDataTypes (domain : Expr) : MetaM (Expr × Expr) := d
   if input == domain then return (dataType, dataType)
   return (dataType, ← canonical input)
 
-/-- Expected types for the objective and selected rows, using the form's decision algebra. -/
+/-- Expected types for the evaluation domain, objective, and selected rows in the form's algebra. -/
 meta def manualCertificateTypes (presentation : PresentationState)
-    (predicates : Array Expr) : MetaM (Expr × Array Expr) := do
+    (predicates : Array Expr) : MetaM (Expr × Expr × Array Expr) := do
   unless ← isDefEq presentation.valueType q(ℝ) do
     throwError "DCP forms require a real-valued objective"
   let instances ← presentationFiniteInstances presentation
@@ -102,13 +104,15 @@ meta def manualCertificateTypes (presentation : PresentationState)
   let args := dataType.getAppArgs
   let certificateType (kind : Name) (source : Expr) :=
     mkAppOptM kind #[some args[0]!, some args[1]!, some args[2]!, some source]
+  let feasible ← mkFeasibleFunction presentation.domainType (presentation.constraints.map (·.predicate))
+  let domain ← certificateType ``Morew.DCP.CertifiedDomain feasible
   let objective ← certificateType (objectiveCertificateKind presentation.sense)
     presentation.objective
   let constraints ← predicates.mapM (certificateType ``Morew.DCP.CertifiedConstraint)
-  return (objective, constraints)
+  return (domain, objective, constraints)
 
-private meta def checkManual (input source certificate : Expr) (kind : Name)
-    (label : MessageData) : MetaM Domain.Manual := do
+private meta def checkCertificate (input source certificate : Expr) (kind : Name) :
+    MetaM DomainContext := do
   unless ← Morew.Elab.Evidence.complete certificate do
     throwError "explicit certificate contains unresolved terms or placeholders"
   let expected ← mkAppM kind #[source]
@@ -117,10 +121,36 @@ private meta def checkManual (input source certificate : Expr) (kind : Name)
   checkWithKernel certificate
   let domain ← mkAppM (kind ++ `domain) #[certificate]
   let convexity ← mkAppM (kind ++ `domain_convex) #[certificate]
-  let derivation ← mkAppM (kind ++ `derivation) #[certificate]
   unless ← isDefEq (← inferType domain) (← mkAppM ``Set #[input]) do
     throwError "explicit domain has the wrong decision space"
-  return { domain := { domain, convexity }, derivation, source, label }
+  return { domain, convexity }
+
+-- Only expose certificate projections and standard affine operations. In particular,
+-- a named certificate and its inline value yield the same coordinate predicates.
+private meta def exposeDomain (domain : Expr) : MetaM Expr := do
+  let (projected, _) ← Meta.transformWithCache domain {} (skipInstances := true) (pre := fun term => do
+    if term.isAppOfArity ``Morew.DCP.CertifiedDomain.domain 5 then
+      let value ← whnf term.appArg!
+      unless value.isAppOf ``Morew.DCP.CertifiedDomain.mk do return .done term
+      return .visit value.getAppArgs[4]!
+    -- Reduce the map before application to preserve the input's operation instances.
+    unless term.isAppOf ``DFunLike.coe && term.getAppNumArgs ≥ 5 do return .continue
+    let args := term.getAppArgs
+    unless args[0]!.isAppOf ``AffineMap && #[``AffineMap.fst, ``AffineMap.snd, ``AffineMap.proj,
+        ``AffineMap.comp, ``AffineMap.id, ``AffineMap.const, ``AffineMap.mk,
+        ``HAdd.hAdd, ``HSub.hSub, ``HSMul.hSMul, ``Neg.neg].any args[4]!.isAppOf do
+      return .continue
+    let f := mkAppN term.getAppFn (args.extract 0 5)
+    let reduced ← whnf f
+    if reduced == f then return .continue
+    return .visit (reduced.beta (args.extract 5 args.size)))
+  return projected
+
+private meta def checkManual (input source certificate : Expr) (kind : Name)
+    (label : MessageData) : MetaM Domain.Manual := do
+  let domain ← checkCertificate input source certificate kind
+  let derivation ← mkAppM (kind ++ `derivation) #[certificate]
+  return { domain, derivation, source, label }
 
 private meta def assembleRows (input domain : Expr) (predicates proofs : Array Expr) :
     MetaM (Expr × Expr) := do
@@ -150,6 +180,11 @@ private meta def buildWithAlgebra (presentation : PresentationState)
     (manual : ManualCertificates) (session : AnalysisSession) (canonical : Expr) : FormM Expr := do
   let input := presentation.domainType
   let feasible ← mkAppM ``Morew.Problem.feasible #[canonical]
+  let supplied? ← manual.domain?.mapM fun certificate =>
+    checkAt feasible m!"evaluation domain" do
+      let context ← checkCertificate input feasible certificate ``Morew.DCP.CertifiedDomain
+      let included ← mkAppM ``Morew.DCP.CertifiedDomain.feasible_mem_domain #[certificate]
+      return ({ context with domain := ← exposeDomain context.domain }, included)
   let mut manuals : Array Domain.Manual := #[]
   if let some certificate := manual.objective? then
     let kind := objectiveCertificateKind presentation.sense
@@ -187,19 +222,17 @@ private meta def buildWithAlgebra (presentation : PresentationState)
         parts.mapM (mkLambdaFVars #[point, hypothesis])
     let mut manualGuard? := none
     if let some manualIndex := manualIndices[index]! then
-      let normalization? := if decomposition.predicates.isEmpty ||
-          decomposition.predicates == #[entry.predicate] then none else some decomposition.equivalence
       manualGuard? := some guards.size
       guards := guards.push {
         predicate := entry.predicate, included := originalProjections[index]!, source := entry.predicate
-        label := entry.name, manual? := some manualIndex, normalization? }
+        label := entry.name, manual? := some manualIndex }
     let start := guards.size
     for (predicate, included) in decomposition.predicates.zip projections do
       guards := guards.push {
         predicate, included, label := entry.name, source := entry.predicate
-        required := manualGuard?.isNone, coveredBy? := manualGuard? }
+        required := manualGuard?.isNone }
     blocks := blocks.push { decomposition, start, manualGuard? }
-  let inferred ← ExceptT.mk (Domain.infer session input feasible guards manuals)
+  let inferred ← ExceptT.mk (Domain.infer session input feasible guards manuals supplied?)
   let mut rows := #[]
   for block in blocks do
     if let some index := block.manualGuard? then
@@ -226,6 +259,7 @@ private meta def buildWithAlgebra (presentation : PresentationState)
         match ← session.derive presentation.objective inferred.domain curvature with
         | .ok result => pure result
         | .error error =>
+          if error.reason.hasTag (· == `morew.dcp.domainEvidence) then throwError error.reason
           throwError m!"{error.reason}\nSupply an objective certificate with `dcp using ...`."
   let (table, feasibleIff) ← assembleRows input inferred.domain.domain
     (presentation.constraints.map (·.predicate)) rows
@@ -286,8 +320,8 @@ private meta def buildFormCore (presentation : PresentationState)
   finally session.traceSearch
 
 /-- Build a kernel-checked DCP form without changing the original objective or feasibility.
-All retries share one analysis budget. Explicit evidence must match the exact source,
-and its domain must contain every originally feasible point. Caller state is preserved. -/
+Explicit evidence must match the exact source, and its domain must contain every originally
+feasible point. Caller state is preserved. -/
 meta def buildForm (presentation : PresentationState) (manual : ManualCertificates := {})
     (config? : Option Config := none) (evidence : EvidenceProvider := {}) :
     MetaM (Except Expr.Error Expr) :=

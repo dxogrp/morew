@@ -36,9 +36,9 @@ private meta def presentationFor (source : Expr) (sense : ObjectiveSense := .min
       { name := Name.mkSimple s!"row{i}", predicate } }
 
 private meta def requireForm (presentation : Elab.Reformulation.PresentationState)
-    (manual : ManualCertificates := {}) (config? : Option Elab.DCP.Config := none) : MetaM Expr := do
+    (manual : ManualCertificates := {}) : MetaM Expr := do
   let before ← getMCtx
-  let result ← buildForm presentation manual config?
+  let result ← buildForm presentation manual
   assertExprMVarStateUnchanged before "DCP form assembly"
   let .ok form := result | do
     let .error error := result | unreachable!
@@ -51,9 +51,9 @@ private meta def requireForm (presentation : Elab.Reformulation.PresentationStat
   return form
 
 private meta def rejectForm (presentation : Elab.Reformulation.PresentationState)
-    (manual : ManualCertificates := {}) (config? : Option Elab.DCP.Config := none) : MetaM Unit := do
+    (manual : ManualCertificates := {}) : MetaM Unit := do
   let before ← getMCtx
-  let .error error ← buildForm presentation manual config?
+  let .error error ← buildForm presentation manual
     | throwError "unsupported DCP problem was certified"
   assertExprMVarStateUnchanged before "failed DCP form assembly"
   if (← error.reason.toString).isEmpty then throwError "form rejection has no explanation"
@@ -66,16 +66,17 @@ private meta def assertFailure (term : TSyntax `term) (sense : ObjectiveSense :=
 
 local syntax "dcp_form_for% " term : term
 local syntax "max_dcp_form_for% " term : term
-local syntax "dcp_form_rows% " term " using " "[" term,* "]" : term
+local syntax "dcp_form_rows% " term " using " "[" term,* "]" (" (" &"domain" " := " term ")")? : term
 
 local elab_rules : term
 | `(dcp_form_for% $source:term) => do
   requireForm (← presentationFor (← Affine.elaborate source))
 | `(max_dcp_form_for% $source:term) => do
   requireForm (← presentationFor (← Affine.elaborate source) .maximize)
-| `(dcp_form_rows% $source:term using [$rows:term,*]) => do
+| `(dcp_form_rows% $source:term using [$rows:term,*] $[(domain := $cert:term)]?) => do
   let rows ← rows.getElems.mapM Affine.elaborate
   requireForm (← presentationFor (← Affine.elaborate source) .minimize (some rows))
+    { domain? := ← cert.mapM Affine.elaborate }
 
 def boundedProblem : Problem ℝ ℝ where
   objective x := x ^ 2
@@ -119,26 +120,12 @@ def minLogForm := dcp_form_for%
 def strictLogForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => 0 < x⟩)
 
--- Exact guard projections use the original set membership and share evidence charges.
+-- Unrelated membership instances cannot change the guard or its projection.
 open Qq in
 run_elab do
-  let predicate : Q(ℝ → Prop) := q(fun x : ℝ => 0 < x)
-  let target := q(Set.ofPred $predicate)
-  for steps in #[0, 1] do
-    let session ← AnalysisSession.create (some { maxSearchSteps := steps })
-    let domain ← session.intersectDomain q(Set.univ : Set ℝ) target
-    let mapsTo ← mkAppM ``Set.MapsTo #[q(fun x : ℝ => x), domain, q(Set.Ioi (0 : ℝ))]
-    let convexity := q((convex_univ (𝕜 := ℝ)).inter (convex_Ioi (0 : ℝ)))
-    let ctx ← Check.Context.create session { domain, convexity }
-    withLocalDecl `other .instImplicit q(Membership ℝ (Set ℝ)) fun _ => do
-      match ← (Check.mapsTo ctx mapsTo predicate).run with
-      | .ok proof =>
-        unless steps > 0 && (← isDefEq (← inferType proof) mapsTo) do
-          throwError "expected the exact domain projection"
-        MorewTest.checkCompleteWithKernel proof "incomplete guard projection"
-      | .error error =>
-        unless steps == 0 && error.reason.hasTag (· == `morew.dcp.domainEvidence) do
-          throwError "guard failure lost its domain obligation {error.reason}"
+  let presentation ← presentationFor (mkConst ``logProblem) .maximize (some #[q(fun x : ℝ => 0 < x)])
+  withLocalDecl `other .instImplicit q(Membership ℝ (Set ℝ)) fun _ => do
+    discard <| requireForm presentation
 
 -- Exact guards remain usable in either order, even with many unrelated rows.
 open Qq in
@@ -161,10 +148,9 @@ run_elab do
   let rows := caps.push q(fun x : ℝ => x ≥ 1)
   for ordered in #[rows, rows.reverse] do
     let presentation ← presentationFor (mkConst ``logProblem) .maximize (some ordered)
-    discard <| requireForm presentation (config? := some { maxSearchSteps := 256 })
+    discard <| requireForm presentation
 
--- Uniform analysis may fail before coordinate enumeration. The probe must
--- leave enough of the shared budget to check every concrete log and root.
+-- Coordinate bounds can cover every term of a finite sum.
 open Qq in
 run_elab do
   let source ← Affine.elaborate (← `(show Problem ((Fin 10 → ℝ) × (Fin 10 → ℝ)) (OrderDual ℝ) from
@@ -176,7 +162,7 @@ run_elab do
     rows := rows.push q(fun p : (Fin 10 → ℝ) × (Fin 10 → ℝ) => 0 ≤ p.2 $k)
   discard <| requireForm (← presentationFor source .maximize (some rows))
 
--- Shared parameters should not connect every coordinate before trying transitivity.
+-- A common parameter margin may come from a hypothesis or a constraint.
 open Qq in
 run_elab do
   let source ← Affine.elaborate (← `(show Problem (Fin 16 → ℝ) (OrderDual ℝ) from
@@ -187,7 +173,6 @@ run_elab do
       pure q(fun x : Fin 16 → ℝ => $δ ≤ x $k)
     let verify (rows : Array Expr) : MetaM Unit := do
       discard <| requireForm (← presentationFor source .maximize (some rows))
-        (config? := some { maxSearchSteps := 1024 })
     withLocalDeclD `hδ q($δ ≥ 1) fun _ => verify rows
     verify (rows.push q(fun _ : Fin 16 → ℝ => 1 ≤ $δ))
 
@@ -202,7 +187,7 @@ private def pointwiseLogForm := max_dcp_form_for%
 private def diagonalLogForm := max_dcp_form_for%
   (show Problem (SymmMatrix 4) (OrderDual ℝ) from
     ⟨fun P => Real.log (Real.sqrt (P.toMatrix.diag (Fin.last 3))),
-      fun P => 0 ≤ P.toMatrix 3 3 ∧ 1 ≤ Real.sqrt (P.toMatrix.transpose 3 3)⟩)
+      fun P => 1 ≤ P.toMatrix.transpose 3 3⟩)
 
 private def shiftedDiagonalLogForm := max_dcp_form_for%
   (show Problem (SymmMatrix 3) (OrderDual ℝ) from
@@ -240,24 +225,16 @@ run_elab do
   let presentation ← presentationFor (mkConst ``logProblem) .maximize (some rows)
   discard <| requireForm { presentation with objective }
 
--- Coordinate enumeration and written literals can use different Fin constructors.
-open Qq in
+-- Definitionally equal Fin coordinates agree, while a different index is unguarded.
 run_elab do
-  let session ← AnalysisSession.create
-  let base := q(Set.univ : Set ((Fin 3 → ℝ) × ℝ))
-  let predicate : Q(((Fin 3 → ℝ) × ℝ) → Prop) := q(fun p => p.1 1 > 0)
-  let domain ← session.intersectDomain base q(Set.ofPred $predicate)
-  let target := q(Set.Ioi (0 : ℝ))
-  for source in #[q(fun p : (Fin 3 → ℝ) × ℝ => p.1 (Fin.ofNat 3 1)),
-      q(fun p : (Fin 3 → ℝ) × ℝ => (fun x : Fin 3 → ℝ => x ⟨1, by decide⟩) p.1)] do
-    let some proof ← session.guardProjection? domain source target
-      | throwError "missed a definitionally equal coordinate guard"
-    unless ← isDefEq (← inferType proof) (← mkAppM ``Set.MapsTo #[source, domain, target]) do
-      throwError "the guard projection changed the coordinate"
-    MorewTest.checkCompleteWithKernel proof "incomplete coordinate guard projection"
-  let other := q(fun p : (Fin 3 → ℝ) × ℝ => p.1 2)
-  unless (← session.guardProjection? domain other target).isNone do
-    throwError "the guard projection crossed coordinates"
+  for term in #[
+      ← `(show Problem (Fin 3 → ℝ) (OrderDual ℝ) from
+        ⟨fun x => Real.log (x (Fin.ofNat 3 1)), fun x => x 1 > 0⟩),
+      ← `(show Problem (Fin 3 → ℝ) (OrderDual ℝ) from
+        ⟨fun x => Real.log (x ⟨1, by decide⟩), fun x => x 1 > 0⟩)] do
+    discard <| requireForm (← presentationFor (← Affine.elaborate term) .maximize)
+  assertFailure (← `(show Problem (Fin 3 → ℝ) (OrderDual ℝ) from
+    ⟨fun x => Real.log (x 2), fun x => x 1 > 0⟩))
 
 def reversedMarginLogForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from ⟨Real.log, fun x => x ≥ 1⟩)
@@ -351,10 +328,16 @@ def specializedBridgeForm (a b : ℝ) (_h : b ≤ a) := max_dcp_form_for%
     ⟨fun p => ∑ i, Real.log (p.1 i),
       fun p => (∀ i, p.2 i ≤ p.1 i) ∧ 1 ≤ b ∧ a ≤ p.2 0 ∧ p.2 1 = p.2 0⟩)
 
--- Projection after indexing retains both the family and the selected component.
+-- A bridge preserves its coordinate across families and post-index projections.
 def projectedBridgeForm := max_dcp_form_for%
-  (show Problem ((Fin 2 → ℝ × ℝ) × ℝ) (OrderDual ℝ) from
-    ⟨fun p => Real.log (p.1 0).1, fun p => 1 ≤ p.2 ∧ ∀ i, p.2 ≤ (p.1 i).1⟩)
+  (show Problem ((Fin 2 → ℝ × ℝ) × (Fin 2 → ℝ)) (OrderDual ℝ) from
+    ⟨fun p => Real.log (p.1 0).1, fun p =>
+      1 ≤ (p.1 0).2 ∧ (∀ i, (p.1 i).2 ≤ p.2 i) ∧ ∀ i, p.2 i ≤ (p.1 i).1⟩)
+
+run_elab do
+  assertFailure (← `(show Problem ((Fin 2 → ℝ × ℝ) × (Fin 2 → ℝ)) (OrderDual ℝ) from
+    ⟨fun p => Real.log (p.1 0).1, fun p =>
+      1 ≤ (p.1 1).2 ∧ (∀ i, (p.1 i).2 ≤ p.2 i) ∧ ∀ i, p.2 i ≤ (p.1 i).1⟩))
 
 -- The structural product rule needs the coordinate guard inside the affine sum.
 def weightedLogForm (a : ℝ) (_ha : 0 ≤ a) := max_dcp_form_for%
@@ -383,41 +366,43 @@ def emptyFamilyForm := dcp_form_for%
   (show Problem ℝ ℝ from
     ⟨fun _ => 0, fun x => ∀ i ∈ (∅ : Finset ℕ), Real.log x ≤ (i : ℝ)⟩)
 
--- A later affine guard supplies the square-root domain within the search limit.
-set_option morew.dcp.maxSearchSteps 1024 in
-def iterativeForm := max_dcp_form_for%
-  (show Problem ℝ (OrderDual ℝ) from
-    ⟨fun x => Real.log (Real.sqrt x), fun x => 1 ≤ Real.sqrt x ∧ 0 ≤ x⟩)
-
-example (x : ℝ) : (iterativeForm.data.rows (0 : Fin 1)).predicate x ↔
-    1 ≤ Real.sqrt x ∧ 0 ≤ x := Iff.rfl
-
-set_option morew.dcp.maxSearchSteps 1024 in
-def reorderedIterativeForm := max_dcp_form_for%
-  (show Problem ℝ (OrderDual ℝ) from
-    ⟨fun x => Real.log (Real.sqrt x), fun x => 0 ≤ x ∧ 1 ≤ Real.sqrt x⟩)
-
-example (x : ℝ) : (reorderedIterativeForm.data.rows (0 : Fin 1)).predicate x ↔
-    0 ≤ x ∧ 1 ≤ Real.sqrt x := Iff.rfl
+-- Only the affine guards are available to the objective, in either row order.
+run_elab do
+  for term in #[
+      ← `(show Problem ℝ (OrderDual ℝ) from
+        ⟨fun x => Real.log (Real.sqrt x), fun x => 1 ≤ Real.sqrt x ∧ 0 ≤ x⟩),
+      ← `(show Problem ℝ (OrderDual ℝ) from
+        ⟨fun x => Real.log (Real.sqrt x), fun x => 0 ≤ x ∧ 1 ≤ Real.sqrt x⟩)] do
+    let presentation ← presentationFor (← Affine.elaborate term) .maximize
+    let .error error ← buildForm presentation
+      | throwError "nonlinear constraint supplied a domain condition"
+    unless ← isDefEq error.expression presentation.objective do
+      throwError "the square-root row should be certified on the affine domain"
 
 def chainedGuardProblem : Problem ℝ ℝ where
   objective x := -Real.log (Real.sqrt x)
   feasible x := 1 ≤ Real.log (Real.sqrt x) ∧ 1 ≤ Real.sqrt x ∧ 0 ≤ x
 
--- Depth-prioritized admission preserves all named rows in source order.
+private def rootDomain : CertifiedDomain chainedGuardProblem.feasible :=
+  .positive (AffineMap.id ℝ ℝ) fun _ hx =>
+    Real.sqrt_pos.mp (lt_of_lt_of_le zero_lt_one hx.2.1)
+
+-- Explicit positivity suffices for both a nonlinear row and the objective.
 def chainedGuardForm : DCP.Form chainedGuardProblem := dcp_form_rows% chainedGuardProblem using
   [fun x : ℝ => 1 ≤ Real.log (Real.sqrt x), fun x : ℝ => 1 ≤ Real.sqrt x, fun x : ℝ => 0 ≤ x]
+  (domain := rootDomain)
 
+example : chainedGuardForm.data.toProblem = chainedGuardProblem := chainedGuardForm.represents
 example (x : ℝ) : (chainedGuardForm.data.rows (0 : Fin 3)).predicate x ↔
     1 ≤ Real.log (Real.sqrt x) := Iff.rfl
 example (x : ℝ) : (chainedGuardForm.data.rows (1 : Fin 3)).predicate x ↔
     1 ≤ Real.sqrt x := Iff.rfl
 example (x : ℝ) : (chainedGuardForm.data.rows (2 : Fin 3)).predicate x ↔ 0 ≤ x := Iff.rfl
 
--- A later guard of the same depth can supply a domain for a retry.
-def equalDepthRetryForm := max_dcp_form_for%
-  (show Problem ℝ (OrderDual ℝ) from
-    ⟨Real.log, fun x => 0 ≤ Real.log x ∧ 1 ≤ x - Real.exp (-x)⟩)
+run_elab do
+  assertFailure (← `(chainedGuardProblem)) .minimize
+  assertFailure (← `(show Problem ℝ (OrderDual ℝ) from
+    ⟨Real.log, fun x => 0 ≤ Real.log x ∧ 1 ≤ x - Real.exp (-x)⟩))
 
 def intervalGuardForm := max_dcp_form_for%
   (show Problem ℝ (OrderDual ℝ) from
@@ -426,15 +411,17 @@ def intervalGuardForm := max_dcp_form_for%
 example (x : ℝ) : (intervalGuardForm.data.rows (0 : Fin 1)).predicate x ↔
     x ∈ Set.Icc 1 (Real.sqrt x + 1) := Iff.rfl
 
--- Nonlinear guards and atom ranges can establish a later expression's domain.
-def rangeForm := max_dcp_form_for%
-  (show Problem (ℝ × ℝ) (OrderDual ℝ) from
-    ⟨fun x => Real.sqrt x.2, fun x => x.1 ^ 2 ≤ x.2⟩)
+-- A nonlinear epigraph supplies nonnegativity only through an explicit proof.
+private def squareEpigraph : Problem (ℝ × ℝ) (OrderDual ℝ) :=
+  ⟨fun p => Real.sqrt p.2, fun p => p.1 ^ 2 ≤ p.2⟩
 
-def rangeWithReindexingForm (j : Fin 2 → Fin 2) := max_dcp_form_for%
-  (show Problem (((Fin 2 → ℝ) × ℝ) × ℝ) (OrderDual ℝ) from
-    ⟨fun x => Real.sqrt x.2,
-      fun x => (∀ i, x.1.1 (j i) ≤ x.1.1 i) ∧ (1 ≤ x.1.1 0) ∧ x.1.2 ^ 2 ≤ x.2⟩)
+private def epigraphDomain : CertifiedDomain squareEpigraph.feasible :=
+  .lowerBound AffineMap.snd 0 fun p h => (sq_nonneg p.1).trans h
+
+run_elab do
+  let presentation ← presentationFor (mkConst ``squareEpigraph) .maximize
+  rejectForm presentation
+  discard <| requireForm presentation { domain? := some (mkConst ``epigraphDomain) }
 
 def sqrtProblem : Problem ℝ (OrderDual ℝ) where
   objective := Real.sqrt
@@ -524,6 +511,21 @@ run_elab do
     ⟨Real.log, fun x => letI : LE ℝ := ⟨fun _ _ => True⟩; 1 ≤ x⟩))
 
 -- Manual certificates are checked on their own domains, then restricted by assembly.
+private def identityOn (d : CertifiedDomain (fun x : ℝ => 0 ≤ x)) : CertifiedMin (@id ℝ) where
+  domain := d.domain
+  domain_convex := d.domain_convex
+  derivation := (Derivation.affine d.domain_convex (AffineMap.id ℝ ℝ)).weaken .affineConvex
+
+-- A supplied domain can be opaque to automatic evidence discovery.
+run_elab do
+  let source ← Affine.elaborate (← `(show Problem ℝ ℝ from ⟨id, fun x => 0 ≤ x⟩))
+  let presentation ← presentationFor source
+  let objective ← Affine.elaborate (← `(identityOn))
+  forallTelescope (← inferType objective) fun args _ => do
+    let manual := mkApp objective args[0]!
+    rejectForm presentation { objective? := some manual }
+    discard <| requireForm presentation { objective? := some manual, domain? := some args[0]! }
+
 private def manualObjective : CertifiedMax Real.log where
   domain := Set.Ioi 0
   domain_convex := convex_Ioi 0
@@ -537,18 +539,6 @@ run_elab do
   let type ← mkAppM ``PartialOrder #[mkConst ``Real]
   withLocalDecl `foreignOrder .instImplicit type fun _ => do
     discard <| requireForm presentation { objective? := some objective }
-
-run_elab do
-  let source ← Affine.elaborate (← `(show Problem ℝ (OrderDual ℝ) from
-    ⟨Real.log, fun x => 1 ≤ x⟩))
-  let presentation ← presentationFor source .maximize
-  let objective ← Affine.elaborate (← `(manualObjective))
-  let .error error ← buildForm presentation { objective? := some objective }
-      (some { maxSearchSteps := 1 }) | throwError "manual inclusion exceeded the search budget"
-  unless ← isDefEq error.expression presentation.objective do
-    throwError "manual inclusion failure did not identify its source"
-  unless ((← error.reason.toString).splitOn "morew.dcp.maxSearchSteps").length > 1 do
-    throwError "manual inclusion did not report search exhaustion"
 
 private def manualMinObjective : CertifiedMin (fun x : ℝ => -Real.log x) where
   domain := Set.Ioi 0
@@ -657,18 +647,6 @@ run_elab do
   let presentation ← presentationFor source .maximize (some rows)
   let certificate ← Affine.elaborate (← `(hiddenBoundCertificate))
   discard <| requireForm presentation { constraints := #[none, some certificate] }
-
-private def affineChild (x : ℝ) : ℝ := x + x
-
--- The complete form shares limits across named rows and objective certification.
-run_elab do
-  let source ← Affine.elaborate (← `(show Problem ℝ ℝ from
-    ⟨fun x => affineChild x, fun x => affineChild x ≤ 2⟩))
-  let presentation ← presentationFor source
-  rejectForm presentation {} (some { maxExpansionSteps := 1 })
-  discard <| requireForm presentation {} (some { maxExpansionDepth := 1, maxExpansionSteps := 2 })
-  rejectForm presentation {} (some { maxSearchSteps := 0 })
-  discard <| requireForm presentation
 
 end
 
