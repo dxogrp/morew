@@ -68,8 +68,6 @@ private def zeroAbove (x : ℝ) : ℝ := min x 0
 @[morew_dcp] private def zeroAboveAtom : Atom (Set.Ici 0) .constant zeroAbove where
   sound := ⟨convex_Ici 0, 0, fun _ hx => min_eq_right hx⟩
 
-private def wrappedOne (x : ℝ) : ℝ := one x
-
 section
 
 attribute [local irreducible] one zeroAbove
@@ -83,34 +81,24 @@ run_elab do
     let domain ← univDomain source
     for required in #[Curvature.constant, .affine, .convex, .concave] do
       check source domain required
-      check source domain required true (some { maxExpansionDepth := 0 })
   for term in #[
       ← `(fun x : ℝ => |one x|),
       ← `(fun x : ℝ => dotProduct ![(-1 : ℝ), 2] ![one x, one (-x)]),
       ← `(fun x : ℝ => Real.log (Real.exp (one x))),
       ← `(fun x : ℝ => Real.log (one (Real.sin x)))] do
     assertDCP term .constant
-    withoutExpansion term .constant
   let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => Real.exp (one x)))
   for selection in #[Morew.Elab.DCP.AtomSelection.declaration ``Morew.DCP.Atoms.exp,
       .certificate (mkConst ``Morew.DCP.Atoms.exp)] do
-    check source (← univDomain source) .constant true (some { maxExpansionDepth := 0 })
+    check source (← univDomain source) .constant
       (selection? := some selection)
 
--- A compatible outer atom may still need a stronger curvature proof for its child.
+-- Stronger child curvature can discharge a nonmonotone outer atom.
 run_elab do
-  for term in #[
-      ← `(fun x : ℝ => |Real.exp (one x)|),
-      ← `(fun x : ℝ => |Real.exp (wrappedOne x)|)] do
-    let source ← MorewTest.Affine.elaborate term
-    let domain ← univDomain source
-    check source domain .convex true (some { maxExpansionSteps := 1 })
-    check source domain .convex true (some { maxExpansionSteps := 1 })
-      (selection? := some (.declaration ``Morew.DCP.Atoms.abs))
-  withoutExpansion (← `(fun x : ℝ => |Real.exp (one x)|)) .convex true
-    (some (.declaration ``Morew.DCP.Atoms.abs))
-  -- Native arithmetic also retries children with constant-input composition enabled.
-  withoutExpansion (← `(fun x : ℝ => Real.exp (one x) + x)) .affine
+  let term ← `(fun x : ℝ => |Real.exp (one x)|)
+  assertDCP term .convex
+  assertDCP term .convex (selection? := some (.declaration ``Morew.DCP.Atoms.abs))
+  assertDCP (← `(fun x : ℝ => Real.exp (one x) + x)) .affine
 
 -- A constant outer atom needs only domain evidence, even without monotonicity metadata.
 run_elab do
@@ -118,14 +106,11 @@ run_elab do
   let atom ← MorewTest.Affine.elaborate
     (← `(show Atom Set.univ .constant one from { sound := oneAtom.sound }))
   check source (← univDomain source) .constant (selection? := some (.certificate atom))
-  check source (← univDomain source) .constant true (some { maxExpansionDepth := 0 })
-    (selection? := some (.certificate atom))
   let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => zeroAbove ((Real.sin x) ^ 2)))
   for required in #[Curvature.constant, .affine, .convex, .concave] do
     check source (← univDomain source) required
-    check source (← univDomain source) required true (some { maxExpansionDepth := 0 })
-  withoutExpansion (← `(fun x : ℝ => zeroAbove (Real.exp x))) .constant
-  withoutExpansion (← `(fun x : ℝ => zeroAbove (-(Real.exp x)))) .constant false
+  assertDCP (← `(fun x : ℝ => zeroAbove (Real.exp x))) .constant
+  assertRejected (← `(fun x : ℝ => zeroAbove (-(Real.exp x)))) .constant
 
 -- Constancy is relative to the supplied domain; composition must retain that premise.
 run_elab do
@@ -136,10 +121,9 @@ run_elab do
       ← `(fun x : ℝ => dotProduct ![(-1 : ℝ), 2] ![zeroAbove x, one x])] do
     let source ← MorewTest.Affine.elaborate term
     check source { domain, convexity } .constant
-    check source { domain, convexity } .constant true (some { maxExpansionDepth := 0 })
     check source (← univDomain source) .constant false
   let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => |-(one x)|))
-  check source (← univDomain source) .constant true (some { maxExpansionDepth := 0 })
+  check source (← univDomain source) .constant
   check source (← univDomain source) .constant false
     (selection? := some (.declaration ``Morew.DCP.Atoms.absNonneg))
   for term in #[
@@ -150,29 +134,24 @@ run_elab do
         letI : Mul ℝ := ⟨fun _ _ => x⟩
         dotProduct ![(1 : ℝ), 2] ![one x, one x])] do
     assertRejected term .constant
-    withoutExpansion term .constant false
 
--- Only the checked child supplies this range, without unfolding value helpers.
+-- The registered child supplies its positive range.
 run_elab do
-  withoutExpansion (← `(fun x : ℝ => zeroAbove (one x))) .constant
-  withoutExpansion (← `(fun x : ℝ => zeroAbove (wrappedOne x))) .constant false
+  assertDCP (← `(fun x : ℝ => zeroAbove (one x))) .constant
 
 end
 
 private def aTwiceConvexAtom : Atom Set.univ .convex twice where
   sound := twiceAtom.sound.1
 
-private def affineChild (x : ℝ) : ℝ := x + x
-
 section
 
 attribute [local morew_dcp] aTwiceConvexAtom
 attribute [local irreducible] twice
 
--- Speculative constancy must not consume the helper budget of a compatible atom.
+-- A convex registration for the same function cannot hide its affine registration.
 run_elab do
-  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => twice (affineChild x)))
-  check source (← univDomain source) .affine true (some { maxExpansionSteps := 1 })
+  assertDCP (← `(fun x : ℝ => twice (x + x))) .affine
 
 end
 
@@ -192,7 +171,7 @@ run_elab do
     let domain ← univDomain source
     check source domain .convex
       (selection? := some (.declaration ``lowerBoundedScaleAtom))
-    check source domain .convex true (some { maxExpansionDepth := 0 })
+    check source domain .convex
   for (term, parameterCount, success) in #[
       (← `(fun x : ℝ => let a : ℝ := 0; lowerBoundedScale a x), 0, false),
       (← `(fun a x : ℝ => let b := a; lowerBoundedScale b x), 1, false),
@@ -203,46 +182,35 @@ run_elab do
       let domain ← univDomain source
       check source domain .convex success
         (selection? := some (.declaration ``lowerBoundedScaleAtom))
-      check source domain .convex success (some { maxExpansionDepth := 0 })
+      check source domain .convex success
 
--- Retrying with constant inputs reuses the already matched atom and its premise.
+-- Explicit selection retains the atom premise even for a constant input.
 run_elab do
-  let term ← MorewTest.Affine.elaborate (←
-    `(fun (a : ℝ) (_ : PLift (1 ≤ a)) => fun _ : ℝ => lowerBoundedScale a 3))
-  lambdaBoundedTelescope term 2 fun parameters source => do
-    let witness ← mkProjection parameters[1]! `down
-    let premise ← inferType witness
-    let requests ← IO.mkRef (0 : Nat)
-    let evidence : Morew.Elab.DCP.EvidenceProvider := { prove? := fun goal => do
-      unless ← isDefEq goal premise do return none
-      requests.modify (· + 1)
-      return some witness }
-    check source (← univDomain source) .constant (evidence := evidence)
-      (selection? := some (.declaration ``lowerBoundedScaleAtom))
-    unless (← requests.get) == 1 do
-      throwError "constant-input search repeated the atom premise"
+  let selection := some (Morew.Elab.DCP.AtomSelection.declaration ``lowerBoundedScaleAtom)
+  assertDCP (← `(fun (a : ℝ) (_ : 1 ≤ a) (_ : ℝ) => lowerBoundedScale a 3)) .constant 2 selection
+  assertRejected (← `(fun (a : ℝ) (_ : ℝ) => lowerBoundedScale a 3)) .constant 1 selection
 
 run_elab do
-  withoutExpansion (← `(fun x : ℝ => rise (x ^ 2))) .convex
-  withoutExpansion (← `(fun x : ℝ => fall (-(x ^ 2)))) .convex
-  withoutExpansion (← `(fun x : ℝ => fall (x ^ 2))) .convex false
+  assertDCP (← `(fun x : ℝ => rise (x ^ 2))) .convex
+  assertDCP (← `(fun x : ℝ => fall (-(x ^ 2)))) .convex
+  assertRejected (← `(fun x : ℝ => fall (x ^ 2))) .convex
   -- The registered affine and constant curvatures must weaken before nonlinear composition.
-  withoutExpansion (← `(fun x : ℝ => reverse (-(x ^ 2)))) .convex
-  withoutExpansion (← `(fun x : ℝ => reverse (x ^ 2))) .concave
-  withoutExpansion (← `(fun x : ℝ => one (x ^ 2))) .convex
-  withoutExpansion (← `(fun x : ℝ => one (-(x ^ 2)))) .concave
+  assertDCP (← `(fun x : ℝ => reverse (-(x ^ 2)))) .convex
+  assertDCP (← `(fun x : ℝ => reverse (x ^ 2))) .concave
+  assertDCP (← `(fun x : ℝ => one (x ^ 2))) .convex
+  assertDCP (← `(fun x : ℝ => one (-(x ^ 2)))) .concave
 
 -- Registered affine arguments compose without unfolding or monotonicity evidence.
 run_elab do
-  withoutExpansion (← `(fun x : ℝ => (twice x) ^ 2)) .convex
-  withoutExpansion (← `(fun x : ℝ => |twice x|)) .convex
-  withoutExpansion (← `(fun x : ℝ => twice (twice x))) .affine
-  withoutExpansion (← `(fun x : ℝ => one (twice x))) .constant
+  assertDCP (← `(fun x : ℝ => (twice x) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => |twice x|)) .convex
+  assertDCP (← `(fun x : ℝ => twice (twice x))) .affine
+  assertDCP (← `(fun x : ℝ => one (twice x))) .constant
   let domain ← `(Set.Ici (0 : ℝ))
   let convexity ← `(convex_Ici (𝕜 := ℝ) (0 : ℝ))
-  onWithoutExpansion (← `(fun x : ℝ => (clipped x) ^ 2)) domain convexity .convex
-  onWithoutExpansion (← `(fun x : ℝ => clipped (clipped x))) domain convexity .affine
-  withoutExpansion (← `(fun x : ℝ => clipped (clipped x))) .affine false
+  assertDCPOn (← `(fun x : ℝ => (clipped x) ^ 2)) domain convexity .convex
+  assertDCPOn (← `(fun x : ℝ => clipped (clipped x))) domain convexity .affine
+  assertRejected (← `(fun x : ℝ => clipped (clipped x))) .affine
 
 -- Fixed linear operators compose atoms affine only on the supplied domain.
 run_elab do
@@ -255,9 +223,8 @@ run_elab do
       ← `(fun x : ℝ => Matrix.vecMul ![clipped x, x] !![(-1 : ℝ); 2] 0)] do
     let source ← MorewTest.Affine.elaborate term
     check source { domain, convexity } .affine
-    check source { domain, convexity } .affine true (some { maxExpansionDepth := 0 })
     check source (← univDomain source) .affine false
-  onWithoutExpansion (← `(fun x : ℝ => Real.exp (dotProduct ![(-1 : ℝ), 2] ![clipped x, x])))
+  assertDCPOn (← `(fun x : ℝ => Real.exp (dotProduct ![(-1 : ℝ), 2] ![clipped x, x])))
     (← `(Set.Ici (0 : ℝ))) (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ))) .convex
 
 section
@@ -272,8 +239,7 @@ run_elab do
       ← `(fun x : ℝ => Matrix.mulVec !![(-1 : ℝ), 2] ![twice x, x] 0),
       ← `(fun x : ℝ => Matrix.vecMul ![twice x, x] !![(-1 : ℝ); 2] 0)] do
     assertDCP term .affine
-    withoutExpansion term .affine
-  withoutExpansion (← `(fun x : ℝ => Real.exp (Matrix.vecMul ![twice x, x] !![(-1 : ℝ); 2] 0)))
+  assertDCP (← `(fun x : ℝ => Real.exp (Matrix.vecMul ![twice x, x] !![(-1 : ℝ); 2] 0)))
     .convex
 
 end
@@ -289,14 +255,6 @@ run_elab do
         dotProduct ![(1 : ℝ), 2] ![twice x, x])] do
     assertRejected term .affine
 
-private meta def withScalarParameter (term : TSyntax `term) (required : Curvature)
-    (success : Bool := true) : TermElabM Unit := do
-  let expression ← MorewTest.Affine.elaborate term
-  lambdaBoundedTelescope expression 1 fun _ source => do
-    let domain ← univDomain source
-    check source domain required success
-    check source domain required success (some { maxExpansionDepth := 0 })
-
 -- Fixed scalars of unknown sign preserve registered affine and constant operands.
 run_elab do
   for term in #[
@@ -306,25 +264,23 @@ run_elab do
       ← `(fun (a : ℝ) (x : ℝ) => twice x • a),
       ← `(fun (a : ℝ) (x : ℝ) => twice x / a)] do
     for required in #[Curvature.affine, .convex, .concave] do
-      withScalarParameter term required
+      assertDCP term required 1
   for term in #[
       ← `(fun (a : ℝ) (x : ℝ) => a * one x),
       ← `(fun (a : ℝ) (x : ℝ) => one x * a),
       ← `(fun (a : ℝ) (x : ℝ) => a • one x),
       ← `(fun (a : ℝ) (x : ℝ) => one x • a),
       ← `(fun (a : ℝ) (x : ℝ) => one x / a)] do
-    withScalarParameter term .constant
-  withScalarParameter (← `(fun (a : ℝ) (x : ℝ) => (a * twice x) ^ 2)) .convex
+    assertDCP term .constant 1
+  assertDCP (← `(fun (a : ℝ) (x : ℝ) => (a * twice x) ^ 2)) .convex 1
   assertDCP (← `(fun x : ℝ => twice x / 0)) .affine
   assertDCP (← `(fun x : ℝ => one x / 0)) .constant
-  withoutExpansion (← `(fun x : ℝ => twice x / 0)) .affine
-  withoutExpansion (← `(fun x : ℝ => one x / 0)) .constant
   for term in #[
       ← `(fun (a : ℝ) (x : ℝ) => a * rise x),
       ← `(fun (a : ℝ) (x : ℝ) => rise x * a),
       ← `(fun (a : ℝ) (x : ℝ) => a • rise x),
       ← `(fun (a : ℝ) (x : ℝ) => rise x / a)] do
-    withScalarParameter term .convex false
+    assertRejected term .convex 1
 
 -- Scaling preserves domain-relative affine certificates and actual operations.
 run_elab do
@@ -332,16 +288,16 @@ run_elab do
   lambdaBoundedTelescope expression 1 fun _ source => do
     let domain ← MorewTest.Affine.elaborate (← `(Set.Ici (0 : ℝ)))
     let convexity ← MorewTest.Affine.elaborate (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ)))
-    check source { domain, convexity } .affine true (some { maxExpansionDepth := 0 })
-  withScalarParameter (← `(fun (a : ℝ) (x : ℝ) =>
+    check source { domain, convexity } .affine
+  assertRejected (← `(fun (a : ℝ) (x : ℝ) =>
     letI : HMul ℝ ℝ ℝ := ⟨fun _ b => b ^ 2⟩
-    a * twice x)) .affine false
-  withScalarParameter (← `(fun (a : ℝ) (x : ℝ) =>
+    a * twice x)) .affine 1
+  assertRejected (← `(fun (a : ℝ) (x : ℝ) =>
     letI : HSMul ℝ ℝ ℝ := ⟨fun _ b => b ^ 2⟩
-    a • twice x)) .affine false
-  withScalarParameter (← `(fun (a : ℝ) (x : ℝ) =>
+    a • twice x)) .affine 1
+  assertRejected (← `(fun (a : ℝ) (x : ℝ) =>
     letI : HDiv ℝ ℝ ℝ := ⟨fun b _ => b ^ 2⟩
-    twice x / a)) .affine false
+    twice x / a)) .affine 1
 
 private def mixed (x : Fin 3 → ℝ) : ℝ := x 0 - x 1 + (x 2) ^ 2
 
@@ -371,13 +327,13 @@ private def mixedCurried (x y z : ℝ) : ℝ := x - y + z ^ 2
   mixedAtom
 
 run_elab do
-  withoutExpansion (← `(fun x : ℝ => mixed ![x ^ 2, -(x ^ 2), x])) .convex
+  assertDCP (← `(fun x : ℝ => mixed ![x ^ 2, -(x ^ 2), x])) .convex
 
 run_elab do
-  withoutExpansion (← `(fun x : ℝ => mixedCurried (x ^ 2) (-(x ^ 2)) x)) .convex
+  assertDCP (← `(fun x : ℝ => mixedCurried (x ^ 2) (-(x ^ 2)) x)) .convex
 
 run_elab do
-  withoutExpansion (← `(fun x : ℝ => mixed ![x ^ 2, -(x ^ 2), x ^ 2])) .convex false
+  assertRejected (← `(fun x : ℝ => mixed ![x ^ 2, -(x ^ 2), x ^ 2])) .convex
 
 -- Norm certificates retain the actual vector, Euclidean, and matrix norm instances.
 @[morew_dcp] private def vectorNormAtom :
@@ -393,36 +349,26 @@ run_elab do
   sound := convexOn_univ_norm
 
 run_elab do
-  withoutExpansion (← `(fun x : Fin 3 → ℝ => ‖(2 : ℝ) • x + 1‖)) .convex
+  assertDCP (← `(fun x : Fin 3 → ℝ => ‖(2 : ℝ) • x + 1‖)) .convex
     (selection? := some (.declaration ``vectorNormAtom))
-  withoutExpansion (← `(fun x : Fin 3 → ℝ => ‖WithLp.toLp 2 (x + x)‖)) .convex
+  assertDCP (← `(fun x : Fin 3 → ℝ => ‖WithLp.toLp 2 (x + x)‖)) .convex
     (selection? := some (.declaration ``euclideanNormAtom))
-  withoutExpansion
-    (← `(fun x : Matrix (Fin 2) (Fin 2) ℝ => ‖x.transpose + x‖)) .convex
-  withoutExpansion (← `(fun x : ℝ => ‖![x ^ 2, (0 : ℝ), 0]‖)) .convex false
+  assertDCP (← `(fun x : Matrix (Fin 2) (Fin 2) ℝ => ‖x.transpose + x‖)) .convex
+  assertRejected (← `(fun x : ℝ => ‖![x ^ 2, (0 : ℝ), 0]‖)) .convex
     (selection? := some (.declaration ``vectorNormAtom))
-  withoutExpansion (← `(fun x : ℝ => ‖![twice x, -(twice x), (0 : ℝ)]‖)) .convex
-  onWithoutExpansion (← `(fun x : ℝ => ‖![clipped x, -(clipped x), (0 : ℝ)]‖))
+  assertDCP (← `(fun x : ℝ => ‖![twice x, -(twice x), (0 : ℝ)]‖)) .convex
+  assertDCPOn (← `(fun x : ℝ => ‖![clipped x, -(clipped x), (0 : ℝ)]‖))
     (← `(Set.Ici (0 : ℝ))) (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ))) .convex
 
--- Repeated native subexpressions share their successful curvature check.
+-- Repeated and nested expressions fit the default work limit.
 run_elab do
   let source ← withLocalDeclD `x (mkConst ``Real) fun x => do
-    let term := mkApp (mkConst ``Real.exp) x
+    let mut term := x
+    for _ in [:12] do term := mkApp (mkConst ``Real.exp) term
     let mut body := term
     for _ in [:7] do body ← mkAppM ``HAdd.hAdd #[body, term]
     mkLambdaFVars #[x] body
-  check source (← univDomain source) .convex true
-    (some { maxExpansionDepth := 0, maxSearchSteps := 32 })
-
--- Successful monotone composition does not retry each nested child as affine.
-run_elab do
-  let source ← withLocalDeclD `x (mkConst ``Real) fun x => do
-    let mut body := x
-    for _ in [:12] do body := mkApp (mkConst ``Real.exp) body
-    mkLambdaFVars #[x] body
-  check source (← univDomain source) .convex true
-    (some { maxExpansionDepth := 0, maxSearchSteps := 64 })
+  check source (← univDomain source) .convex
 
 -- Failed affine probes do not repeatedly traverse every nonlinear suffix.
 -- The heartbeat limit leaves room for certificate checking and both prefix forms.
@@ -436,8 +382,7 @@ run_elab do
       let mut body := mkApp (mkConst ``Real.exp) x
       for _ in [:64] do body ← mkAppM ``HAdd.hAdd #[term, body]
       mkLambdaFVars #[x] body
-    check source (← univDomain source) .convex true
-      (some { maxExpansionDepth := 0 })
+    check source (← univDomain source) .convex
 
 @[instance_reducible] private def exponentialNeg : Neg ℝ := ⟨Real.exp⟩
 
@@ -451,36 +396,20 @@ section
 
 attribute [local morew_dcp] exponentialNegAtom cancellationAtom
 
--- Unsupported native instances leave the budget for constant-input atom composition.
+-- A nonstandard negation can compose with a constant through its own typed registration.
 run_elab do
   let source ← withLocalDeclD `x (mkConst ``Real) fun x => do
-    let zero ← MorewTest.Affine.elaborate (← `((0 : ℝ)))
-    let mut body ← mkAppM ``HSub.hSub #[x, x]
-    for _ in [:64] do body ← mkAppM ``HAdd.hAdd #[zero, body]
-    body ← mkAppOptM ``Neg.neg
-      #[some (mkConst ``Real), some (mkConst ``exponentialNeg), some body]
+    let difference ← mkAppM ``HSub.hSub #[x, x]
+    let body ← mkAppOptM ``Neg.neg
+      #[some (mkConst ``Real), some (mkConst ``exponentialNeg), some difference]
     mkLambdaFVars #[x] body
-  check source (← univDomain source) .affine true
-    (some { maxExpansionDepth := 0, maxSearchSteps := 192 })
+  check source (← univDomain source) .affine
 
 end
 
--- Without new range facts, changing the composition rule cannot prove the same
--- missing domain obligation, including when a child's range list is empty.
+-- An affine child with no registered lower bound cannot supply strict positivity.
 run_elab do
-  for (term, goal) in #[
-      (← `(fun x : ℝ => Real.log x), ← `(Set.MapsTo (fun x : ℝ => x) Set.univ (Set.Ioi 0))),
-      (← `(fun x : ℝ => Real.log (twice x)), ← `(Set.MapsTo twice Set.univ (Set.Ioi 0)))] do
-    let expression ← MorewTest.Affine.elaborate term
-    let mapsTo ← MorewTest.Affine.elaborate goal
-    let requests ← IO.mkRef (0 : Nat)
-    let evidence : Morew.Elab.DCP.EvidenceProvider := { prove? := fun goal => do
-      if goal.isAppOf ``Set.MapsTo && (← isDefEq goal mapsTo) then requests.modify (· + 1)
-      return none }
-    check expression (← univDomain expression) .concave false
-      (some { maxExpansionDepth := 0 }) evidence
-    unless (← requests.get) == 1 do
-      throwError "domain search repeated the same obligation without new range facts"
+  assertRejected (← `(fun x : ℝ => Real.log (twice x))) .concave
 
 private def boundaryEntropy (x : ℝ) : ℝ := Real.negMulLog x
 
@@ -498,12 +427,12 @@ run_elab do
   let domain ← `(Set.Ici (0 : ℝ))
   let convexity ← `(convex_Ici (𝕜 := ℝ) (0 : ℝ))
   -- The named registered atom works at zero without exposing the unsupported body.
-  onWithoutExpansion (← `(fun x : ℝ => boundaryEntropy x)) domain convexity .concave
-  onWithoutExpansion (← `(fun x : ℝ => Real.negMulLog x)) domain convexity .concave
+  assertDCPOn (← `(fun x : ℝ => boundaryEntropy x)) domain convexity .concave
+  assertDCPOn (← `(fun x : ℝ => Real.negMulLog x)) domain convexity .concave
   -- Explicit selection must reject the narrower domain, even though automatic selection succeeds.
-  onWithoutExpansion (← `(fun x : ℝ => boundaryEntropy x)) domain convexity .concave false
+  assertDCPOn (← `(fun x : ℝ => boundaryEntropy x)) domain convexity .concave false
     (some (.declaration ``boundaryEntropyPositive))
-  onWithoutExpansion (← `(fun x : ℝ => boundaryEntropy x)) domain convexity .concave false
+  assertDCPOn (← `(fun x : ℝ => boundaryEntropy x)) domain convexity .concave false
     (some (.certificate (mkConst ``boundaryEntropyPositive)))
 
 end

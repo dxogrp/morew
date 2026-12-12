@@ -99,22 +99,11 @@ private def coordinateRoots :=
 assert_dcp_atomic%
 reformulation missingCoordinateRoot : coordinateRoots := by dcp
 
--- Denying a later search step preserves the selected obligation and its source.
-open Morew.Elab.DCP in
-run_elab do
-  let session ← AnalysisSession.create (some { maxSearchSteps := 1 })
-  let source := Lean.mkConst ``True
-  let nested := Lean.mkConst ``False
-  let .error error ← Check.runDerivation session source (do
-    unless ← session.spend do Lean.throwError "expected the first search step to succeed"
-    if ← session.spend then Lean.throwError "expected the second search step to be denied"
-    throwThe Morew.Elab.Expr.Error {
-      expression := nested
-      reason := .tagged `test.obligation m!"missing domain evidence" })
-    | Lean.throwError "expected the derivation to fail"
-  unless error.expression == nested && error.reason.hasTag (· == `test.obligation) &&
-      (← error.reason.toString).contains "morew.dcp.maxSearchSteps" do
-    Lean.throwError "expected the selected obligation and the search limit"
+-- A resource limit is distinct from a missing mathematical premise.
+set_option morew.dcp.maxWork 1 in
+#guard_error_fragments ["morew.dcp.maxWork"] in
+assert_dcp_atomic%
+reformulation limited : exponential := by dcp
 
 private def logarithmAboveCosh :=
   problem (x y : ℝ)

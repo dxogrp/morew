@@ -204,7 +204,7 @@ run_elab do
     let verify := fun (unrelated : Array Expr) => do
       let before ← getMCtx
       let result ← Morew.Elab.DCP.derive source domain .constant
-        (some { maxExpansionDepth := 0 }) (selection? := some (.declaration ``abstractAtom))
+        (selection? := some (.declaration ``abstractAtom))
       assertExprMVarStateUnchanged before "DCP abstract algebra selection"
       let .ok certificate := result
         | throwError "DCP analysis lost the supplied abstract algebra"
@@ -245,7 +245,7 @@ run_elab do
         let before ← getMCtx
         let selection? := if source == customSource then some (.declaration ``abstractAtom) else none
         let result ← Morew.Elab.DCP.derive source domain .constant
-          (some { maxExpansionDepth := 0 }) (selection? := selection?)
+          (selection? := selection?)
         assertExprMVarStateUnchanged before "DCP nonstandard algebra selection"
         let .ok certificate := result
           | throwError "DCP analysis lost the supplied nonstandard algebra"
@@ -277,7 +277,14 @@ run_elab do
       none, none, some monoid, some action]
     check source { domain with convexity } .constant false
 
+private abbrev exponentialAlias (x : ℝ) : ℝ := Real.exp x
+
 private def rangeRise (x : ℝ) : ℝ := Real.exp x
+
+-- An abbreviation is transparent. A named function requires its own atom.
+run_elab do
+  assertDCP (← `(fun x : ℝ => exponentialAlias x)) .convex
+  assertRejected (← `(fun x : ℝ => rangeRise x)) .convex
 
 @[morew_dcp] private def zRangeRise : Atom Set.univ .convex rangeRise where
   sound := convexOn_exp
@@ -292,15 +299,14 @@ run_elab do
     let source ← MorewTest.Affine.elaborate term
     let domain ← univDomain source
     check source domain .convex
-    check source domain .convex true (some { maxExpansionDepth := 0 })
 
 @[morew_dcp] private def aRangeRise : Atom Set.univ .convex rangeRise where
   sound := convexOn_exp
 
--- The earlier curvature atom is selected, and its certificate has no output bounds.
+-- The earlier atom has no bounds. A second applicable atom still contributes its range.
 run_elab do
   let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (rangeRise x) ^ 2))
-  check source (← univDomain source) .convex false (some { maxExpansionDepth := 0 })
+  check source (← univDomain source) .convex
 
 private def guardedRise (_a x : ℝ) : ℝ := Real.exp x
 
@@ -320,8 +326,8 @@ run_elab do
       (← `(fun (a : ℝ) (x : ℝ) => (guardedRise a x) ^ 2), 1, false)] do
     let expression ← MorewTest.Affine.elaborate term
     lambdaBoundedTelescope expression parameterCount fun _ source => do
-      check source { domain, convexity } .convex success (some { maxExpansionDepth := 0 })
-      check source (← univDomain source) .convex false (some { maxExpansionDepth := 0 })
+      check source { domain, convexity } .convex success
+      check source (← univDomain source) .convex false
 
 end
 

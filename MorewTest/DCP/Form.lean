@@ -616,6 +616,25 @@ run_elab do
   discard <| requireForm presentation
     { constraints := #[some (← Affine.elaborate (← `(groupedCertificate)))] }
 
+-- A manual row still supplies its affine guards. Exhaustion cannot silently drop them.
+run_elab do
+  let presentation ← presentationFor (mkConst ``boundedProblem)
+  let objective ← Affine.elaborate (← `(show CertifiedMin (fun x : ℝ => x ^ 2) from
+    ⟨Set.univ, convex_univ, .atom Atoms.square⟩))
+  let manual : ManualCertificates :=
+    { objective? := some objective, constraints := #[some (mkConst ``groupedCertificate)] }
+  let session ← AnalysisContext.create
+  let .ok _ ← session.decomposeConstraint presentation.constraints[0]!.predicate
+    | throwError "could not measure row decomposition"
+  let maxWork := session.config.maxWork - (← session.remaining)
+  let before ← getMCtx
+  let .error error ← buildForm presentation manual (some { maxWork })
+    | throwError "manual certificates hid exhaustion during guard admission"
+  assertExprMVarStateUnchanged before "guard admission at exhaustion"
+  unless error.reason.hasTag (· == `morew.dcp.stepLimit) do
+    throwError "lost the work limit failure: {error.reason}"
+  discard <| requireForm presentation manual
+
 private def groupedInterval (x : ℝ) : Prop := x ∈ Set.Icc 1 4 ∧ Real.log x = Real.log x
 
 private def intervalCertificate : CertifiedConstraint groupedInterval where

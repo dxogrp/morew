@@ -38,9 +38,7 @@ run_elab do
   for term in #[
       ← `(fun (n : Nat) (s : Finset (Fin n)) (x : Fin n → ℝ) => (∑ i ∈ s, rise (x i)) ^ 2),
       ← `(fun (n : Nat) (s : Finset (Fin n)) (x : Fin n → ℝ) => (1 + ∑ i ∈ s, rise (x i)) ^ 2)] do
-    let family ← MorewTest.Affine.elaborate term
-    lambdaBoundedTelescope family 2 fun _ source => do
-      check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
+    assertDCP term .convex 2
 
 private def uniformSum {n : Nat} (x : Fin n → ℝ) : ℝ := ∑ i, x i
 
@@ -67,19 +65,13 @@ run_elab do
           Real.cosh (x i + 3) - 4)),
       ← `(fun (n : Nat) (x : ℝ) => uniformSum (n := n) (fun _i =>
         Real.cosh x + Real.cosh (x + 1) + Real.cosh (x + 2) + Real.cosh (x + 3) - 4))] do
-    let family ← MorewTest.Affine.elaborate term
-    lambdaBoundedTelescope family 1 fun _ source => do
-      check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
+    assertDCP term .convex 1
 
 -- Constant-coordinate composition retains child ranges for a symbolic product domain.
 section
 attribute [local irreducible] one
 run_elab do
-  let family ← MorewTest.Affine.elaborate (←
-    `(fun (n : Nat) (x : Fin n → ℝ) => uniformSum (fun i => one (x i))))
-  lambdaBoundedTelescope family 1 fun _ source => do
-    check source (← univDomain source) .constant
-    check source (← univDomain source) .constant true (some { maxExpansionDepth := 0 })
+  assertDCP (← `(fun (n : Nat) (x : Fin n → ℝ) => uniformSum (fun i => one (x i)))) .constant 1
 end
 
 -- A sum's scoped child ranges remain usable when the summand omits the index.
@@ -87,14 +79,9 @@ run_elab do
   for term in #[
       ← `(fun (s : Finset ℕ) (x : ℝ) => (∑ _i ∈ s, rise x) ^ 2),
       ← `(fun (s : Finset ℕ) (x : ℝ) => (∑ _i ∈ s, 2 * rise x) ^ 2)] do
-    let expression ← MorewTest.Affine.elaborate term
-    lambdaBoundedTelescope expression 1 fun _ source => do
-      check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
-  let expression ← MorewTest.Affine.elaborate (←
-    `(fun (s : Finset ℕ) (t : ℕ → Finset ℕ) (x : ℝ) =>
-      (∑ i ∈ s, ∑ _j ∈ t i, rise x) ^ 2))
-  lambdaBoundedTelescope expression 2 fun _ source => do
-    check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
+    assertDCP term .convex 1
+  assertDCP (← `(fun (s : Finset ℕ) (t : ℕ → Finset ℕ) (x : ℝ) =>
+    (∑ i ∈ s, ∑ _j ∈ t i, rise x) ^ 2)) .convex 2
 
 private def positiveCap (_strictFirst : Bool) (x : ℝ) : ℝ := 2 - x ^ 2
 
@@ -126,16 +113,16 @@ run_elab do
   let domain ← `(Set.Icc (-1 : ℝ) 1)
   let convexity ← `(convex_Icc (𝕜 := ℝ) (-1 : ℝ) 1)
   for order in #[← `(false), ← `(true)] do
-    onWithoutExpansion (← `(fun x : ℝ => Real.log (positiveCap $order x))) domain convexity .concave
-    onWithoutExpansion (← `(fun x : ℝ => Real.sqrt (positiveCap $order x))) domain convexity .concave
+    assertDCPOn (← `(fun x : ℝ => Real.log (positiveCap $order x))) domain convexity .concave
+    assertDCPOn (← `(fun x : ℝ => Real.sqrt (positiveCap $order x))) domain convexity .concave
     -- Positivity of the weighted argument uses the range at its evaluation point.
-    onWithoutExpansion (← `(fun x : ℝ => Real.log (2 * positiveCap $order x)))
+    assertDCPOn (← `(fun x : ℝ => Real.log (2 * positiveCap $order x)))
       domain convexity .concave
-    onWithoutExpansion (← `(fun x : ℝ => Real.log (positiveCap $order x * 2)))
+    assertDCPOn (← `(fun x : ℝ => Real.log (positiveCap $order x * 2)))
       domain convexity .concave
   -- Output ranges cannot establish their own missing input-domain premise.
-  withoutExpansion (← `(fun x : ℝ => Real.log (positiveCap false x))) .concave false
-  withoutExpansion (← `(fun x : ℝ => Real.sqrt (positiveCap false x))) .concave false
+  assertRejected (← `(fun x : ℝ => Real.log (positiveCap false x))) .concave
+  assertRejected (← `(fun x : ℝ => Real.sqrt (positiveCap false x))) .concave
 
 end
 
@@ -147,7 +134,7 @@ private def weightedMean (x y : ℝ) : ℝ := x ^ (1 / 3 : ℝ) * y ^ (1 - 1 / 3
 
 -- The range for a coordinate atom must remain visible in arithmetic on its original application.
 run_elab do
-  onWithoutExpansion (← `(fun p : ℝ × ℝ => Real.log (1 + weightedMean p.1 p.2)))
+  assertDCPOn (← `(fun p : ℝ × ℝ => Real.log (1 + weightedMean p.1 p.2)))
     (← `(Set.Ici (0 : ℝ) ×ˢ Set.Ici (0 : ℝ)))
     (← `((convex_Ici (𝕜 := ℝ) (0 : ℝ)).prod (convex_Ici (𝕜 := ℝ) (0 : ℝ)))) .concave
 
@@ -168,13 +155,13 @@ attribute [local irreducible] shiftedCosh rise
 
 -- Affine arithmetic can use a later, stronger interval in either summand order.
 run_elab do
-  withoutExpansion (← `(fun x : ℝ => (rise x + shiftedCosh false x - 1) ^ 2)) .convex
-  withoutExpansion (← `(fun x : ℝ => (shiftedCosh false x + rise x - 1) ^ 2)) .convex
-  withoutExpansion (← `(fun x : ℝ => (max (rise x) (shiftedCosh false x)) ^ 2)) .convex
-  withoutExpansion (← `(fun x : ℝ => (max (shiftedCosh false x) (rise x)) ^ 2)) .convex
-  withoutExpansion (← `(fun x : ℝ => (shiftedCosh true x - 1) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => (rise x + shiftedCosh false x - 1) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => (shiftedCosh false x + rise x - 1) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => (max (rise x) (shiftedCosh false x)) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => (max (shiftedCosh false x) (rise x)) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => (shiftedCosh true x - 1) ^ 2)) .convex
   -- The lower bound of 1 for the hyperbolic cosine does not apply to the exponential.
-  withoutExpansion (← `(fun x : ℝ => (rise x + shiftedCosh false x - 2) ^ 2)) .convex false
+  assertRejected (← `(fun x : ℝ => (rise x + shiftedCosh false x - 2) ^ 2)) .convex
 
 end
 

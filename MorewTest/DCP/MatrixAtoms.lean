@@ -15,12 +15,15 @@ namespace MorewTest.DCP.MatrixAtoms
 
 open Matrix Morew Morew.DCP MorewTest.DCP.Check
 
+private abbrev unitMatrix (n : ℕ) : Matrix (Fin n) (Fin n) ℝ := 1
+
 -- A fixed identity supplies positive definiteness and hence semidefiniteness.
 run_elab do
   for term in #[
       ← `(fun (n : ℕ) (x : Fin n → ℝ) => Fn.matFrac x 1),
       ← `(fun (n : ℕ) (x : Fin n → ℝ) => x ⬝ᵥ ((1 : Matrix (Fin n) (Fin n) ℝ)⁻¹ *ᵥ x)),
       ← `(fun (n : ℕ) (x : Fin n → ℝ) => Fn.quadForm x 1),
+      ← `(fun (n : ℕ) (x : Fin n → ℝ) => Fn.quadForm x (unitMatrix n)),
       ← `(fun (n : ℕ) (x : Fin n → ℝ) => x ⬝ᵥ ((1 : Matrix (Fin n) (Fin n) ℝ) *ᵥ x))] do
     assertDCP term .convex 1
   assertRejected (← `(fun x : Fin 2 → ℝ => Fn.matFrac x 0)) .convex
@@ -49,11 +52,11 @@ run_elab do
   assertRejected (← `(fun A : Matrix (Fin 2) (Fin 2) ℝ => Fn.lambdaMin A)) .concave
   for term in #[← `(fun P : Matrix (Fin 2) (Fin 2) ℝ => Fn.logDet P),
       ← `(fun P : Matrix (Fin 2) (Fin 2) ℝ => Real.log P.det)] do
-    onWithoutExpansion term (← `({P : Matrix (Fin 2) (Fin 2) ℝ | P.PosDef}))
+    assertDCPOn term (← `({P : Matrix (Fin 2) (Fin 2) ℝ | P.PosDef}))
       (← `(convex_posDef (n := 2))) .concave
-    onWithoutExpansion term (← `({P : Matrix (Fin 2) (Fin 2) ℝ | P.PosSemidef}))
+    assertDCPOn term (← `({P : Matrix (Fin 2) (Fin 2) ℝ | P.PosSemidef}))
       (← `(convex_posSemidef (n := 2))) .concave false
-  onWithoutExpansion (← `(fun P : Matrix (Fin 0) (Fin 0) ℝ => Fn.logDet P))
+  assertDCPOn (← `(fun P : Matrix (Fin 0) (Fin 0) ℝ => Fn.logDet P))
     (← `({P : Matrix (Fin 0) (Fin 0) ℝ | P.PosDef})) (← `(convex_posDef (n := 0))) .concave false
 
 -- Both inputs may vary. A positive determinant alone cannot supply the PD premise.
@@ -67,13 +70,13 @@ run_elab do
   for term in #[
       ← `(fun p : (Fin 2 → ℝ) × Matrix (Fin 2) (Fin 2) ℝ => Fn.matFrac p.1 p.2),
       ← `(fun p : (Fin 2 → ℝ) × Matrix (Fin 2) (Fin 2) ℝ => p.1 ⬝ᵥ (p.2⁻¹ *ᵥ p.1))] do
-    onWithoutExpansion term (← `({p : (Fin 2 → ℝ) × Matrix (Fin 2) (Fin 2) ℝ | p.2.PosDef}))
+    assertDCPOn term (← `({p : (Fin 2 → ℝ) × Matrix (Fin 2) (Fin 2) ℝ | p.2.PosDef}))
       (← `(convex_posDef.linear_preimage (LinearMap.snd ℝ (Fin 2 → ℝ)
         (Matrix (Fin 2) (Fin 2) ℝ)))) .convex
-    onWithoutExpansion term (← `({p : (Fin 2 → ℝ) × Matrix (Fin 2) (Fin 2) ℝ | p.2.PosSemidef}))
+    assertDCPOn term (← `({p : (Fin 2 → ℝ) × Matrix (Fin 2) (Fin 2) ℝ | p.2.PosSemidef}))
       (← `(convex_posSemidef.linear_preimage (LinearMap.snd ℝ (Fin 2 → ℝ)
         (Matrix (Fin 2) (Fin 2) ℝ)))) .convex false
-  onWithoutExpansion (← `(fun p : (Fin 0 → ℝ) × Matrix (Fin 0) (Fin 0) ℝ =>
+  assertDCPOn (← `(fun p : (Fin 0 → ℝ) × Matrix (Fin 0) (Fin 0) ℝ =>
     p.1 ⬝ᵥ (p.2⁻¹ *ᵥ p.1)))
     (← `({p : (Fin 0 → ℝ) × Matrix (Fin 0) (Fin 0) ℝ | p.2.PosDef}))
     (← `(convex_posDef.linear_preimage (LinearMap.snd ℝ (Fin 0 → ℝ)
@@ -89,7 +92,7 @@ run_elab do
 
 open scoped Matrix.Norms.L2Operator in
 run_elab do
-  withoutExpansion (← `(fun A : Matrix (Fin 0) (Fin 2) ℝ => ‖A‖)) .convex
+  assertDCP (← `(fun A : Matrix (Fin 0) (Fin 2) ℝ => ‖A‖)) .convex
   assertDCP (← `(fun A : Matrix (Fin 2) (Fin 0) ℝ => (Fn.normNuc A) ^ 2)) .convex
   assertRejected (← `(fun A : Matrix (Fin 2) (Fin 3) ℝ =>
     letI : Norm (Matrix (Fin 2) (Fin 3) ℝ) := ⟨fun B => -(B 0 0) ^ 2⟩
@@ -97,6 +100,6 @@ run_elab do
 
 open scoped Matrix.Norms.Frobenius in
 run_elab do
-  withoutExpansion (← `(fun A : Matrix (Fin 2) (Fin 3) ℝ => ‖A‖)) .convex false
+  assertRejected (← `(fun A : Matrix (Fin 2) (Fin 3) ℝ => ‖A‖)) .convex
 
 end MorewTest.DCP.MatrixAtoms

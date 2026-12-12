@@ -6,12 +6,42 @@ module
 
 import MorewTest.DCP.CheckSupport
 
-/-! Scope of evaluation domains, local bindings, registered ranges and caller state. -/
+/-! Work limits and scope of evaluation domains, local bindings, and registered ranges. -/
 
 namespace MorewTest.DCP.StateLimits
 
 open Lean Lean.Meta Lean.Elab.Term
 open Morew.Elab.DCP MorewTest.DCP.Check
+
+-- A shared expression succeeds at its measured work limit and fails one unit below it.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ =>
+    let y := Real.exp x
+    let z := y + y
+    (z + z) ^ 2))
+  let domain ← univDomain source
+  let session ← AnalysisContext.create
+  let .ok proof ← session.derive source domain .convex
+    | throwError "could not measure the work for a shared expression"
+  checkCertificate source domain .convex proof
+  let used := session.config.maxWork - (← session.remaining)
+  let before ← getMCtx
+  let .error error ← derive source domain .convex (some { maxWork := used - 1 })
+    | throwError "accepted a shared expression below its work limit"
+  MorewTest.assertExprMVarStateUnchanged before "analysis at exhaustion"
+  unless error.reason.hasTag (· == `morew.dcp.stepLimit) do
+    throwError "lost the work limit failure: {error.reason}"
+  check source domain .convex true (some { maxWork := used })
+
+-- Each square has several compatible atom declarations. Rechecking failed
+-- child curvatures at every level used to exhaust the default allowance.
+open Qq in
+run_elab do
+  let source ← withLocalDeclDQ `x q(ℝ) fun x => do
+    let mut term : Q(ℝ) := q(Real.exp $x)
+    for _ in [:8] do term := q($term ^ 2)
+    mkLambdaFVars #[x] term
+  check source (← univDomain source) .convex
 
 -- Each call checks its own domain. A strict bound cannot leak to a weaker domain.
 run_elab do
@@ -121,11 +151,11 @@ run_elab do
   let source ← MorewTest.elaborateUnchecked (← `(fun x : ℝ => (_ : ℝ) * x ^ 2))
   check source (← univDomain source) .convex false
 
-private def rangeProbe (_x : ℝ) : ℝ := 1
+private noncomputable def rangeProbe (_x : ℝ) : ℝ := 1
 
 private theorem rangeProbe_pos (x : ℝ) : 0 < rangeProbe x := zero_lt_one
 
-@[morew_dcp] private def strictRange :
+@[morew_dcp] private noncomputable def strictRange :
     Morew.DCP.Atom Set.univ .constant rangeProbe where
   sound := Morew.DCP.Curvature.Holds.const .constant convex_univ 1
   ranges := [{ target := Set.Ioi 0, sound := fun x _ => rangeProbe_pos x }]

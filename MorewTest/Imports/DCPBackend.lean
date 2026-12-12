@@ -11,6 +11,7 @@ import Morew.Elab.DCP.Form
 
 assert_not_imported Morew.Elab.Reformulation.Command
 assert_not_imported Morew.Elab.Reformulation.Registry
+assert_not_imported Morew.Elab.Rewrite.Registry
 assert_not_imported Morew.Reformulation.Basic
 assert_not_imported Morew.Reformulation.Conic
 assert_not_imported Morew.Reformulation.NLP
@@ -44,11 +45,6 @@ namespace MorewTest.Imports.DCPBackend
 
 open Lean Lean.Meta Lean.Elab Lean.Elab.Term
 open Morew Morew.Elab
-
-run_cmd do
-  for backend in #[Rewrite.Registry.Target.conic, .nlp] do
-    unless (← Command.liftCoreM <| Rewrite.Registry.entries backend).isEmpty do
-      throwError "DCP analysis installed another backend's rewrite rules"
 
 run_elab do
   let objective ← elabTerm (← `(fun x : ℝ => Real.exp x)) none
