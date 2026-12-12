@@ -37,8 +37,14 @@ theorem sumSymmetricOn {ι n : Type*} (s : Finset ι)
 meta def structuralRules (matrix : Expr) : Array Name := Id.run do
   let head := matrix.getAppFn.constName?
   if head == some ``HAdd.hAdd then
-    return #[``Matrix.IsSymm.add, ``Matrix.isSymm_add_transpose_self,
-      ``Matrix.isSymm_transpose_add_self]
+    -- A transpose pair is symmetric even when neither summand is.
+    let args := matrix.getAppArgs
+    let mut rules := #[]
+    if args[5]!.consumeMData.isAppOf ``Matrix.transpose then
+      rules := rules.push ``Matrix.isSymm_add_transpose_self
+    if args[4]!.consumeMData.isAppOf ``Matrix.transpose then
+      rules := rules.push ``Matrix.isSymm_transpose_add_self
+    return rules.push ``Matrix.IsSymm.add
   if head == some ``HSub.hSub then return #[``Matrix.IsSymm.sub]
   if head == some ``Neg.neg then return #[``Matrix.IsSymm.neg]
   if head == some ``HSMul.hSMul then return #[``Matrix.IsSymm.smul]
