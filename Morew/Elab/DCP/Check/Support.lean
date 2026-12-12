@@ -181,22 +181,13 @@ private def evidencePriority (error : Expr.Error) : Nat :=
 
 /-- Prefer concrete evidence obligations across recognition alternatives. -/
 meta def preferEvidenceFailure (preferred other : Expr.Error) : Expr.Error :=
-  -- At the same application, a matched rule establishes the parameter regime.
-  -- Premises of competing rules can be false in that regime.
-  if preferred.expression == other.expression &&
-      preferred.reason.hasTag (· == curvatureTag) && Match.isMissingPremise other.reason then
-    preferred
-  else if preferred.expression == other.expression &&
-      other.reason.hasTag (· == curvatureTag) && Match.isMissingPremise preferred.reason then
-    other
-  else
-    let a := evidencePriority preferred
-    let b := evidencePriority other
-    -- Among structural failures, prefer the rule that certified more inputs.
-    -- Concrete evidence obligations still take precedence.
-    if a ≤ 2 && b ≤ 2 && checkedArguments preferred != checkedArguments other then
-      if checkedArguments other > checkedArguments preferred then other else preferred
-    else if b > a then other else preferred
+  let a := evidencePriority preferred
+  let b := evidencePriority other
+  -- Among structural failures, prefer the rule that certified more inputs.
+  -- Concrete evidence obligations still take precedence.
+  if a ≤ 2 && b ≤ 2 && checkedArguments preferred != checkedArguments other then
+    if checkedArguments other > checkedArguments preferred then other else preferred
+  else if b > a then other else preferred
 
 /-- Retain a symbolic premise for the same operand. Domain obligations can have
 different targets even for the same operand, so keep the concrete obligation. -/
