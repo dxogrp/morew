@@ -132,8 +132,10 @@ private meta def exposeRanges (list : Expr) : MetaM Expr := do
 /-- Project the proved ranges after validating the input domain. For a fixed
 expression, check the domain only if a range would be available. -/
 meta def outputRanges (ctx : Context) (point body source : Expr) (app : Match.Application)
-    (range? : Option Expr := none) (fixedInputs : CheckM OutputRanges := pure {}) :
+    (range? : Option Expr := none)
+    (fixedInputs : Context → CheckM OutputRanges := fun _ => pure {}) :
     CheckM OutputRanges := do
+  if ctx.demand == .none then return {}
   let mut list ← exposeRanges (← mkProjection app.atom `ranges)
   unless list.isAppOf ``List.cons do return {}
   -- Parameter signs require a proof independent of the evaluation domain.
@@ -144,10 +146,15 @@ meta def outputRanges (ctx : Context) (point body source : Expr) (app : Match.Ap
     if let some proof ← proveEvidence? ctx goal then return (proof, true)
     -- Only a nested fixed atom needs its children's ranges. Reuse those
     -- proofs for both the parameter check and the domain-relative fallback.
-    let inputs ← fixedInputs
-    let facts := inputs.independentProofs
-    if !facts.isEmpty then
-      if let .ok proof ← proveEvidence ctx goal facts then return (proof, true)
+    let independent? (inputs : OutputRanges) : MetaM (Option Expr) := do
+      let facts := inputs.independentProofs
+      if facts.isEmpty then return none
+      return (← proveEvidence ctx goal facts).toOption
+    let mut inputs ← fixedInputs ctx
+    if let some proof ← independent? inputs then return (proof, true)
+    if inputs.pending then
+      inputs ← fixedInputs ctx.withAllRanges
+      if let some proof ← independent? inputs then return (proof, true)
     pure (← inputRange ctx source app inputs, false)
   let (range, independent) ← getRange
   let mut entries := #[]

@@ -33,8 +33,20 @@ private meta def retainEvidenceFailure (earlier? : Option Expr.Error)
   tryCatchThe Expr.Error action fun error =>
     throwThe Expr.Error (preferEvidenceFailure error (earlier?.getD error))
 
-/-- Compute the summary requested by the parent. Shared nodes have one
-summary per curvature. Only explicit selection restricts the applicable atoms. -/
+-- Only an unsolved domain obligation can justify looking for more bounds.
+-- Reuse summaries of children without pending alternatives across the retry.
+private meta def checkInputs (ctx : Check.Context) (domain : Expr)
+    (domainProof : OutputRanges → CheckM Expr) (derive : Check.Context → CheckM (α × OutputRanges)) :
+    CheckM (α × OutputRanges × Expr) := do
+  let ctx := if domain.isAppOf ``Set.univ then ctx else ctx.withRanges
+  let (cert, ranges) ← derive ctx
+  tryCatchThe Expr.Error (do return (cert, ranges, ← domainProof ranges)) fun error => do
+    unless ranges.pending && !(← ctx.session.exhausted) do throwThe Expr.Error error
+    let (_, ranges) ← derive ctx.withAllRanges
+    return (cert, ranges, ← domainProof ranges)
+
+/-- Compute the summary requested by the parent. Only explicit selection
+restricts the applicable atoms. -/
 meta partial def analyze (ctx : Check.Context) (point original : Expr) (required : Curvature)
     (selection? : Option AtomSelection := none) : CheckM Result := do
   let node ← ctx.node point original
@@ -65,12 +77,15 @@ where
         #[.inl ctx.domain.convexity, .inl body]
       pure (some (← finish ctx point body certificate required))
 
-    -- Match every compatible declaration in stable order. A successful
-    -- variant can supply a bound absent from the chosen curvature proof.
+    if let some derivation := constant? then
+      if ctx.demand == .none then return { derivation }
+    -- In stable declaration order, use the first applicable curvature proof.
+    -- A later variant can supply a bound absent from that proof.
     let mut chosen? : Option Result := constant?.map fun derivation => { derivation }
     let mut matchError? : Option Expr.Error := none
     let mut failure? : Option Expr.Error := none
-    for entry in ← Registry.candidateEntries body (some point) do
+    let candidates ← Registry.candidateEntries body (some point)
+    for entry in candidates, i in [:candidates.size] do
       let result ← attempt ctx body do
         let matched ← liftM (m := MetaM) <|
           (matchAtom ctx point body (.declaration entry.declaration)).run
@@ -80,11 +95,17 @@ where
           if let some derivation := constant? then
             let source ← mkLambdaFVars #[point] app.argument
             let ranges ← outputRanges ctx point body source app
-              (fixedInputs := fixedInputRanges ctx point app.argument)
+              (fixedInputs := fun ctx => fixedInputRanges ctx point app.argument)
             return .ok { derivation, ranges }
           return .ok (← compose ctx point body required app)
       match result with
       | .ok (.ok summary) =>
+        if ctx.demand == .none then return summary
+        if ctx.demand == .selected then
+          let ranges := { summary.ranges with
+            pending := summary.ranges.pending || i + 1 < candidates.size }
+          chosen? := some { summary with ranges }
+          break
         chosen? := some (match chosen? with
           | none => summary
           | some first => { first with ranges := first.ranges.join summary.ranges })
@@ -177,20 +198,21 @@ where
     let composeArguments (constantInputs : Bool) : CheckM Result := do
       let inputCurvature := if constantInputs then Curvature.constant else .affine
       let (certificate, ranges, range) ← if ← isDefEq app.inputType (mkConst ``Real) then do
-          let child ← analyze ctx point app.argument inputCurvature
-          let range ← domainProof child.ranges
+          let (child, ranges, range) ← checkInputs ctx app.domain domainProof fun ctx => do
+            let child ← analyze ctx point app.argument inputCurvature
+            return (child.derivation, child.ranges)
           let certificate := application (if constantInputs then
             ``Morew.DCP.Derivation.compConstantScalar else ``Morew.DCP.Derivation.compAffineScalar)
-            #[.inl app.atom, .inr child.derivation, .inl range]
-          pure (certificate, child.ranges, range)
+            #[.inl app.atom, .inr child, .inl range]
+          pure (certificate, ranges, range)
         else do
           let .forallE _ index scalar _ ← whnf app.inputType
             | reject app.argument "expected a scalar or family of real arguments"
           unless !scalar.hasLooseBVars && (← isDefEq scalar (mkConst ``Real)) do
             reject app.argument "expected a family of real arguments"
-          let (family, ranges) ← argumentFamily ctx point app.argument index
-            (fun _ => pure (curvatureExpr inputCurvature))
-          let range ← domainProof ranges
+          let (family, ranges, range) ← checkInputs ctx app.domain domainProof fun ctx =>
+            argumentFamily ctx point app.argument index
+              (fun _ => pure (curvatureExpr inputCurvature))
           let certificate := application (if constantInputs then
             ``Morew.DCP.Derivation.compConstantArgs else ``Morew.DCP.Derivation.compAffineArgs)
             #[.inl app.atom, .inl ctx.domain.convexity, .inr family, .inl range]
@@ -295,13 +317,14 @@ where
           mkLambdaFVars #[a, ha, b, hb, h] (mkAppN monoProof #[b, hb, a, ha, h])
       unless ← isDefEq (← inferType monoProof) monoType do
         reject body "monotonicity evidence does not prove the required scalar relation"
-      let child ← analyze ctx point app.argument childCurvature
-      let range ← domainProof child.ranges
+      let (child, ranges, range) ← checkInputs ctx app.domain domainProof fun ctx => do
+        let child ← analyze ctx point app.argument childCurvature
+        return (child.derivation, child.ranges)
       let result := application constructor
-        #[.inl app.atom, .inr child.derivation, .inl range, .inl monoProof]
+        #[.inl app.atom, .inr child, .inl range, .inl monoProof]
       return {
         derivation := ← finish ctx point body result required
-        ranges := (← outputRanges ctx point body source app range).join child.ranges }
+        ranges := (← outputRanges ctx point body source app range).join ranges }
     let input ← whnf app.inputType
     if input.isAppOfArity ``Prod 2 && app.curvature == .convex then
       unless ← isDefEq input.appArg! (mkConst ``Real) do
@@ -312,7 +335,7 @@ where
       let first ← mkProjection app.argument `fst
       let firstSource ← mkLambdaFVars #[point] first
       let denominator ← mkProjection app.argument `snd
-      let deriveDenominator : CheckM Result :=
+      let deriveDenominator (ctx : Check.Context) : CheckM Result :=
         tryCatchThe Expr.Error (analyze ctx point denominator .concave) fun error =>
           throwThe Expr.Error (argumentFailure 1 error)
       let first ← match ← liftM (m := MetaM) (affine ctx firstSource) with
@@ -326,23 +349,25 @@ where
               pure ``Morew.DCP.Derivation.compDotProductSelfDiv
             | _ => reject first "the first argument is not affine"
           let normSource ← mkAppM ``Morew.Fn.norm2 #[first]
-          let norm ← analyze ctx point normSource .convex
-          let second ← deriveDenominator
-          let ranges := norm.ranges.join second.ranges
-          let range ← domainProof ranges
+          let ((norm, second), ranges, range) ← checkInputs ctx app.domain domainProof
+            fun ctx => do
+              let norm ← analyze ctx point normSource .convex
+              let second ← deriveDenominator ctx
+              return ((norm.derivation, second.derivation), norm.ranges.join second.ranges)
           let secondSource ← mkLambdaFVars #[point] denominator
           let result := application adapter #[.inl firstSource, .inl secondSource,
-            .inr norm.derivation, .inr second.derivation, .inl range]
+            .inr norm, .inr second, .inl range]
           return {
             derivation := ← finish ctx point body result required
             ranges := (← outputRanges ctx point body source app range).join ranges }
-      let second ← deriveDenominator
-      let range ← domainProof second.ranges
+      let (second, ranges, range) ← checkInputs ctx app.domain domainProof fun ctx => do
+        let second ← deriveDenominator ctx
+        return (second.derivation, second.ranges)
       let result := application ``Morew.DCP.Derivation.compCertifiedProdAntitone
-        #[.inl app.atom, .inl first, .inr second.derivation, .inl range, .inl monoProof]
+        #[.inl app.atom, .inl first, .inr second, .inl range, .inl monoProof]
       return {
         derivation := ← finish ctx point body result required
-        ranges := (← outputRanges ctx point body source app range).join second.ranges }
+        ranges := (← outputRanges ctx point body source app range).join ranges }
     let .forallE _ index scalar _ := input | reject app.argument "unsupported nonlinear argument space"
     unless !scalar.hasLooseBVars && (← isDefEq scalar (mkConst ``Real)) do
       reject app.argument "expected a family of real arguments"
@@ -352,9 +377,8 @@ where
         let magnitudes ← withLocalDeclD `i index fun i => do
           let value : Q(ℝ) := mkApp app.argument i
           mkLambdaFVars #[i] q(|$value|)
-        let (family, ranges) ← argumentFamily ctx point magnitudes index
-          (fun _ => pure (curvatureExpr .convex))
-        let range ← domainProof ranges
+        let (family, ranges, range) ← checkInputs ctx app.domain domainProof fun ctx =>
+          argumentFamily ctx point magnitudes index (fun _ => pure (curvatureExpr .convex))
         let result := application ``Morew.DCP.Derivation.compAbsArgsConvex
           #[.inl app.atom, .inl ctx.domain.convexity, .inr family, .inl monoProof]
         return {
@@ -362,11 +386,11 @@ where
           ranges := (← outputRanges ctx point body source app range).join ranges }
     let some directions ← argsDirections? relation index
       | reject body "no supported coordinate monotonicity evidence"
-    let (family, ranges) ← argumentFamily ctx point app.argument index (fun i =>
-      mkAppM (if app.curvature == .convex then
-        ``Morew.DCP.Monotonicity.convexInput else ``Morew.DCP.Monotonicity.concaveInput)
-        #[mkApp directions i])
-    let range ← domainProof ranges
+    let (family, ranges, range) ← checkInputs ctx app.domain domainProof fun ctx =>
+      argumentFamily ctx point app.argument index (fun i =>
+        mkAppM (if app.curvature == .convex then
+          ``Morew.DCP.Monotonicity.convexInput else ``Morew.DCP.Monotonicity.concaveInput)
+          #[mkApp directions i])
     let result := application (if app.curvature == .convex then
       ``Morew.DCP.Derivation.compArgsConvex else ``Morew.DCP.Derivation.compArgsConcave)
       #[.inl app.atom, .inl directions, .inl ctx.domain.convexity,
@@ -475,8 +499,13 @@ where
       let scalar : Q(ℝ) := if division then q($coefficient⁻¹) else coefficient
       let signGoal (nonnegative : Bool) :=
         if nonnegative then RealOrder.le q(0) scalar else RealOrder.le scalar q(0)
-      let ranges ← fixedRanges ctx point #[coefficient]
+      let ranges ← fixedRanges ctx.withRanges point #[coefficient]
       let facts := ranges.independentProofs
+      let signEvidence (goal : Expr) : CheckM (Except Evidence.Failure Expr) := do
+        let result ← proveEvidence ctx goal facts
+        if result.isOk || !ranges.pending then return result
+        let extra ← fixedRanges ctx.withAllRanges point #[coefficient]
+        proveEvidence ctx goal extra.independentProofs
       let scaled : CheckM (Result × Certificate) := do
         let mut failure? : Option Expr.Error := none
         let mut signLimit? : Option (Expr × Evidence.Failure) := none
@@ -484,7 +513,7 @@ where
         for nonnegative in #[true, false] do
           let goal := signGoal nonnegative
           let signed ← attempt ctx body do
-            match ← proveEvidence ctx goal facts with
+            match ← signEvidence goal with
             | .error failure => return Except.error failure
             | .ok sign =>
               let child ← analyze ctx point value (if nonnegative then required else required.neg)

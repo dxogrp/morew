@@ -24,15 +24,26 @@ meta structure Certificate where
   /-- Construct the derivation in the original local context. -/
   build : ExceptT Expr.Error MetaM Expr
 
-/-- All range certificates proved by a child, closed over its own binders. -/
+/-- Curvature alone, the ranges of the selected rule, or ranges from all
+applicable rules when the selected one did not discharge a parent obligation. -/
+meta inductive RangeDemand where
+  | none
+  | selected
+  | all
+  deriving BEq
+
+/-- Range certificates proved by a child, closed over its own binders. -/
 meta structure OutputRanges where
   /-- Range proofs with the binders needed to instantiate them. -/
   entries : Array Evidence.Search.Range := #[]
+  /-- A matching variant may still supply a missing bound. -/
+  pending : Bool := false
 
 /-- Preserve every useful bound when two certified subexpressions are combined. -/
 meta def OutputRanges.join (left right : OutputRanges) : OutputRanges :=
-  if left.entries.isEmpty then right
-  else if right.entries.isEmpty then left
+  let pending := left.pending || right.pending
+  if left.entries.isEmpty then { right with pending }
+  else if right.entries.isEmpty then { left with pending }
   else Id.run do
     let mut seen : Std.HashSet (Expr × Nat) := {}
     let mut entries := #[]
@@ -41,7 +52,7 @@ meta def OutputRanges.join (left right : OutputRanges) : OutputRanges :=
       unless seen.contains key do
         seen := seen.insert key
         entries := entries.push entry
-    return { entries }
+    return { entries, pending }
 
 /-- Only domain-independent bounds can justify a fixed scalar's sign. -/
 meta def OutputRanges.independentProofs (ranges : OutputRanges) : Array Expr :=
@@ -52,14 +63,14 @@ meta def OutputRanges.closeLet (ranges : OutputRanges) (close : Expr → MetaM E
     MetaM OutputRanges := do
   let entries ← ranges.entries.mapM fun r => do
     return { r with proof := ← close r.proof }
-  return { entries }
+  return { ranges with entries }
 
 /-- A fact independent of the index or its support needs no specialization. -/
 meta def OutputRanges.abstractBinder (ranges : OutputRanges) (x : Expr) : MetaM OutputRanges := do
   let entries ← ranges.entries.mapM fun r => do
     unless r.proof.containsFVar x.fvarId! do return r
     return { r with proof := ← mkLambdaFVars #[x] r.proof, arity := r.arity + 1 }
-  return { entries }
+  return { ranges with entries }
 
 /-- A certified expression and the established ranges available to parents. -/
 meta structure Result where
@@ -71,6 +82,7 @@ meta structure Result where
 /-- Curvature summaries are local to a typed source and its binder scope. -/
 private meta structure Summary (α : Type) where
   curvature : Curvature
+  demand : RangeDemand
   result : α
 
 /-- A shared node retains the normalized expression and its actual type. -/
@@ -88,6 +100,8 @@ meta structure Context where
   session : AnalysisContext
   /-- Independent local facts, collected once before examining any alternatives. -/
   parameters? : Option Evidence.Search.Facts
+  /-- Which bounds the enclosing expression needs. -/
+  demand : RangeDemand := .none
   private nodes : IO.Ref (ExprMap Node)
   private fixed : IO.Ref (PersistentExprMap OutputRanges)
   private memo : IO.Ref (PersistentExprMap (List (Summary Result)))
@@ -107,8 +121,16 @@ meta def Context.create (session : AnalysisContext) (domain : DomainContext)
            fixed := ← IO.mkRef {}, failures := ← IO.mkRef {} }
 
 /-- Scoped parameters and support assumptions cannot escape the binder. -/
-meta def Context.enterBinder (ctx : Context) : MetaM Context :=
-  Context.create ctx.session ctx.domain
+meta def Context.enterBinder (ctx : Context) : MetaM Context := do
+  return { (← Context.create ctx.session ctx.domain) with demand := ctx.demand }
+
+/-- Request at least the selected rule's ranges for a side condition. -/
+meta def Context.withRanges (ctx : Context) : Context :=
+  if ctx.demand == .none then { ctx with demand := .selected } else ctx
+
+/-- Include the remaining applicable rules for an unmet side condition. -/
+meta def Context.withAllRanges (ctx : Context) : Context :=
+  { ctx with demand := .all }
 
 /-- Charge one analysis operation or report exhaustion. -/
 meta def tick (ctx : Context) (expression : Expr)
@@ -119,7 +141,9 @@ meta def tick (ctx : Context) (expression : Expr)
 /-- Fixed leaves of an affine expression are shared within the current scope. -/
 meta def Context.memoizeRanges (ctx : Context) (body : Expr) (compute : CheckM OutputRanges) :
     CheckM OutputRanges := do
-  if let some ranges := (← ctx.fixed.get).find? body then return ranges
+  if ctx.demand == .none then return {}
+  if let some ranges := (← ctx.fixed.get).find? body then
+    unless ctx.demand == .all && ranges.pending do return ranges
   let ranges ← compute
   ctx.fixed.modify (·.insert body ranges)
   return ranges
@@ -154,13 +178,17 @@ meta def attempt (ctx : Context) (expression : Expr) (action : CheckM α) :
     ctx.fixed.set fixed
   return result
 
-/-- Compute a curvature once per shared node. An explicit selection applies
-only at the root and must never read a result for a different rule. -/
+/-- Reuse a summary with enough range information. An explicit selection
+applies only at the root and must never read a result for a different rule. -/
 meta def Context.memoize (ctx : Context) (body : Expr) (required : Curvature)
     (selection? : Option AtomSelection) (action : CheckM Result) : CheckM Result := do
   if selection?.isSome then return ← action
   let summaries := ((← ctx.memo.get).find? body).getD []
-  if let some cached := summaries.find? (·.curvature == required) then return cached.result
+  for cached in summaries do
+    if cached.curvature != required then continue
+    if ctx.demand == .none then return cached.result
+    if cached.demand == .none then continue
+    unless ctx.demand == .all && cached.result.ranges.pending do return cached.result
   let failures := (← ctx.failures.get)[body]?.getD []
   if let some cached := failures.find? (·.curvature == required) then
     throwThe Expr.Error cached.result
@@ -168,14 +196,14 @@ meta def Context.memoize (ctx : Context) (body : Expr) (required : Curvature)
   match result with
   | .ok summary =>
     ctx.memo.modify fun memo => memo.insert body
-      (⟨required, summary⟩ :: (memo.find? body).getD [])
+      (⟨required, ctx.demand, summary⟩ :: (memo.find? body).getD [])
     return summary
   | .error error =>
     -- A failed child contains no proof declarations to roll back. Remember it
     -- across sibling rules, except when failure depended on the active path.
     unless (← ctx.session.exhausted) || error.reason.hasTag (· == `morew.dcp.cycle) do
       ctx.failures.modify fun memo => memo.insert body
-        (⟨required, error⟩ :: memo[body]?.getD [])
+        (⟨required, ctx.demand, error⟩ :: memo[body]?.getD [])
     throwThe Expr.Error error
 
 /-- An incomplete analysis cannot return a certificate, even when one rule

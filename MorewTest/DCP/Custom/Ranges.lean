@@ -58,6 +58,45 @@ private def rise (x : ℝ) : ℝ := Real.exp x
   monotonicity := .increasing (Real.exp_monotone.monotoneOn Set.univ)
   ranges := [{ target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }]
 
+section
+-- This later variant alone would exceed the work available to each check.
+-- A root needs no output ranges, and riseAtom suffices for the square's domain.
+@[local morew_dcp] private def zRise : Atom Set.univ .convex rise where
+  sound := convexOn_exp
+  ranges := List.replicate 256 { target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }
+
+attribute [local irreducible] rise in
+run_elab do
+  let root ← MorewTest.Affine.elaborate (← `(fun x : ℝ => rise x))
+  let domain ← univDomain root
+  let session ← Morew.Elab.DCP.AnalysisContext.create (some { maxWork := 128 })
+  let .ok proof ← session.derive root domain .convex (some (.declaration ``zRise))
+    | throwError "could not certify the selected atom without its output ranges"
+  checkCertificate root domain .convex proof
+  -- Automatic discovery should spend the same work as one explicit match.
+  let used := session.config.maxWork - (← session.remaining)
+  check root domain .convex true (some { maxWork := used })
+  for term in #[← `(fun x : ℝ => Real.exp (rise x)), ← `(fun x : ℝ => rise x ^ 2)] do
+    let source ← MorewTest.Affine.elaborate term
+    check source (← univDomain source) .convex true (some { maxWork := 128 })
+
+end
+
+section
+-- The first rule's bound is insufficient. A later one remains available
+-- under binders, on a shared node and for an independent scalar coefficient.
+@[local morew_dcp] private def aRise : Atom Set.univ .convex rise where
+  sound := convexOn_exp
+  ranges := [{ target := Set.univ, sound := fun _ _ => Set.mem_univ _ }]
+
+attribute [local irreducible] rise in
+run_elab do
+  assertDCP (← `(fun x : ℝ => Real.exp (rise x) + rise x ^ 2)) .convex
+  assertDCP (← `(fun (s : Finset ℕ) (x : ℝ) => (∑ _i ∈ s, rise x) ^ 2)) .convex 1
+  assertDCP (← `(fun (a x : ℝ) => rise a * Real.exp x)) .convex 1
+
+end
+
 private def one (_ : ℝ) : ℝ := 1
 
 @[morew_dcp] private def oneAtom : Atom Set.univ .constant one where
