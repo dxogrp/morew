@@ -173,6 +173,24 @@ example : (certifiedSupportedRootUtility.dcpForm s).data.toProblem = supportedRo
 
 end
 
+-- The summation supplies the membership needed to use the bounds on y.
+def supportedLogUtility {n : ℕ} (s : Finset (Fin n)) :=
+  problem (x : Fin n → ℝ) (y : s → ℝ)
+    maximize ∑ i ∈ s, Real.log (x i)
+    subject to
+      lower : ∀ i : s, 1 ≤ y i
+      bridge : ∀ i : s, y i ≤ x i
+
+section
+variable {n : ℕ} (s : Finset (Fin n))
+
+reformulation certifiedSupportedLogUtility : (supportedLogUtility s) := by dcp
+
+example : (certifiedSupportedLogUtility.dcpForm s).data.toProblem = supportedLogUtility s :=
+  (certifiedSupportedLogUtility.dcpForm s).represents
+
+end
+
 def shiftedRootWithParameter (a : ℝ) :=
   problem (w : ℝ)
     maximize Real.log (Real.sqrt a + w - 2)

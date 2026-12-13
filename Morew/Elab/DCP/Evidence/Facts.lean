@@ -94,11 +94,18 @@ partial def familyView (term : Expr) : Expr × Array Expr :=
     (.proj name idx head, indices ++ term.getAppArgs)
   | head => (head, term.getAppArgs)
 
+-- The same coordinate can occur as i or i.val, including in an explicit
+-- subtype constructor. These keys only select candidates.
+private def coordinateKey (index : Expr) : Expr :=
+  if let .proj ``Subtype 0 i := index then i
+  else if index.isAppOfArity ``Subtype.mk 4 then index.appFn!.appArg!
+  else index
+
 /-- A discovery key shared by local comparisons and admitted guards.
 Only original, typed terms are used to specialize proof templates. -/
 def linkKey (term : Expr) : Expr :=
   let (head, indices) := familyView (comparisonTermKey term)
-  mkAppN head indices
+  mkAppN head (indices.map coordinateKey)
 
 /-- Use only fixed operands and family heads independent of the bound coordinates. -/
 def comparisonOperands (comparison : Expr) (parameters : Array Expr)
@@ -110,6 +117,7 @@ def comparisonOperands (comparison : Expr) (parameters : Array Expr)
   for term in ← connectedTerms comparison do
     if parameters.any (fun i => term.containsFVar i.fvarId!) then
       let (head, indices) := familyView term
+      let indices := indices.map coordinateKey
       if let some previous := indices? then
         if previous != indices then sameIndices := false
       else indices? := some indices
@@ -330,6 +338,23 @@ def Facts.direct? (index : Facts) (goal : Expr) : SearchM (Option Expr) := do
     if result.isSome then return result
   return none
 
+-- Across families a finite support may be explicit on only one side.
+-- Compare its value to the observed coordinate. The proof template retains
+-- the membership premise, which specialize must discharge on the same set.
+private def matchCoordinate (pattern observed : Expr) : MetaM Bool := withReducible do
+  let left ← inferType pattern
+  let right ← inferType observed
+  if ← isDefEq left right then return ← isDefEq pattern observed
+  let projected (index type value base : Expr) : MetaM Bool := do
+    let type ← whnf type
+    unless type.isAppOfArity ``Subtype 2 do return false
+    unless ← isDefEq type.appFn!.appArg! base do return false
+    let coord := mkProj ``Subtype 0 index
+    unless support (← predicateShape (mkApp type.appArg! coord)) do return false
+    isDefEq coord value
+  if ← projected observed right pattern left then return true
+  projected pattern left observed right
+
 /-- Instantiate at existing typed operands only. Specialized facts cannot
 supply new indices, so a reindexing lemma cannot grow its own input. -/
 def Facts.atOperands (index : Facts) (goal : Expr) : SearchM (Array Expr) := do
@@ -363,8 +388,7 @@ def Facts.atOperands (index : Facts) (goal : Expr) : SearchM (Array Expr) := do
           else
             -- Transfer only complete observed coordinate tuples across families.
             for x in indices, y in args do
-              unless ← withReducible (isDefEq (← inferType x) (← inferType y)) do return #[]
-              unless ← withReducible (isDefEq x y) do return #[]
+              unless ← matchCoordinate x y do return #[]
           specialize fact index.memberships
         for proof in matches' do
           let cmp ← normalizeComparisonOperands (← inferType proof) spend
