@@ -17,16 +17,16 @@ Install [Lean through elan](https://lean-lang.org/install/).
 
 # Use Morew in a project
 
-Choose a tag from [Releases](https://github.com/dxogrp/morew/releases)
-and copy the `lean-toolchain` file from that tag into your project.
+Copy the `lean-toolchain` file from the matching
+[Morew release](https://github.com/dxogrp/morew/releases) into your project.
 
-Add Morew to your `lakefile.toml`, replacing `<release-tag>` with the chosen tag:
+Add Morew from Reservoir to your `lakefile.toml`.
 
 ```
 [[require]]
 name = "morew"
-git = "https://github.com/dxogrp/morew.git"
-rev = "<release-tag>"
+scope = "dxogrp"
+rev = "v0.5.0"
 ```
 
 Then run `lake update`.
