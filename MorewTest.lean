@@ -62,6 +62,7 @@ public import MorewTest.Conic.SumLargest
 public import MorewTest.Conic.Terminal
 public import MorewTest.ConstraintRepr
 public import MorewTest.Core
+public import MorewTest.DCP.AnalysisState
 public import MorewTest.DCP.Atoms
 public import MorewTest.DCP.Basic
 public import MorewTest.DCP.Bounds
@@ -83,7 +84,6 @@ public import MorewTest.DCP.Registry
 public import MorewTest.DCP.Registry.Source
 public import MorewTest.DCP.RiskAtoms
 public import MorewTest.DCP.Rules
-public import MorewTest.DCP.StateLimits
 public import MorewTest.DCP.VectorAggregates
 public import MorewTest.DCP.VectorNorms
 public import MorewTest.DerivedConstraint

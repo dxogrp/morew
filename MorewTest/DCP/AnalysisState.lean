@@ -8,7 +8,7 @@ import MorewTest.DCP.CheckSupport
 
 /-! Work limits and scope of evaluation domains, local bindings, and registered ranges. -/
 
-namespace MorewTest.DCP.StateLimits
+namespace MorewTest.DCP.AnalysisState
 
 open Lean Lean.Meta Lean.Elab.Term
 open Morew.Elab.DCP MorewTest.DCP.Check
@@ -176,4 +176,4 @@ run_elab do
     unless ← isDefEq (← inferType proof) goal do throwError "incorrect supplied range proof"
     MorewTest.assertExprMVarStateUnchanged before "DCP evidence with a supplied range"
 
-end MorewTest.DCP.StateLimits
+end MorewTest.DCP.AnalysisState
