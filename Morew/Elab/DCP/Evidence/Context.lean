@@ -32,6 +32,8 @@ namespace Search
 structure SearchState where
   /-- A step request was refused during this search. -/
   exhausted : Bool := false
+  /-- A finite split would exceed the available work. Other rules may still succeed. -/
+  splitSkipped : Bool := false
   /-- A nested obligation reached the depth limit. -/
   depthLimited : Bool := false
 

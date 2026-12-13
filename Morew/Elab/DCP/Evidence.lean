@@ -213,7 +213,7 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
     let some n ← getNatValue? (← whnf typeShape.appArg!) | return none
     if let some remaining := (← read).remaining? then
       if n > (← remaining) then
-        modify fun state => { state with exhausted := true }
+        modify fun state => { state with splitSkipped := true }
         return none
     let mut values := #[]
     for k in [:n] do
@@ -369,7 +369,7 @@ def Search.prove (goal : Expr) (sources : Search.Context) : MetaM (Except Failur
       let index ← collectFacts sources.facts
       withReader (fun ctx => { ctx with index }) (proveCore goal 0)
     let (proof?, state) ← (action.run sources).run {}
-    if state.exhausted then return .error .steps
+    if state.exhausted || (state.splitSkipped && proof?.isNone) then return .error .steps
     let some proof := proof? | return .error (if state.depthLimited then .depth else .unavailable)
     let proof ← instantiateMVars proof
     unless (← Morew.Elab.Evidence.complete proof) && (← isDefEq (← inferType proof) goal) do

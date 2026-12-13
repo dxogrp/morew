@@ -48,6 +48,11 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x p : ℝ) (_ : 0 ≤ x) => 0 < x ^ p)) false
   checkEvidence (← `(fun (x p : ℝ) (_ : 0 < x) => 0 < @HPow.hPow ℝ ℝ ℝ ⟨fun a _ => -a⟩ x p)) false
 
+-- Skipping a split on the first sum leaves the pointwise proof of the second available.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (f g : Fin 100 → ℝ) (_ : ∀ i, 0 ≤ g i) =>
+    0 ≤ max (∑ i, f i) (∑ i, g i))) (maxSteps := 60)
+
 -- A symbolic index requires every entry to satisfy the requested sign.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun i : Fin 3 => 0 ≤ (![1, 0, 3] : Fin 3 → ℝ) i))
