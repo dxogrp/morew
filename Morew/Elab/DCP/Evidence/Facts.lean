@@ -94,12 +94,13 @@ partial def familyView (term : Expr) : Expr × Array Expr :=
     (.proj name idx head, indices ++ term.getAppArgs)
   | head => (head, term.getAppArgs)
 
--- The same coordinate can occur as i or i.val, including in an explicit
--- subtype constructor. These keys only select candidates.
+-- A transfer between supports can wrap a projection in a constructor,
+-- as in ⟨i.val, hi⟩. Strip both wrappers only for candidate selection.
 private def coordinateKey (index : Expr) : Expr :=
-  if let .proj ``Subtype 0 i := index then i
-  else if index.isAppOfArity ``Subtype.mk 4 then index.appFn!.appArg!
-  else index
+  match index with
+  | .proj ``Subtype 0 i => coordinateKey i
+  | .app (.app ctor i) _ => if ctor.isAppOfArity ``Subtype.mk 2 then coordinateKey i else index
+  | _ => index
 
 /-- A discovery key shared by local comparisons and admitted guards.
 Only original, typed terms are used to specialize proof templates. -/

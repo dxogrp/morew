@@ -39,6 +39,8 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     (_ : ∀ k : s, f k ≤ g k) (_ : ∀ k : s, 1 ≤ f k) => 0 < g i))
   checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (_ : i ∈ s) (f : ℕ → ℝ) (g : s → ℝ)
     (_ : ∀ k : s, g k ≤ f k) (_ : ∀ k : s, 1 ≤ g k) => 0 < f i))
+  checkEvidence (← `(fun (s t : Finset ℕ) (i : t) (hi : i.val ∈ s) (f : ℕ → ℝ) (g : s → ℝ)
+    (_ : ∀ k : s, g k ≤ f k) (_ : 1 ≤ g ⟨i.val, hi⟩) => 0 < f i.val))
   checkEvidence (← `(fun (s t : Finset ℕ) (i : s) (f : ℕ → ℝ) (g : s → ℝ)
     (_ : ∀ k : s, f k ≤ g k) (_ : ∀ k ∈ t, 1 ≤ f k) => 0 < g i)) false
 
