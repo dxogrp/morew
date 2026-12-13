@@ -29,6 +29,7 @@ private noncomputable def quotientHelper (c x : ℝ) : ℝ := x / c
 private meta inductive EntryPoint where
   | affine
   | affineWith
+  | memoized
   | row
   | objective
   deriving Repr
@@ -41,6 +42,9 @@ private meta def recognize (entry : EntryPoint) (source : Expr) (provider : Affi
       #[result.map, result.pointwiseEquality]
   | .affineWith =>
     return (← Affine.reifyAffineWith source {} provider).map fun result =>
+      #[result.map, result.pointwiseEquality]
+  | .memoized =>
+    return (← Affine.reifyAffineWith source { memoize := true } provider).map fun result =>
       #[result.map, result.pointwiseEquality]
   | .row =>
     return (← Cone.normalizeRow source provider).map fun result =>
@@ -178,6 +182,16 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkSuccess .row row false
   checkSuccess .objective affine false
   checkSuccess .affine affine false
+
+-- A repeated quotient uses the callback once per recognition. A local proof
+-- inside a let must stay in that scope even when the operand is repeated.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkFailure .memoized (← `(fun c : ℝ => fun (_ : c ≠ 0 ∧ True) =>
+    fun x : ℝ => x / c + x / c + x * x)) false
+  checkSuccess .memoized (← `(fun c : ℝ => fun (_ : c ≠ 0 ∧ True) =>
+    fun x : ℝ => x / c + x / c)) false
+  checkSuccess .memoized (← `(fun c : ℝ => fun h : c ≠ 0 ∧ True =>
+    fun x : ℝ => (let _proof : c ≠ 0 := h.1; x / c) + x / c)) false
 
 /-! Helper fallback preserves the same transaction boundary as direct recognition. -/
 

@@ -31,13 +31,26 @@ def mkFiniteFamily (motive : Expr) (values : Array Expr) : MetaM Expr := do
         some values[offset]!, some rest]
   go values.size motive 0
 
+/-- Expose a membership predicate or its negation without reducing the instance. -/
+def exposeMembership (term : Expr) : MetaM Expr :=
+  withReducible <| whnfHeadPred term fun t =>
+    pure (!t.isAppOf ``Membership.mem && !t.isAppOf ``Not)
+
+/-- Recognize a finite support, including reducible carrier aliases. The
+membership instance is retained for checking the complete proposition. -/
+def isFinsetMembership (term : Expr) : MetaM Bool := do
+  unless term.isAppOfArity ``Membership.mem 5 do return false
+  let carrier := term.getAppArgs[1]!
+  if carrier.isAppOfArity ``Finset 1 then return true
+  return (← withReducible (whnf carrier)).isAppOfArity ``Finset 1
+
 /-- Use an exact local proof or decide a closed finite-set membership proposition
 in the requested polarity. -/
 def proveFinsetMembership? (membership : Expr) (negated : Bool := false) :
     MetaM (Option Expr) := do
-  unless membership.isAppOfArity ``Membership.mem 5 &&
-      membership.getAppArgs[1]!.isAppOfArity ``Finset 1 &&
-      !membership.hasMVar && !membership.hasLooseBVars do return none
+  if membership.hasMVar || membership.hasLooseBVars then return none
+  let membership ← exposeMembership membership
+  unless ← isFinsetMembership membership do return none
   let goal := if negated then mkApp (mkConst ``Not) membership else membership
   let context ← readThe Core.Context
   let elapsed := (← IO.getNumHeartbeats) - context.initHeartbeats
@@ -48,11 +61,11 @@ def proveFinsetMembership? (membership : Expr) (negated : Bool := false) :
     (withTheReader Core.Context (fun context => { context with maxHeartbeats := elapsed + allowance }) do
       for decl in ← getLCtx do
         if decl.isImplementationDetail || decl.type.hasMVar then continue
-        let candidate := decl.type.consumeMData
+        let candidate ← exposeMembership decl.type
         unless candidate.isAppOfArity ``Not 1 == negated do continue
-        let premise := if negated then candidate.appArg! else candidate
-        if premise.isAppOfArity ``Membership.mem 5 && (← isDefEq candidate goal) then
-          return some decl.toExpr
+        let premise ← if negated then exposeMembership candidate.appArg! else pure candidate
+        unless premise.isAppOfArity ``Membership.mem 5 do continue
+        if ← isDefEq candidate goal then return some decl.toExpr
       let closed ← zetaReduce membership (beta := false)
       if closed.hasFVar || closed.hasMVar || closed.hasLooseBVars then return none
       let decision ← mkDecide goal

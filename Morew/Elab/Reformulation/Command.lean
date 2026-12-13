@@ -397,7 +397,8 @@ private def elabReformulationCore : CommandElab := fun stx => do
         let finalProof ← instantiateMVars finalProof
         if finalProof.hasMVar then
           throwError "final reformulation certificate contains unresolved metavariables"
-        check finalProof
+        withLCtx' (← instantiateLCtxMVars (← getLCtx)) do
+          checkWithKernel finalProof
       let stableEquivProof := state.certificateSyntax
 
       let targetTerm ← liftMacroM <| state.view.toTermSyntax

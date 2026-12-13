@@ -6,7 +6,8 @@ module
 
 public import Morew.DCP.Atoms.Risk
 public import Morew.Elab.DCP.Evidence.Rules
-public meta import Morew.Elab.DCP.Evidence.ComparisonIndex
+public meta import Morew.Elab.DCP.Evidence.Comparison
+public meta import Morew.Elab.DCP.Evidence.Context
 
 /-! Select sign obligations and prove numerical bounds, including literal coordinates. -/
 
@@ -16,38 +17,120 @@ namespace Morew.Elab.DCP.Evidence.Search
 
 open Lean Lean.Meta Qq Comparison
 
-/-- Whole-expression bounds can avoid recursive sign searches for operands. -/
-def tryLinearBeforeSignRules (goal : Expr) : MetaM Bool := do
-  let some (sign, value) ← signView? goal | return false
-  let function := value.getAppFn
-  return value.isProj || (value.isApp && (function.isFVar || function.isProj)) ||
-    function.isConstOf ``HAdd.hAdd || function.isConstOf ``HSub.hSub ||
-    (function.isConstOf ``Real.sqrt && sign == .positive)
-
-/-- Recognize expressions with a fixed nonnegativity rule. -/
-def hasNonnegativeSignRule (value : Expr) : Bool :=
-  #[``Real.exp, ``Real.sqrt, ``Real.rpow, ``abs, ``PosPart.posPart, ``HPow.hPow,
-    ``Morew.Fn.geoMean, ``Morew.Fn.sumLargest, ``Morew.Fn.cvar].any
-    (value.getAppFn.isConstOf ·)
-
-/-- Recognize arithmetic expressions with sign-dependent structural rules. -/
-def hasGeneralSignRule (value : Expr) : Bool :=
-  #[``HMul.hMul, ``HSMul.hSMul, ``HDiv.hDiv, ``Inv.inv, ``Min.min, ``Max.max,
-    ``Finset.sum, ``Finset.sup', ``Finset.inf'].any (value.getAppFn.isConstOf ·)
+-- Reduce closed arithmetic from the leaves upwards so the simplifier
+-- reuses proofs for repeated operands. Keep direct evaluation for literals.
+private def numericProof (goal : Expr) : MetaM Expr := do
+  if let some (_, operands) := arithmeticApplication? goal then
+    if operands.any (fun e => (arithmeticApplication? e).isSome) then
+      let methods : Simp.Methods := {
+        pre := fun e => do
+          if (arithmeticApplication? e).isSome then return .continue
+          return .done { expr := e }
+        post := fun e => Mathlib.Meta.NormNum.tryNormNum (e := e) }
+      let ctx ← Simp.mkContext (config := { zeta := false })
+      let (result, _) ← Simp.main goal ctx (methods := methods)
+      let some proof ← result.ofTrue | failure
+      return proof
+  let ⟨true, proof⟩ ← Mathlib.Meta.NormNum.deriveBool goal | failure
+  return proof
 
 /-- Prove a closed numerical proposition after resolving local lets. -/
 def proveNumeric (goal : Expr) : SearchM (Option Expr) := do
-  -- Numeric evaluation requires a closed proposition after resolving local lets.
   let numericGoal ← zetaReduce goal (beta := false)
-  if !numericGoal.hasFVar then
-    if let some proof ← attempt goal do
-        let proof ← RealOrder.withInstances do
-          let ⟨true, proof⟩ ← Mathlib.Meta.NormNum.deriveBool numericGoal
-            | throwError "closed numerical evidence was not established"
-          return proof
-        pure (some proof) then
-      return some proof
+  if numericGoal.hasFVar then return none
+  attempt goal do
+    let (result, _) ← normalizeArithmeticComparisons numericGoal #[]
+    let proof ← RealOrder.withInstances (numericProof result.expr)
+    return some (← result.mkEqMPR proof)
+
+private def weakenStrict (proof : Expr) : MetaM Expr :=
+  RealOrder.withInstances (mkAppM ``le_of_lt #[proof])
+
+-- These operations are nonnegative without any hypotheses on their argument.
+-- Strict positivity may require a separate premise.
+private def nonnegativeRule? (term : Expr) (strict : Bool) : MetaM (Option (Name × Expr)) := do
+  let rule (weak strong : Name) (a : Expr) := some (if strict then strong else weak, a)
+  if term.isAppOfArity ``Real.sqrt 1 then return rule ``nonnegSqrt ``positiveSqrt term.appArg!
+  if term.isAppOfArity ``Real.exp 1 then return rule ``nonnegExp ``positiveExp term.appArg!
+  if term.isAppOfArity ``abs 4 then
+    let a : Q(ℝ) := term.appArg!
+    if ← canonical term q(|$a|) 1 then return rule ``nonnegAbs ``positiveAbs a
+  if term.isAppOfArity ``PosPart.posPart 3 then
+    let a : Q(ℝ) := term.appArg!
+    if ← canonical term q($a⁺) 1 then return rule ``nonnegPosPart ``positivePosPart a
+  if term.isAppOfArity ``HPow.hPow 6 then
+    let a : Q(ℝ) := term.appFn!.appArg!
+    if (← canonical term q($a ^ (2 : ℕ)) 2) && (← isDefEq term.appArg! q((2 : ℕ))) then
+      return rule ``nonnegSquare ``positiveSquare a
   return none
+
+-- Build a sign proof from known summands before invoking linear arithmetic.
+-- Compute the strictness bottom up, so either branch can supply it without
+-- first searching the other branch for a stronger bound.
+private partial def sumSign (known : Expr → Option Expr) (weak strict : Sign) (term : Expr) :
+    MonadCacheT Expr (Option (Bool × Expr)) SearchM (Option (Bool × Expr)) :=
+  checkCache term fun _ => do
+    unless ← spend do return none
+    if let some proof := known (signGoal strict term) then return some (true, proof)
+    if let some proof := known (signGoal weak term) then return some (false, proof)
+    if weak == .nonneg then
+      let strong := term.isAppOf ``Real.exp
+      if let some (name, a) ← nonnegativeRule? term strong then
+        return some (strong, ← mkAppM name #[a])
+    if term.isAppOfArity ``OfNat.ofNat 3 then
+      if let some proof ← proveNumeric (signGoal strict term) then return some (true, proof)
+      if let some proof ← proveNumeric (signGoal weak term) then return some (false, proof)
+    -- Retain sharing for weighted sums. A positive coefficient preserves
+    -- both the direction and the strictness of the bound on its argument.
+    if term.isAppOfArity ``HMul.hMul 6 then
+      let a : Q(ℝ) := term.appFn!.appArg!
+      let b : Q(ℝ) := term.appArg!
+      unless ← canonical term q($a * $b) 2 do return none
+      for (c, x, first) in #[(a, b, true), (b, a, false)] do
+        let goal := signGoal .positive c
+        let some hc ← (if let some h := known goal then pure (some h)
+            else if !c.hasFVar then proveNumeric goal else pure none) | continue
+        let some (strong, hx) ← sumSign known weak strict x | continue
+        let name := match weak, strong, first with
+          | .nonneg, true, _ => ``positiveMul
+          | .nonneg, false, _ => ``nonnegMul
+          | _, true, true => ``negativeMulRight
+          | _, true, false => ``negativeMulLeft
+          | _, false, true => ``nonposMulRight
+          | _, false, false => ``nonposMulLeft
+        let hc ← if strong then pure hc else weakenStrict hc
+        let args := if first then #[a, b, hc, hx] else #[a, b, hx, hc]
+        return some (strong, ← mkAppM name args)
+      return none
+    unless term.isAppOfArity ``HAdd.hAdd 6 do return none
+    let a : Q(ℝ) := term.appFn!.appArg!
+    let b : Q(ℝ) := term.appArg!
+    unless ← canonical term q($a + $b) 2 do return none
+    let some (left, ha) ← sumSign known weak strict a | return none
+    let some (right, hb) ← sumSign known weak strict b | return none
+    let name := match weak, left, right with
+      | .nonneg, true, _ => ``positiveAddLeft
+      | .nonneg, false, true => ``positiveAddRight
+      | .nonneg, false, false => ``nonnegAdd
+      | _, true, _ => ``negativeAddLeft
+      | _, false, true => ``negativeAddRight
+      | _, false, false => ``nonposAdd
+    let hb ← if left && right then weakenStrict hb else pure hb
+    return some (left || right, ← mkAppM name #[a, b, ha, hb])
+
+/-- Prove the sign of a sum of known terms without expanding a shared
+subexpression into a linear combination of all its occurrences. -/
+def knownSum (index : Facts) (sign : Sign) (value : Expr) : SearchM (Option Expr) := do
+  unless value.isAppOfArity ``HAdd.hAdd 6 do return none
+  let (weak, strict) := match sign with
+    | .nonneg | .positive => (Sign.nonneg, Sign.positive)
+    | .nonpos | .negative => (Sign.nonpos, Sign.negative)
+  let proven := (← get).proven
+  let known := fun goal => index.exact[goal]? <|> proven[goal]?
+  let some (isStrict, proof) ← (sumSign known weak strict value).run | return none
+  if sign == strict && !isStrict then return none
+  if sign == weak && isStrict then return some (← weakenStrict proof)
+  return some proof
 
 /-- Prove a predicate on explicit vector entries using the caller's proof search. -/
 partial def proveLiteralEntries (predicate vector : Expr)
@@ -100,148 +183,6 @@ def proveLiteralCoordinateSign (goal : Expr) (sign : Sign) (value : Expr) :
 def isClosedExpression (value : Expr) : Bool :=
   !value.hasFVar && !value.hasMVar && !value.hasLooseBVars
 
-/-- Express a difference sign as an order between its operands. -/
-def differenceOrder (sign : Sign) (a b : Expr) : OrderGoal :=
-  match sign with
-  | .nonneg => ⟨b, a, false⟩
-  | .positive => ⟨b, a, true⟩
-  | .nonpos => ⟨a, b, false⟩
-  | .negative => ⟨a, b, true⟩
-
-/-- Recover the sign of a difference from the corresponding operand comparison. -/
-def differenceProof (sign : Sign) (a b : Q(ℝ)) (proof : Expr) : Expr :=
-  match sign with
-  | .nonneg =>
-    let proof : Q($b ≤ $a) := proof
-    q(sub_nonneg.mpr $proof)
-  | .positive =>
-    let proof : Q($b < $a) := proof
-    q(sub_pos.mpr $proof)
-  | .nonpos =>
-    let proof : Q($a ≤ $b) := proof
-    q(sub_nonpos.mpr $proof)
-  | .negative =>
-    let proof : Q($a < $b) := proof
-    q(sub_lt_zero.mpr $proof)
-
-/-- Recognize a bound and how to transport its proof to the original comparison. -/
-def signBound? (goal : Expr) : MetaM (Option (OrderGoal × (Expr → Expr))) := do
-  if let some (sign, value) ← signView? goal then
-    if let some (``HSub.hSub, operands) := arithmeticApplication? value then
-      let a : Q(ℝ) := operands[0]!
-      let b : Q(ℝ) := operands[1]!
-      if ← canonical value q($a - $b) 2 then
-        return some (differenceOrder sign a b, differenceProof sign a b)
-  return (OrderGoal.ofComparison? goal).map (·, id)
-
-/-- Determine which side of a comparison needs a sign, including signs of differences. -/
-def signSearchOrder (goal : Expr) : MetaM (Option OrderGoal) := do
-  return (← signBound? goal).map Prod.fst
-
--- Match the coefficient-free operand in the same structural view as local
--- comparison discovery. Its proof is checked separately.
-private def closedScale? (value endpoint : Expr) : MetaM (Option (Expr × Bool)) := do
-  let some (head, operands) := arithmeticApplication? value | return none
-  unless head == ``HMul.hMul || head == ``HSMul.hSMul do return none
-  let a := operands[0]!
-  let b := operands[1]!
-  if isClosedExpression a && (← Expr.reduceStructure b (preserveLets := true)) == endpoint then
-    return some (a, true)
-  if isClosedExpression b && (← Expr.reduceStructure a (preserveLets := true)) == endpoint then
-    return some (b, false)
-  return none
-
-private def removeClosedScale (bound : OrderGoal) (proof endpoint : Expr) (lower : Bool) :
-    SearchM (Option (OrderGoal × Expr)) := do
-  let (_, normalized) ← normalizeArithmeticComparisons bound.expr #[proof]
-  let proof := normalized[0]!
-  let some bound := OrderGoal.ofComparison? (← inferType proof) | return none
-  let value := bound.endpoint (!lower)
-  unless value.isAppOf ``HMul.hMul do return none
-  let some (factor, factorLeft) ← closedScale? value endpoint | return none
-  let some positive ← proveNumeric (signGoal .positive factor) | return none
-  return some (← bound.cancelPositiveFactor proof endpoint factor positive lower factorLeft)
-
-/-- Strengthen a bound using a numeric threshold or a proof of the residual
-comparison supplied by the caller. -/
-def tryThreshold (target : OrderGoal) (lower : Bool) (proofs : Array Expr)
-    (lookup? : Option (OrderGoal → SearchM (Option Expr))) : SearchM (Option Expr) := do
-  let solve (residual : OrderGoal) : SearchM (Option Expr) := do
-    if let some lookup := lookup? then
-      if let some proof ← lookup residual then return some proof
-    if isClosedExpression residual.left && isClosedExpression residual.right then
-      return ← proveNumeric residual.expr
-    return none
-  let goal := target.expr
-  let shared := !lower
-  let endpoint := target.endpoint shared
-  for proof in proofs do
-    Core.checkSystem "DCP comparison bounds"
-    let some bound := OrderGoal.ofComparison? (← inferType proof) | continue
-    if lookup?.isNone && !isClosedExpression (bound.endpoint lower) then continue
-    let value := bound.endpoint shared
-    let unscaled ← if endpoint == value then pure true else do
-      -- Enumeration and written Fin literals carry different bound proofs.
-      let key (term : Expr) : MetaM Expr := do
-        return comparisonTermKey (← Expr.reduceStructure term (preserveLets := true))
-      pure ((← key endpoint) == (← key value))
-    if unscaled && target.strict && !bound.strict && target.endpoint lower == bound.endpoint lower then
-      continue
-    let normalized ← if unscaled then pure endpoint else
-      Expr.reduceStructure endpoint (preserveLets := true)
-    unless unscaled || (← closedScale? value normalized).isSome do continue
-    unless ← spend do return none
-    if let some result ← attempt goal do
-        let candidate ← if unscaled then pure (some (bound, proof))
-          else removeClosedScale bound proof normalized lower
-        let some (bound, proof) := candidate | return none
-        let residual := { target.replace shared (bound.endpoint lower)
-          with strict := target.strict && !bound.strict }
-        if residual.strict && residual.left == residual.right then return none
-        let some premise ← solve residual | return none
-        if lower then
-          residual.transProof bound premise proof target.strict
-        else bound.transProof residual proof premise target.strict then
-      return some result
-  return none
-
-/-- Strengthen a known bound by comparing its closed endpoint with the requested threshold. -/
-def tryClosedThreshold (goal : Expr) (proofs : Array Expr) : SearchM (Option Expr) := do
-  let some target := OrderGoal.ofComparison? goal | return none
-  let lower := !hasComparisonAnchor target.left
-  if lower == !hasComparisonAnchor target.right then return none
-  tryThreshold target lower proofs none
-
--- Subtraction and negation reverse the sign that helps at an operand.
-private partial def preferredTermSign (term source : Expr) (negative : Bool) : Option Bool := do
-  if source == term then return negative
-  let (head, operands) ← arithmeticApplication? source
-  for index in [:operands.size] do
-    let reverse := head == ``Neg.neg || (head == ``HSub.hSub && index == 1)
-    if let some sign := preferredTermSign term operands[index]! (negative != reverse) then
-      return sign
-  none
-
-/-- Select terms for structural sign proofs in the order suggested by the connected bounds. -/
-def signTargets (goal : Expr) (initial : LinearFacts) : MetaM (Array (Expr × Bool)) := do
-  let connected ← initial.focusedComparisons goal
-  let comparisons := #[goal] ++ (← connected.mapM fun proof => do inferType proof)
-  let mut seen : ExprSet := {}
-  let mut terms : Array (Expr × Bool) := #[]
-  for comparison in comparisons do
-    -- preferredTermSign already reverses polarity under subtraction.
-    let order? := OrderGoal.ofComparison? comparison
-    for term in ← connectedTerms comparison do
-      if seen.contains term then continue
-      seen := seen.insert term
-      unless hasNonnegativeSignRule term || hasGeneralSignRule term do continue
-      unless ← isDefEq (← inferType term) q(ℝ) do continue
-      let negative := (order?.bind fun order =>
-        (preferredTermSign term order.left true).orElse fun _ =>
-          preferredTermSign term order.right false).getD false
-      terms := terms.push (term, hasGeneralSignRule term && negative)
-  return terms
-
 /-- Check that an operand is fixed with respect to the current evaluation point. -/
 def pointIndependent (expr : Expr) : SearchM Bool := do
   let some (point, _) := (← read).evaluation? | return isClosedExpression expr
@@ -250,9 +191,41 @@ def pointIndependent (expr : Expr) : SearchM Bool := do
   let (dependent, unresolved) ← Expr.inspectLocals expr (some point.fvarId!)
   return !dependent && !unresolved
 
+/-- The immediate scalar operands used by structural sign and bound rules.
+Keep indices, operation instances and unrelated functions opaque. -/
+def signOperands (term : Expr) : Array Expr :=
+  if let some (_, operands) := arithmeticApplication? term then operands
+  else if term.isAppOfArity ``Min.min 4 || term.isAppOfArity ``Max.max 4 then
+    #[term.appFn!.appArg!, term.appArg!]
+  else if term.isAppOfArity ``HPow.hPow 6 || term.isAppOfArity ``Real.rpow 2 then
+    #[term.appFn!.appArg!]
+  else if term.isApp && #[``Real.sqrt, ``Real.log, ``Real.exp, ``abs, ``Inv.inv,
+      ``PosPart.posPart, ``NegPart.negPart].any term.isAppOf then #[term.appArg!]
+  else #[]
+
+-- A single operand can certify a lower bound on max or an upper bound on min.
+-- Prefer a known bound or an unconditional sign before searching the other operand.
+private def immediateSign (sign : Sign) (term : Expr) : SearchM Bool := do
+  let exact := (← read).index.exact
+  let proven := (← get).proven
+  let known := fun s =>
+    let goal := signGoal s term
+    exact.contains goal || proven.contains goal
+  if known sign || (sign == .nonneg && known .positive) ||
+      (sign == .nonpos && known .negative) then return true
+  let unconditional (x : Expr) : MetaM Bool := do
+    if sign == .positive || sign == .negative then return x.isAppOfArity ``Real.exp 1
+    return (← nonnegativeRule? x false).isSome
+  if sign == .nonneg || sign == .positive then return ← unconditional term
+  unless term.isAppOfArity ``Neg.neg 3 do return false
+  let x : Q(ℝ) := term.appArg!
+  return (← canonical term q(-$x) 1) && (← unconditional x)
+
 /-- Select rules whose premises can use ordinary recursive search. Addition, subtraction,
 and finite extrema have specialized searches for comparisons and witnesses. -/
 def simpleSignRules (sign : Sign) (value : Expr) : SearchM (Array (Name × Array Expr)) := do
+  if sign == .nonneg || sign == .positive then
+    if let some (name, a) ← nonnegativeRule? value (sign == .positive) then return #[(name, #[a])]
   let function := value.getAppFn
   let args := value.getAppArgs
   let head := function.constName?
@@ -281,26 +254,12 @@ def simpleSignRules (sign : Sign) (value : Expr) : SearchM (Array (Name × Array
         | .positive => #[``positiveDiv, ``positiveDivNegative]
         | .negative => #[``negativeDivLeft, ``negativeDivRight]
     rules := rules ++ names.map (fun name => (name, (#[a, b] : Array Expr)))
-    if head == some ``HPow.hPow && (← canonical value q($a ^ (2 : ℕ)) 2) &&
-        (← isDefEq args[5]! q((2 : ℕ))) then
-      if sign == .nonneg then rules := rules.push (``nonnegSquare, #[a])
-      if sign == .positive then rules := rules.push (``positiveSquare, #[a])
   if head == some ``Inv.inv && args.size == 3 then
     let a : Q(ℝ) := args[2]!
     if ← canonical value q($a⁻¹) 1 then
       rules := rules.push ((match sign with
         | .nonneg => ``nonnegInv | .nonpos => ``nonposInv
         | .positive => ``positiveInv | .negative => ``negativeInv), #[a])
-  if head == some ``abs && args.size == 4 then
-    let a : Q(ℝ) := args[3]!
-    if ← canonical value q(|$a|) 1 then
-      if sign == .nonneg then rules := rules.push (``nonnegAbs, #[a])
-      if sign == .positive then rules := rules.push (``positiveAbs, #[a])
-  if head == some ``PosPart.posPart && args.size == 3 then
-    let a : Q(ℝ) := args[2]!
-    if ← canonical value q($a⁺) 1 then
-      if sign == .nonneg then rules := rules.push (``nonnegPosPart, #[a])
-      if sign == .positive then rules := rules.push (``positivePosPart, #[a])
   if args.size == 4 then
     let a : Q(ℝ) := args[2]!
     let b : Q(ℝ) := args[3]!
@@ -317,15 +276,17 @@ def simpleSignRules (sign : Sign) (value : Expr) : SearchM (Array (Name × Array
         | .nonpos => #[``nonposMinLeft, ``nonposMinRight]
         | .positive => #[``positiveMin]
         | .negative => #[``negativeMinLeft, ``negativeMinRight]
-    if names.size == 2 && (← pointIndependent b) && !(← pointIndependent a) then
-      names := names.reverse
+    if names.size == 2 then
+      if a == b then names := names.pop
+      else if !(← immediateSign sign a) then
+        if ← immediateSign sign b then names := names.reverse
+        else
+          let fixedLeft ← pointIndependent a
+          let fixedRight ← pointIndependent b
+          let rightFirst := if fixedLeft != fixedRight then fixedRight
+            else b.approxDepth < a.approxDepth
+          if rightFirst then names := names.reverse
     rules := rules ++ names.map (fun name => (name, (#[a, b] : Array Expr)))
-  if head == some ``Real.exp && args.size == 1 then
-    if sign == .nonneg then rules := rules.push (``nonnegExp, #[args[0]!])
-    if sign == .positive then rules := rules.push (``positiveExp, #[args[0]!])
-  if head == some ``Real.sqrt && args.size == 1 then
-    if sign == .nonneg then rules := rules.push (``nonnegSqrt, #[args[0]!])
-    if sign == .positive then rules := rules.push (``positiveSqrt, #[args[0]!])
   if head == some ``Morew.Fn.geoMean && args.size == 2 then
     if sign == .nonneg then rules := rules.push (``Morew.Fn.geoMean_nonneg, #[args[1]!])
     if sign == .positive then rules := rules.push (``Morew.Fn.geoMean_pos, #[args[1]!])
@@ -344,13 +305,17 @@ def simpleSignRules (sign : Sign) (value : Expr) : SearchM (Array (Name × Array
       else pure none
     if let some operands := powerArgs? then
       rules := rules.push ((if sign == .nonneg then ``nonnegRpow else ``positiveRpow), operands)
-  if head == some ``Finset.sum && args.size == 5 then
-    if sign == .nonneg then
-      rules := rules ++ #[( ``nonnegEmptySum, #[args[3]!, args[4]!]),
-        (``nonnegSum, #[args[3]!, args[4]!])]
-    if sign == .nonpos then
-      rules := rules ++ #[( ``nonposEmptySum, #[args[3]!, args[4]!]),
-        (``nonposSum, #[args[3]!, args[4]!])]
+  if head == some ``Finset.sum && args.size == 5 && (sign == .nonneg || sign == .nonpos) then
+    -- Comparing a large explicit Fin universe with ∅ can enumerate its elements.
+    let index ← whnf args[0]!
+    let nonempty ← if args[3]!.isAppOf ``Finset.univ && index.isAppOfArity ``Fin 1 then
+        pure ((← getNatValue? (← whnf index.appArg!)).any (· > 0))
+      else pure false
+    let operands := #[args[3]!, args[4]!]
+    unless nonempty do
+      let rule := if sign == .nonneg then ``nonnegEmptySum else ``nonposEmptySum
+      rules := rules.push (rule, operands)
+    rules := rules.push ((if sign == .nonneg then ``nonnegSum else ``nonposSum), operands)
   return rules
 
 end Morew.Elab.DCP.Evidence.Search

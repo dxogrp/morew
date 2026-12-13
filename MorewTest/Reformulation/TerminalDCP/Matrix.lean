@@ -50,6 +50,19 @@ reformulation certifiedGuardedPencil : (guardedPencil A₀ A) := by dcp
 
 end
 
+section
+variable (s : Finset (Fin 2))
+
+def supportedLogDet :=
+  problem (A : Fin 2 → Matrix (Fin 2) (Fin 2) ℝ)
+    maximize ∑ i ∈ s, Fn.logDet (A i)
+    subject to
+      margin : ∀ j : s, (A j - 1).PosSemidef
+
+reformulation certifiedSupportedLogDet : (supportedLogDet s) := by dcp
+
+end
+
 def smallestEigenvalue :=
   problem (P : Matrix (Fin 3) (Fin 3) ℝ)
     maximize Fn.lambdaMin P
@@ -181,6 +194,8 @@ end
 section
 variable (ε : ℝ) (hε : 0 < ε)
 
+abbrev shiftedMatrix (P : Matrix (Fin 2) (Fin 2) ℝ) (ε : ℝ) := P - ε • 1
+
 -- Both native expressions use the positive margin, which follows the fraction row.
 def maximumLogDet :=
   problem (x : Fin 2 → ℝ) (P : Matrix (Fin 2) (Fin 2) ℝ)
@@ -189,7 +204,7 @@ def maximumLogDet :=
       risk : x ⬝ᵥ (P⁻¹ *ᵥ x) ≤ 1
       anchor : x 0 = 1
       normalization : P.trace = 2
-      margin : (P - ε • 1).PosSemidef
+      margin : (shiftedMatrix P ε).PosSemidef
 
 include hε in
 reformulation certifiedMaximumLogDet : (maximumLogDet ε) := by dcp

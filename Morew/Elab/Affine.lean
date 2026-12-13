@@ -63,6 +63,9 @@ The caller supplies accounting and may retain consumed resources across failed a
   unfold? : Option (Expr → Expr → Nat → MetaM (Option Expr)) := none
   /-- Open a helper and select the source reductions for its expanded subtree. -/
   unfoldScoped? : Option (Expr → Expr → Nat → MetaM (Option (Expr × SourceReduction))) := none
+  /-- Reuse successful direct recognition within a binder scope. Enable only when
+reductions and evidence are stable for repeated terms. Helper expansion remains uncached. -/
+  memoize : Bool := false
   /-- Inspect operands of unsupported operations for a more specific diagnostic. -/
   diagnoseOperands : Bool := true
   /-- Lexical helper depth inherited from the caller; native operations do not increase it. -/
@@ -73,6 +76,7 @@ Called only when the original input space lacks finite-index support. -/
 
 private structure RecognitionPolicy extends ReductionPolicy where
   preparationRequested? : Option (IO.Ref Bool) := none
+  cache? : Option (IO.Ref (Std.HashMap (Option FVarId × Expr) Expr)) := none
 
 /-- A real affine map and its pointwise agreement with the supplied function. -/
 structure AffineResult where
@@ -209,9 +213,22 @@ private def nonzeroProof (point divisor : Expr) (provider : EvidenceProvider) : 
   catch _ => pure ()
   reject divisor m!"missing nonzero evidence; required {obligation}"
 
+mutual
+
 private partial def reifyBody (point expression : Expr) (policy : RecognitionPolicy)
     (provider : EvidenceProvider) : ReifyM Expr := do
   let expression ← policy.reduce point expression true
+  let some cache := policy.cache? | return ← reifyReduced point expression policy provider
+  -- Recognition only extends the local context. Its last declaration identifies
+  -- each scope, including temporary lets, index instances and local proofs.
+  let key := ((← getLCtx).lastDecl.map (·.fvarId), expression)
+  if let some proof := (← cache.get)[key]? then return proof
+  let proof ← reifyReduced point expression policy provider
+  unless expression.hasMVar || proof.hasMVar do cache.modify (·.insert key proof)
+  return proof
+
+private partial def reifyReduced (point expression : Expr) (policy : RecognitionPolicy)
+    (provider : EvidenceProvider) : ReifyM Expr := do
   let expand (value : Expr) (rebuild : Expr → Expr) : ReifyM (Option Expr) := do
     if let some requested := policy.preparationRequested? then
       if ← Expansion.canUnfold value then requested.set true
@@ -490,6 +507,8 @@ private partial def reifyBody (point expression : Expr) (policy : RecognitionPol
         discard <| reifyBody point argument diagnosticPolicy provider
   reject expression "unsupported function, coercion, or nonlinear operation"
 
+end
+
 private structure PreparationProbe where
   result : Except Expr.Error Expr
   requested : Bool
@@ -526,7 +545,10 @@ private def reifyCore (source : Expr) (policy : ReductionPolicy) (provider : Evi
         | .lam _ _ body _ => body.instantiate1 point
         | _ => mkApp source point
       if supported then
-        return ← reifyBody point body { toReductionPolicy := policy } provider
+        let cache? ← if policy.memoize && policy.unfold?.isNone && policy.unfoldScoped?.isNone then
+            pure (some (← IO.mkRef {}))
+          else pure none
+        return ← reifyBody point body { toReductionPolicy := policy, cache? } provider
       let some prepare := policy.prepare? | reject source m!"unsupported decision space {domain}"
       let probe ← probePreparation point body policy provider
       if let .error error := probe.result then

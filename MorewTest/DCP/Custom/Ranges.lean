@@ -9,7 +9,7 @@ import MorewTest.DCP.CheckSupport
 import Mathlib.Analysis.SpecialFunctions.Trigonometric.DerivHyp
 import Mathlib.Tactic.Linarith
 
-/-! Scoped output ranges and range search budgets for custom DCP atoms. -/
+/-! Scoped output ranges and interval bounds for custom DCP atoms. -/
 
 namespace MorewTest.DCP.Custom.Ranges
 
@@ -19,12 +19,96 @@ open MorewTest.DCP.Check
 
 noncomputable section
 
+-- A failed composition rolls back auxiliary simplification lemmas.
+-- The next variant must reconstruct any fixed ranges that used them.
+private def gain (a : ℝ) : ℝ := Real.exp a
+
+@[morew_dcp] private def gainAtom :
+    Atom {a | a ∈ (Set.univ : Set ℝ) ∧ a ∈ (Set.univ : Set ℝ)} .convex gain where
+  sound := by
+    have hu : {a | a ∈ (Set.univ : Set ℝ) ∧ a ∈ (Set.univ : Set ℝ)} = Set.univ := by ext; simp
+    rw [hu]
+    exact Atoms.exp.sound
+  ranges := [{ target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }]
+
+attribute [local irreducible] gain in
+run_elab assertDCP (← `(fun (a x : ℝ) => ((gain a + 1) * Real.exp x) ^ 2)) .convex 1
+
+-- Computing optional ranges must not prevent use of the atom itself.
+private def delayed : ℕ → List (RangeFact Set.univ Real.exp)
+  | 0 => []
+  | n + 1 => delayed n
+
+private def delayedExp : Atom Set.univ .convex Real.exp where
+  sound := convexOn_exp
+  ranges := { target := Set.univ, sound := fun _ _ => Set.mem_univ _ } :: delayed 100000
+
+section
+attribute [-morew_dcp] Morew.DCP.Atoms.exp
+attribute [local morew_dcp] delayedExp
+
+run_elab assertDCP (← `(fun x : ℝ => (1 + Real.exp x) ^ 2)) .convex
+
+end
+
 private def rise (x : ℝ) : ℝ := Real.exp x
 
 @[morew_dcp] private def riseAtom : Atom Set.univ .convex rise where
   sound := convexOn_exp
   monotonicity := .increasing (Real.exp_monotone.monotoneOn Set.univ)
   ranges := [{ target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }]
+
+section
+-- This later variant alone would exceed the work available to each check.
+-- A root needs no output ranges, and riseAtom suffices for the square's domain.
+@[local morew_dcp] private def zRise : Atom Set.univ .convex rise where
+  sound := convexOn_exp
+  ranges := List.replicate 256 { target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }
+
+attribute [local irreducible] rise in
+run_elab do
+  let root ← MorewTest.Affine.elaborate (← `(fun x : ℝ => rise x))
+  let domain ← univDomain root
+  let session ← Morew.Elab.DCP.AnalysisContext.create (some { maxWork := 128 })
+  let .ok proof ← session.derive root domain .convex (some (.declaration ``zRise))
+    | throwError "could not certify the selected atom without its output ranges"
+  checkCertificate root domain .convex proof
+  -- Automatic discovery should spend the same work as one explicit match.
+  let used := session.config.maxWork - (← session.remaining)
+  check root domain .convex true (some { maxWork := used })
+  for term in #[← `(fun x : ℝ => Real.exp (rise x)), ← `(fun x : ℝ => rise x ^ 2)] do
+    let source ← MorewTest.Affine.elaborate term
+    check source (← univDomain source) .convex true (some { maxWork := 128 })
+
+  let scaled ← MorewTest.Affine.elaborate (← `(fun (a x : ℝ) => -rise a * Real.exp x))
+  lambdaBoundedTelescope scaled 1 fun _ source => do
+    check source (← univDomain source) .concave true (some { maxWork := 128 })
+
+end
+
+section
+-- The first rule's bound is insufficient. A later one remains available
+-- under binders, on a shared node and for an independent scalar coefficient.
+@[local morew_dcp] private def aRise : Atom Set.univ .convex rise where
+  sound := convexOn_exp
+  ranges := [{ target := Set.univ, sound := fun _ _ => Set.mem_univ _ }]
+
+attribute [local irreducible] rise in
+run_elab do
+  assertDCP (← `(fun x : ℝ => Real.exp (rise x) + rise x ^ 2)) .convex
+  assertDCP (← `(fun (s : Finset ℕ) (x : ℝ) => (∑ _i ∈ s, rise x) ^ 2)) .convex 1
+  assertDCP (← `(fun (a x : ℝ) => rise a * Real.exp x)) .convex 1
+
+-- The second rule supplies the uniform bound. Neither enumeration nor the
+-- third rule's ranges fit within the available work.
+attribute [local morew_dcp] zRise
+attribute [local irreducible] rise in
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : Fin 100 → ℝ =>
+    (Finset.univ.sup' Finset.univ_nonempty (fun i => rise (x i))) ^ 2))
+  check source (← univDomain source) .convex true (some { maxWork := 256 })
+
+end
 
 private def one (_ : ℝ) : ℝ := 1
 
@@ -38,9 +122,7 @@ run_elab do
   for term in #[
       ← `(fun (n : Nat) (s : Finset (Fin n)) (x : Fin n → ℝ) => (∑ i ∈ s, rise (x i)) ^ 2),
       ← `(fun (n : Nat) (s : Finset (Fin n)) (x : Fin n → ℝ) => (1 + ∑ i ∈ s, rise (x i)) ^ 2)] do
-    let family ← MorewTest.Affine.elaborate term
-    lambdaBoundedTelescope family 2 fun _ source => do
-      check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
+    assertDCP term .convex 2
 
 private def uniformSum {n : Nat} (x : Fin n → ℝ) : ℝ := ∑ i, x i
 
@@ -67,19 +149,13 @@ run_elab do
           Real.cosh (x i + 3) - 4)),
       ← `(fun (n : Nat) (x : ℝ) => uniformSum (n := n) (fun _i =>
         Real.cosh x + Real.cosh (x + 1) + Real.cosh (x + 2) + Real.cosh (x + 3) - 4))] do
-    let family ← MorewTest.Affine.elaborate term
-    lambdaBoundedTelescope family 1 fun _ source => do
-      check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
+    assertDCP term .convex 1
 
 -- Constant-coordinate composition retains child ranges for a symbolic product domain.
 section
 attribute [local irreducible] one
 run_elab do
-  let family ← MorewTest.Affine.elaborate (←
-    `(fun (n : Nat) (x : Fin n → ℝ) => uniformSum (fun i => one (x i))))
-  lambdaBoundedTelescope family 1 fun _ source => do
-    check source (← univDomain source) .constant
-    check source (← univDomain source) .constant true (some { maxExpansionDepth := 0 })
+  assertDCP (← `(fun (n : Nat) (x : Fin n → ℝ) => uniformSum (fun i => one (x i)))) .constant 1
 end
 
 -- A sum's scoped child ranges remain usable when the summand omits the index.
@@ -87,14 +163,9 @@ run_elab do
   for term in #[
       ← `(fun (s : Finset ℕ) (x : ℝ) => (∑ _i ∈ s, rise x) ^ 2),
       ← `(fun (s : Finset ℕ) (x : ℝ) => (∑ _i ∈ s, 2 * rise x) ^ 2)] do
-    let expression ← MorewTest.Affine.elaborate term
-    lambdaBoundedTelescope expression 1 fun _ source => do
-      check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
-  let expression ← MorewTest.Affine.elaborate (←
-    `(fun (s : Finset ℕ) (t : ℕ → Finset ℕ) (x : ℝ) =>
-      (∑ i ∈ s, ∑ _j ∈ t i, rise x) ^ 2))
-  lambdaBoundedTelescope expression 2 fun _ source => do
-    check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
+    assertDCP term .convex 1
+  assertDCP (← `(fun (s : Finset ℕ) (t : ℕ → Finset ℕ) (x : ℝ) =>
+    (∑ i ∈ s, ∑ _j ∈ t i, rise x) ^ 2)) .convex 2
 
 private def positiveCap (_strictFirst : Bool) (x : ℝ) : ℝ := 2 - x ^ 2
 
@@ -126,16 +197,16 @@ run_elab do
   let domain ← `(Set.Icc (-1 : ℝ) 1)
   let convexity ← `(convex_Icc (𝕜 := ℝ) (-1 : ℝ) 1)
   for order in #[← `(false), ← `(true)] do
-    onWithoutExpansion (← `(fun x : ℝ => Real.log (positiveCap $order x))) domain convexity .concave
-    onWithoutExpansion (← `(fun x : ℝ => Real.sqrt (positiveCap $order x))) domain convexity .concave
+    assertDCPOn (← `(fun x : ℝ => Real.log (positiveCap $order x))) domain convexity .concave
+    assertDCPOn (← `(fun x : ℝ => Real.sqrt (positiveCap $order x))) domain convexity .concave
     -- Positivity of the weighted argument uses the range at its evaluation point.
-    onWithoutExpansion (← `(fun x : ℝ => Real.log (2 * positiveCap $order x)))
+    assertDCPOn (← `(fun x : ℝ => Real.log (2 * positiveCap $order x)))
       domain convexity .concave
-    onWithoutExpansion (← `(fun x : ℝ => Real.log (positiveCap $order x * 2)))
+    assertDCPOn (← `(fun x : ℝ => Real.log (positiveCap $order x * 2)))
       domain convexity .concave
   -- Output ranges cannot establish their own missing input-domain premise.
-  withoutExpansion (← `(fun x : ℝ => Real.log (positiveCap false x))) .concave false
-  withoutExpansion (← `(fun x : ℝ => Real.sqrt (positiveCap false x))) .concave false
+  assertRejected (← `(fun x : ℝ => Real.log (positiveCap false x))) .concave
+  assertRejected (← `(fun x : ℝ => Real.sqrt (positiveCap false x))) .concave
 
 end
 
@@ -147,27 +218,9 @@ private def weightedMean (x y : ℝ) : ℝ := x ^ (1 / 3 : ℝ) * y ^ (1 - 1 / 3
 
 -- The range for a coordinate atom must remain visible in arithmetic on its original application.
 run_elab do
-  onWithoutExpansion (← `(fun p : ℝ × ℝ => Real.log (1 + weightedMean p.1 p.2)))
+  assertDCPOn (← `(fun p : ℝ × ℝ => Real.log (1 + weightedMean p.1 p.2)))
     (← `(Set.Ici (0 : ℝ) ×ˢ Set.Ici (0 : ℝ)))
     (← `((convex_Ici (𝕜 := ℝ) (0 : ℝ)).prod (convex_Ici (𝕜 := ℝ) (0 : ℝ)))) .concave
-
-private def expWithRanges (count : Nat) : Atom Set.univ .convex Real.exp where
-  sound := convexOn_exp
-  ranges := List.replicate count { target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }
-
--- A standalone certificate has no consumer for its optional output ranges.
-run_elab do
-  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => Real.exp x))
-  let domain ← univDomain source
-  let atom ← mkAppM ``expWithRanges #[mkNatLit 128]
-  check source domain .convex true (some { maxSearchSteps := 24 })
-    (selection? := some (.certificate atom))
-
--- A strict range that does not match the domain leaves the budget for sign reasoning.
-run_elab do
-  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (Real.exp x) ^ 2))
-  check source (← univDomain source) .convex true
-    (some { maxExpansionDepth := 0, maxSearchSteps := 14 })
 
 private def shiftedCosh (_strongFirst : Bool) (x : ℝ) : ℝ := Real.cosh x
 
@@ -179,89 +232,20 @@ private def shiftedCosh (_strongFirst : Bool) (x : ℝ) : ℝ := Real.cosh x
       { target := Set.Ici 1, sound := fun x _ => Real.one_le_cosh x }
     let weak : RangeFact Set.univ (shiftedCosh strongFirst) :=
       { target := Set.Ici 0, sound := fun x _ => (Real.cosh_pos x).le }
-    exact if strongFirst then strong :: List.replicate 256 weak else [weak, strong]
-
--- A usable checked bound closes arithmetic without visiting the remaining ranges.
-run_elab do
-  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (shiftedCosh true x - 1) ^ 2))
-  check source (← univDomain source) .convex true
-    (some { maxExpansionDepth := 0, maxSearchSteps := 96 })
-  let family ← MorewTest.Affine.elaborate (←
-    `(fun (y : ℝ) (_hy : 0 ≤ y) (x : ℝ) => (shiftedCosh true x + y - 1) ^ 2))
-  lambdaBoundedTelescope family 2 fun _ source => do
-    check source (← univDomain source) .convex true
-      (some { maxExpansionDepth := 0, maxSearchSteps := 96 })
+    exact if strongFirst then [strong, weak] else [weak, strong]
 
 section
 attribute [local irreducible] shiftedCosh rise
 
 -- Affine arithmetic can use a later, stronger interval in either summand order.
 run_elab do
-  withoutExpansion (← `(fun x : ℝ => (rise x + shiftedCosh false x - 1) ^ 2)) .convex
-  withoutExpansion (← `(fun x : ℝ => (shiftedCosh false x + rise x - 1) ^ 2)) .convex
-  withoutExpansion (← `(fun x : ℝ => (max (rise x) (shiftedCosh false x)) ^ 2)) .convex
-  withoutExpansion (← `(fun x : ℝ => (max (shiftedCosh false x) (rise x)) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => (rise x + shiftedCosh false x - 1) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => (shiftedCosh false x + rise x - 1) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => (max (rise x) (shiftedCosh false x)) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => (max (shiftedCosh false x) (rise x)) ^ 2)) .convex
+  assertDCP (← `(fun x : ℝ => (shiftedCosh true x - 1) ^ 2)) .convex
   -- The lower bound of 1 for the hyperbolic cosine does not apply to the exponential.
-  withoutExpansion (← `(fun x : ℝ => (rise x + shiftedCosh false x - 2) ^ 2)) .convex false
-
-end
-
-private def deferredExp (x : ℝ) : ℝ := Real.exp x
-
-private def deferredExpRanges : Nat → List (RangeFact Set.univ deferredExp)
-  | 0 => [{ target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }]
-  | n + 1 => deferredExpRanges n
-
-@[morew_dcp] private def deferredExpAtom : Atom Set.univ .convex deferredExp where
-  sound := convexOn_exp
-  ranges := deferredExpRanges 512
-
--- An expensive optional range must leave available local domain evidence usable.
-run_elab do
-  let expression ← MorewTest.Affine.elaborate (←
-    `(fun (_h : Set.MapsTo deferredExp Set.univ (Set.Ici (0 : ℝ))) (x : ℝ) => (deferredExp x) ^ 2))
-  lambdaBoundedTelescope expression 1 fun _ source => do
-    check source (← univDomain source) .convex true (some { maxExpansionDepth := 0 })
-
-private def nativeExpRangeDelay : Nat → List (RangeFact Set.univ Real.exp)
-  | 0 => []
-  | n + 1 => nativeExpRangeDelay n
-
-private def expWithDelayedRanges : Atom Set.univ .convex Real.exp where
-  sound := convexOn_exp
-  ranges := nativeExpRangeDelay 100000
-
-private def expWithDelayedTail : Atom Set.univ .convex Real.exp where
-  sound := convexOn_exp
-  ranges := { target := Set.univ, sound := fun _ _ => Set.mem_univ _ } :: nativeExpRangeDelay 100000
-
-private def expWithTrivialRanges : Atom Set.univ .convex Real.exp where
-  sound := convexOn_exp
-  ranges := List.replicate 128 { target := Set.univ, sound := fun _ _ => Set.mem_univ _ }
-
--- Intrinsic sign rules remain available when optional ranges add no usable facts.
-section
-attribute [-morew_dcp] Morew.DCP.Atoms.exp
-
-section
-attribute [local morew_dcp] expWithDelayedRanges
-run_elab withoutExpansion (← `(fun x : ℝ => (1 + Real.exp x) ^ 2)) .convex
-end
-
-section
-attribute [local morew_dcp] expWithDelayedTail
-run_elab withoutExpansion (← `(fun x : ℝ => (1 + Real.exp x) ^ 2)) .convex
-end
-
-section
-attribute [local morew_dcp] expWithTrivialRanges
-run_elab do
-  let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => (1 + Real.exp x) ^ 2))
-  let domain ← univDomain source
-  for config in #[{ maxExpansionDepth := 0 }, { maxExpansionDepth := 0, maxSearchSteps := 96 }] do
-    check source domain .convex (config? := some config)
-      (selection? := some (.declaration ``Morew.DCP.Atoms.squareNonneg))
-end
+  assertRejected (← `(fun x : ℝ => (rise x + shiftedCosh false x - 2) ^ 2)) .convex
 
 end
 

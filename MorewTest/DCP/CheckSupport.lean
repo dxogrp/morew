@@ -44,10 +44,10 @@ def checkCertificate (source : Expr) (domain : DomainContext) (required : Curvat
 /-- Check success or failure and preserve all caller expression metavariables. -/
 def check (source : Expr) (domain : DomainContext) (required : Curvature)
     (success : Bool := true) (config? : Option Morew.Elab.DCP.Config := none)
-    (evidence : EvidenceProvider := {}) (selection? : Option AtomSelection := none) :
+    (selection? : Option AtomSelection := none) :
     MetaM Unit := do
   let before ← getMCtx
-  let result ← derive source domain required config? evidence selection?
+  let result ← derive source domain required config? selection?
   assertExprMVarStateUnchanged before "DCP expression analysis"
   match result with
   | .ok certificate =>
@@ -60,42 +60,27 @@ def check (source : Expr) (domain : DomainContext) (required : Curvature)
 
 /-- Check an expression after opening its independent leading parameters. -/
 def assertDCP (term : TSyntax `term) (required : Curvature)
-    (parameterCount : Nat := 0) : TermElabM Unit := do
+    (parameterCount : Nat := 0) (selection? : Option AtomSelection := none) :
+    TermElabM Unit := do
   let expression ← MorewTest.Affine.elaborate term
   lambdaBoundedTelescope expression parameterCount fun _ source => do
-    check source (← univDomain source) required
+    check source (← univDomain source) required (selection? := selection?)
 
 /-- Reject an unsupported expression after opening independent leading parameters. -/
 def assertRejected (term : TSyntax `term) (required : Curvature)
-    (parameterCount : Nat := 0) : TermElabM Unit := do
+    (parameterCount : Nat := 0) (selection? : Option AtomSelection := none) :
+    TermElabM Unit := do
   let expression ← MorewTest.Affine.elaborate term
   lambdaBoundedTelescope expression parameterCount fun _ source => do
-    check source (← univDomain source) required false
+    check source (← univDomain source) required false (selection? := selection?)
 
 /-- Check an explicitly supplied convex evaluation domain. -/
-def assertDCPOn (term domain convexity : TSyntax `term) (required : Curvature) :
+def assertDCPOn (term domain convexity : TSyntax `term) (required : Curvature)
+    (success : Bool := true) (selection? : Option AtomSelection := none) :
     TermElabM Unit := do
   let source ← MorewTest.Affine.elaborate term
   let domain ← MorewTest.Affine.elaborate domain
   let convexity ← MorewTest.Affine.elaborate convexity
-  check source { domain, convexity } required
-
-/-- Check a source on its full domain with helper expansion disabled. -/
-def withoutExpansion (term : TSyntax `term) (required : Curvature)
-    (success : Bool := true)
-    (selection? : Option Morew.Elab.DCP.AtomSelection := none) : TermElabM Unit := do
-  let source ← MorewTest.Affine.elaborate term
-  check source (← univDomain source) required success
-    (some { maxExpansionDepth := 0 }) (selection? := selection?)
-
-/-- Check a source on a supplied domain with helper expansion disabled. -/
-def onWithoutExpansion (term domain convexity : TSyntax `term)
-    (required : Curvature) (success : Bool := true)
-    (selection? : Option Morew.Elab.DCP.AtomSelection := none) : TermElabM Unit := do
-  let source ← MorewTest.Affine.elaborate term
-  let domain ← MorewTest.Affine.elaborate domain
-  let convexity ← MorewTest.Affine.elaborate convexity
-  check source { domain, convexity } required success
-    (some { maxExpansionDepth := 0 }) (selection? := selection?)
+  check source { domain, convexity } required success (selection? := selection?)
 
 end MorewTest.DCP.Check

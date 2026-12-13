@@ -154,22 +154,58 @@ example : (certifiedShiftedRootWithScopedBound.dcpForm i).data.toProblem =
 
 end
 
+abbrev Support (n : ℕ) := Finset (Fin n)
+abbrev LowerBound (x : ℝ) : Prop := 1 ≤ x
+
 -- The two bounds on the radicand and the offset use the summand's support.
-def supportedRootUtility {n : ℕ} (s : Finset (Fin n)) :=
+def supportedRootUtility {n : ℕ} (s : Support n) :=
   problem (x y z w : Fin n → ℝ)
     maximize ∑ i ∈ s, Real.log (Real.sqrt (x i - y i) + w i - 1)
     subject to
       margin : ∀ i ∈ s, y i + 1 ≤ z i
       bridge : ∀ i ∈ s, z i ≤ x i
-      lower : ∀ i ∈ s, 1 ≤ w i
+      lower : ∀ i ∈ s, LowerBound (w i)
 
 section
-variable {n : ℕ} (s : Finset (Fin n))
+variable {n : ℕ} (s : Support n)
 
 reformulation certifiedSupportedRootUtility : (supportedRootUtility s) := by dcp
 
 example : (certifiedSupportedRootUtility.dcpForm s).data.toProblem = supportedRootUtility s :=
   (certifiedSupportedRootUtility.dcpForm s).represents
+
+end
+
+-- The summation supplies the membership needed to use the bounds on y.
+def supportedLogUtility {n : ℕ} (s : Finset (Fin n)) :=
+  problem (x : Fin n → ℝ) (y : s → ℝ)
+    maximize ∑ i ∈ s, Real.log (x i)
+    subject to
+      lower : ∀ i : s, 1 ≤ y i
+      bridge : ∀ i : s, y i ≤ x i
+
+section
+variable {n : ℕ} (s : Finset (Fin n))
+
+reformulation certifiedSupportedLogUtility : (supportedLogUtility s) := by dcp
+
+example : (certifiedSupportedLogUtility.dcpForm s).data.toProblem = supportedLogUtility s :=
+  (certifiedSupportedLogUtility.dcpForm s).represents
+
+end
+
+abbrev positiveScale (a : ℝ) : Prop := a ∈ Set.Ici 1
+abbrev nonnegativeWeights {n : ℕ} (w : Fin n → ℝ) : Prop := 0 ≤ w
+
+def scaledSquares {n : ℕ} (a : ℝ) (w : Fin n → ℝ) :=
+  problem (x : Fin n → ℝ)
+    minimize a * ∑ i, w i * (x i)^2
+
+section
+variable {n : ℕ} (a : ℝ) (w : Fin n → ℝ) (ha : positiveScale a) (hw : nonnegativeWeights w)
+
+include ha hw in
+reformulation certifiedScaledSquares : (scaledSquares a w) := by dcp
 
 end
 
@@ -288,6 +324,152 @@ reformulation certifiedScopedSquaredMargin : (scopedSquaredParameterMargin a s) 
 example : (certifiedScopedSquaredMargin.dcpForm a s ha).data.toProblem =
     scopedSquaredParameterMargin a s :=
   (certifiedScopedSquaredMargin.dcpForm a s ha).represents
+
+end
+
+section
+variable (n : ℕ) (s : Finset (Fin n))
+
+abbrev secondVector : ((Fin n → ℝ) × (Fin n → ℝ)) →ᵃ[ℝ] (Fin n → ℝ) := AffineMap.snd
+
+section
+variable (ι : Type) [Fintype ι]
+
+def rootUtility :=
+  problem (x y : ι → Fin n → ℝ)
+    maximize ∑ i, ∑ j, Real.sqrt (y i j)
+    subject to
+      bound : ∀ i j, Real.exp (x i j) ≤ y i j
+
+reformulation certifiedRootUtility : (rootUtility n ι) := by
+  dcp (domain := CertifiedDomain.affinePreimage
+    (AffineMap.snd : ((ι → Fin n → ℝ) × (ι → Fin n → ℝ)) →ᵃ[ℝ] (ι → Fin n → ℝ))
+    (Set.Ici 0) (convex_Ici _) (fun p h i j => ((Real.exp_pos (p.1 i j)).trans_le (h i j)).le))
+
+end
+
+def logUtility :=
+  problem (x y : Fin n → ℝ)
+    maximize ∑ i, Real.log (y i)
+    subject to
+      bound : ∀ i, Real.exp (x i) ≤ y i
+
+reformulation certifiedLogUtility : (logUtility n) := by
+  dcp (domain := CertifiedDomain.affinePreimage (secondVector n)
+    (Set.pi Set.univ (fun _ => Set.Ioi 0)) (convex_pi (fun _ _ => convex_Ioi _))
+    (fun p h i _ => (Real.exp_pos (p.1 i)).trans_le (h i)))
+
+def supportedUtility :=
+  problem (x y : Fin n → ℝ)
+    maximize ∑ i ∈ s, Real.log (y i)
+    subject to
+      bound : ∀ i ∈ s, Real.exp (x i) ≤ y i
+
+reformulation certifiedSupportedUtility : (supportedUtility n s) := by
+  dcp (domain := CertifiedDomain.all (fun i : s =>
+    CertifiedDomain.positive ((AffineMap.proj i.val).comp (secondVector n))
+      (fun p h => (Real.exp_pos (p.1 i)).trans_le (h i.val i.property))))
+
+end
+
+def scaledLogUtility :=
+  problem (x y : ℝ)
+    maximize Real.log (y + 3 * x)
+    subject to
+      bound : Real.exp x ≤ y + 3 * x
+
+reformulation certifiedScaledLogUtility : scaledLogUtility := by
+  dcp (domain := CertifiedDomain.positive (AffineMap.snd + (3 : ℝ) • AffineMap.fst)
+    (fun p h => (Real.exp_pos p.1).trans_le h))
+
+example : certifiedScaledLogUtility.dcpForm.data.toProblem = scaledLogUtility :=
+  certifiedScaledLogUtility.dcpForm.represents
+
+-- An arbitrary convex set is usable as an exact domain, including as one
+-- component of a certified intersection.
+def restrictedValue (_s : Set ℝ) (f : ℝ → ℝ) (x : ℝ) := f x
+
+def restrictedAtom (s : Set ℝ) (f : ℝ → ℝ) (hf : ConvexOn ℝ s f) :
+    Atom s .convex (restrictedValue s f) := { sound := hf }
+
+attribute [local morew_dcp] restrictedAtom
+
+abbrev costDomain (s : Set ℝ) := s
+
+section
+variable (f : ℝ → ℝ) (s : Set ℝ) (hf : ConvexOn ℝ s f)
+  (h : ∀ x : ℝ, 0 ≤ x → x ∈ s) (n : ℕ)
+
+def restrictedCost :=
+  problem (x y : ℝ)
+    minimize restrictedValue s f y
+    subject to
+      bound : Real.exp x ≤ y
+
+def costPreimage : CertifiedDomain (restrictedCost f s).feasible :=
+  CertifiedDomain.affinePreimage AffineMap.snd s hf.1
+    (fun p hp => h _ ((Real.exp_pos p.1).trans_le hp).le)
+
+include hf in
+reformulation certifiedRestrictedCost : (restrictedCost f s) := by
+  dcp (domain := (costPreimage f s hf h).inter .univ)
+
+def coordinateCost (u : Finset (Fin n)) :=
+  problem (x y : Fin n → ℝ)
+    minimize ∑ i ∈ u, restrictedValue s f (y i)
+    subject to
+      bound : ∀ i, Real.exp (x i) ≤ y i
+
+variable (u : Finset (Fin n))
+
+include hf in
+reformulation certifiedCoordinateCost : (coordinateCost f s n u) := by
+  dcp (domain := CertifiedDomain.all (fun i : u =>
+    CertifiedDomain.affinePreimage ((AffineMap.proj i.val).comp (secondVector n)) s hf.1
+      (fun p hp => h _ ((Real.exp_pos (p.1 i)).trans_le (hp i)).le)))
+
+variable (d : CertifiedDomain (fun x : ℝ => 0 ≤ x)) (hd : ConvexOn ℝ d.domain f)
+
+def scalarCost :=
+  problem (x : ℝ)
+    minimize restrictedValue d.domain f x
+    subject to
+      bound : 0 ≤ x
+
+include hd in
+reformulation manualRestrictedCost : (scalarCost f d) := by
+  dcp (domain := CertifiedDomain.inter .univ d) using
+    ⟨costDomain d.domain, d.domain_convex, .atom (restrictedAtom _ f hd)⟩
+
+-- A type ascription preserves the opaque domain. The affine guard supplies
+-- the other conjunct of the objective's domain.
+include hd in
+reformulation restrictedCostOnIntersection : (scalarCost f d) := by
+  dcp (domain := (show CertifiedDomain (scalarCost f d).feasible from d)) using
+    ⟨d.domain ∩ Set.Ici 0, d.domain_convex.inter (convex_Ici 0),
+      .restrict (.atom (restrictedAtom _ f hd)) Set.inter_subset_left
+        (d.domain_convex.inter (convex_Ici 0))⟩
+
+end
+
+section
+variable (n : ℕ) (f : ℝ → ℝ) (s : Fin n → Set ℝ)
+  (hf : ∀ i, ConvexOn ℝ (s i) f) (h : ∀ i, ∀ x : ℝ, 0 ≤ x → x ∈ s i)
+
+def indexedCost :=
+  problem (y : Fin n → ℝ)
+    minimize ∑ i, restrictedValue (s i) f (y i)
+    subject to
+      bound : 0 ≤ y
+
+include hf in
+reformulation certifiedIndexedCost : (indexedCost n f s) := by
+  dcp (domain := CertifiedDomain.all (fun i : Fin n =>
+    CertifiedDomain.affinePreimage (AffineMap.proj i) (s i) (hf i).1
+      (fun _ hp => h i _ (hp i))))
+
+example : (certifiedIndexedCost.dcpForm n f s hf h).data.toProblem = indexedCost n f s :=
+  (certifiedIndexedCost.dcpForm n f s hf h).represents
 
 end
 

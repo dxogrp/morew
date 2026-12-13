@@ -104,6 +104,55 @@ example : manualMax = maximum := rfl
 example : IsDCP manualMax := manualMax.isDCP
 example : manualMax.dcpForm.data.objective (-1) = Real.log (-1) := rfl
 
+def logAboveExp :=
+  problem (x y : ℝ)
+    maximize Real.log y
+    subject to
+      bound : Real.exp x ≤ y
+
+def positiveY : CertifiedDomain logAboveExp.feasible :=
+  CertifiedDomain.positive AffineMap.snd (fun p h => (Real.exp_pos p.1).trans_le h)
+
+-- A nonlinear row does not automatically supply a domain for the objective.
+#guard_error_fragments ["objective", "domain :="] in
+reformulation missingPositiveY : logAboveExp := by dcp
+
+#guard_error_fragments ["objective", "0 <", "supplied evaluation domain"] in
+reformulation insufficientDomain : logAboveExp := by dcp (domain := CertifiedDomain.univ)
+
+reformulation certifiedLogAboveExp : logAboveExp := by dcp (domain := positiveY)
+
+example : certifiedLogAboveExp.dcpForm.data.toProblem = logAboveExp :=
+  certifiedLogAboveExp.dcpForm.represents
+example : certifiedLogAboveExp.dcpForm.data.rowCount = 1 := rfl
+example (p : ℝ × ℝ) :
+    (certifiedLogAboveExp.dcpForm.data.rows (0 : Fin 1)).predicate p ↔ Real.exp p.1 ≤ p.2 :=
+  Iff.rfl
+
+-- The same decision type after a reformulation does not suffice.
+#guard_error_fragments ["evaluation domain"] in
+reformulation wrongFeasible : minimum := by
+  epigraph t
+  dcp (domain := positiveY)
+
+assert_not_exists missingPositiveY insufficientDomain wrongFeasible
+
+def logPair :=
+  problem (x y z : ℝ)
+    maximize Real.log y + Real.log z
+    subject to
+      bound : Real.exp x ≤ y
+      margin : 1 ≤ z
+
+-- The second logarithm uses the inferred bound alongside the supplied one.
+reformulation certifiedLogPair : logPair := by
+  dcp (domain := by
+    refine CertifiedDomain.positive (AffineMap.snd.comp AffineMap.fst) ?_
+    intro p h
+    exact (Real.exp_pos p.1.1).trans_le h.1)
+
+example : certifiedLogPair.dcpForm.data.toProblem = logPair := certifiedLogPair.dcpForm.represents
+
 def functionObjective (f : ℝ → ℝ) := problem (x : ℝ) minimize f x
 
 section
@@ -176,7 +225,7 @@ variable [scalarModule : Module ℝ ℝ] [decisionModule : Module ℝ (ℝ × �
 
 -- Inline certificates use the selected algebra even when local instances differ.
 reformulation canonicalManual : productObjective := by
-  dcp using ⟨Set.univ, convex_univ,
+  dcp (domain := CertifiedDomain.univ) using ⟨Set.univ, convex_univ,
       .compAffine Atoms.abs (AffineMap.fst (k := ℝ) (P1 := ℝ) (P2 := ℝ))
         convex_univ (fun _ _ => Set.mem_univ _)⟩
     at bound using ⟨Set.univ, convex_univ, .truth convex_univ⟩

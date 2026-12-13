@@ -82,7 +82,7 @@ reformulation wrongBoundCurvature : squareBound := by dcp
 
 private def logarithmOfRoot := problem (x : ℝ) maximize Real.log (Real.sqrt x + 1)
 
-#guard_error_fragments ["objective", "missing domain evidence", "MapsTo", "Ici", "dcp using"] in
+#guard_error_fragments ["objective", "missing domain evidence", "0 ≤", "dcp (domain := ...)"] in
 assert_dcp_atomic%
 reformulation missingRootDomain : logarithmOfRoot := by dcp
 
@@ -95,26 +95,15 @@ private def coordinateRoots :=
       second : 0 < x 1
       root : 0 ≤ y 0
 
-#guard_error_fragments ["objective", "missing domain evidence", "Ici"] in
+#guard_error_fragments ["objective", "missing domain evidence", "0 ≤", "dcp (domain := ...)"] in
 assert_dcp_atomic%
 reformulation missingCoordinateRoot : coordinateRoots := by dcp
 
--- Denying a later search step preserves the selected obligation and its source.
-open Morew.Elab.DCP in
-run_elab do
-  let session ← AnalysisSession.create (some { maxSearchSteps := 1 })
-  let source := Lean.mkConst ``True
-  let nested := Lean.mkConst ``False
-  let .error error ← Check.runDerivation session source (do
-    unless ← session.spend do Lean.throwError "expected the first search step to succeed"
-    if ← session.spend then Lean.throwError "expected the second search step to be denied"
-    throwThe Morew.Elab.Expr.Error {
-      expression := nested
-      reason := .tagged `test.obligation m!"missing domain evidence" })
-    | Lean.throwError "expected the derivation to fail"
-  unless error.expression == nested && error.reason.hasTag (· == `test.obligation) &&
-      (← error.reason.toString).contains "morew.dcp.maxSearchSteps" do
-    Lean.throwError "expected the selected obligation and the search limit"
+-- A resource limit is distinct from a missing mathematical premise.
+set_option morew.dcp.maxWork 1 in
+#guard_error_fragments ["morew.dcp.maxWork"] in
+assert_dcp_atomic%
+reformulation limited : exponential := by dcp
 
 private def logarithmAboveCosh :=
   problem (x y : ℝ)
@@ -123,7 +112,7 @@ private def logarithmAboveCosh :=
       bound : Real.cosh x ≤ y
 
 -- A range for the left side of a constraint is local to that expression check.
-#guard_error_fragments ["objective", "missing domain evidence", "MapsTo", "Ioi"] in
+#guard_error_fragments ["objective", "missing domain evidence", "0 <", "dcp (domain := ...)"] in
 assert_dcp_atomic%
 reformulation missingCoshRange : logarithmAboveCosh := by dcp
 
@@ -135,7 +124,8 @@ private def logarithmAboveCoshCert : CertifiedMax (fun p : ℝ × ℝ => Real.lo
       convexDomain (fun p hp => (Real.cosh_pos p.1).trans_le hp)⟩
 
 reformulation certifiedLogarithmAboveCosh : logarithmAboveCosh := by
-  dcp using logarithmAboveCoshCert
+  dcp (domain := ⟨logarithmAboveCoshCert.domain, logarithmAboveCoshCert.domain_convex,
+    fun _ h => h⟩) using logarithmAboveCoshCert
 
 example : certifiedLogarithmAboveCosh.dcpForm.data.toProblem = logarithmAboveCosh :=
   certifiedLogarithmAboveCosh.dcpForm.represents
@@ -204,7 +194,7 @@ private def semidefiniteLogDet :=
     subject to
       weak : P.PosSemidef
 
-#guard_error_fragments ["objective", "PosDef", "dcp using"] in
+#guard_error_fragments ["objective", "PosDef", "dcp (domain := ...)"] in
 assert_dcp_atomic%
 reformulation missingPositiveDefinite : semidefiniteLogDet := by dcp
 
@@ -390,12 +380,12 @@ assert_dcp_atomic%
 reformulation wrongObjective : minimum := by
   dcp using (⟨Set.univ, convex_univ, .atom Atoms.abs⟩ : CertifiedMin (fun x : ℝ => |x|))
 
-#guard_error_fragments ["objective", "supplied domain"] in
+#guard_error_fragments ["objective", "supplied domain", "0 < point", "dcp (domain := ...)"] in
 assert_dcp_atomic%
 reformulation unprovedDomain : minimum := by
   dcp using narrow
 
-#guard_error_fragments ["constraint `bound`", "supplied domain"] in
+#guard_error_fragments ["constraint `bound`", "supplied domain", "0 < point", "dcp (domain := ...)"] in
 assert_dcp_atomic%
 reformulation unprovedConstraintDomain : minimum := by
   dcp at bound using narrowLower

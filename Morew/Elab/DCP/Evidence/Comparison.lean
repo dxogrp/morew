@@ -8,7 +8,7 @@ meta import Mathlib.Tactic.NormNum
 public meta import Morew.Elab.DCP.Evidence.Normalization
 public meta import Morew.Elab.RealOrder
 
-/-! Recognition and normalization of real comparisons for DCP evidence search. -/
+/-! Recognize and normalize real comparisons and collect terms for DCP evidence search. -/
 
 public meta section
 
@@ -65,35 +65,9 @@ def OrderGoal.transProof (left right : OrderGoal) (first second : Expr) (strict 
   let second ← if right.strict then mkAppM ``le_of_lt #[second] else pure second
   return some (← mkAppM ``le_trans #[first, second])
 
-/-- Select the left endpoint when `left` is true and the right endpoint otherwise. -/
-def OrderGoal.endpoint (goal : OrderGoal) (left : Bool) : Expr :=
-  if left then goal.left else goal.right
-
 /-- Replace the selected endpoint while retaining the comparison's strictness. -/
 def OrderGoal.replace (goal : OrderGoal) (left : Bool) (value : Expr) : OrderGoal :=
   if left then { goal with left := value } else { goal with right := value }
-
-/-- Cancel a positive real factor on the bounded term of an inequality.
-`lower` selects which endpoint supplies the threshold. `factorLeft` selects
-the position of the factor in the product. -/
-def OrderGoal.cancelPositiveFactor (bound : OrderGoal) (proof term factor positive : Expr)
-    (lower factorLeft : Bool) : MetaM (OrderGoal × Expr) := do
-  let rule := match lower, bound.strict, factorLeft with
-    | true, true, true => ``div_lt_iff₀'
-    | true, true, false => ``div_lt_iff₀
-    | true, false, true => ``div_le_iff₀'
-    | true, false, false => ``div_le_iff₀
-    | false, true, true => ``lt_div_iff₀'
-    | false, true, false => ``lt_div_iff₀
-    | false, false, true => ``le_div_iff₀'
-    | false, false, false => ``le_div_iff₀
-  let threshold : Q(ℝ) := bound.endpoint lower
-  let factor : Q(ℝ) := factor
-  let relation ← mkAppOptM rule #[some q(ℝ), none, none, none,
-    some term, some threshold, some factor, some positive]
-  let proof ← mkAppM ``Iff.mpr #[relation, proof]
-  let bound := (bound.replace lower q($threshold / $factor)).replace (!lower) term
-  return (bound, proof)
 
 /-- Express a sign condition as a comparison with zero. -/
 def OrderGoal.ofSign (sign : Sign) (value : Expr) : OrderGoal :=
@@ -127,16 +101,21 @@ def Sign.proveShifted (sign : Sign) (term offset : Expr) (offsetLeft : Bool) (pr
   let relation ← mkAppOptM rule #[some q(ℝ), none, none, none, some a, some b]
   mkAppM ``Iff.mp #[relation, proof]
 
-/-- Recognize a canonical real comparison with an endpoint definitionally equal to zero. -/
+/-- Recognize a canonical real comparison with a zero endpoint. -/
 def signView? (goal : Expr) : MetaM (Option (Sign × Expr)) := do
   let args := goal.getAppArgs
   let strict := goal.isAppOfArity ``LT.lt 4
   unless strict || goal.isAppOfArity ``LE.le 4 do return none
   unless ← isDefEq args[0]! q(ℝ) do return none
-  if ← isDefEq args[2]! q((0 : ℝ)) then
+  -- Follow named constants, but avoid unfolding real arithmetic to test for
+  -- zero. That can expand a shared operand before the sign rules inspect it.
+  let isZero (e : Expr) := do
+    let e ← whnfHeadPred e fun t => pure t.isConst
+    withReducibleAndInstances (isDefEq e q((0 : ℝ)))
+  if ← isZero args[2]! then
     let sign := if strict then Sign.positive else Sign.nonneg
     if ← isDefEq goal (signGoal sign args[3]!) then return some (sign, args[3]!)
-  if ← isDefEq args[3]! q((0 : ℝ)) then
+  if ← isZero args[3]! then
     let sign := if strict then Sign.negative else Sign.nonpos
     if ← isDefEq goal (signGoal sign args[2]!) then return some (sign, args[2]!)
   return none
@@ -165,20 +144,43 @@ def realComparison? (proposition : Expr) : MetaM (Option Expr) := do
   unless ← isDefEq proposition expected do return none
   return some expected
 
-private partial def needsArithmeticNormalization (term : Expr) : Bool :=
-  term.isAppOfArity ``HSMul.hSMul 6 || isNumeralCast term ||
-    (arithmeticApplication? term).any (fun (_, operands) => operands.any needsArithmeticNormalization)
+-- Visit a shared arithmetic expression once, without entering types or instances.
+private def anyArithmetic (term : Expr) (operation leaf : Expr → Bool) : Bool := Id.run do
+  let mut pending := [term]
+  let mut seen : ExprSet := {}
+  while let value :: rest := pending do
+    pending := rest
+    if seen.contains value then continue
+    seen := seen.insert value
+    if isNumeralCast value then
+      if operation value then return true
+      pending := value.appArg! :: pending
+    else if let some (_, operands) := arithmeticApplication? value then
+      if operation value then return true
+      pending := operands.toList ++ pending
+    else if leaf value then return true
+  return false
 
+private def needsArithmeticNormalization (term : Expr) : Bool :=
+  anyArithmetic term (fun e => e.isAppOf ``HSMul.hSMul || isNumeralCast e) (fun _ => false)
+
+-- Numeral and scalar-action rewrites can introduce definitionally equal
+-- instances through class projections. Restore ordinary real syntax for keys.
 private def arithmeticMethods : Simp.Methods where
   pre := fun term => do
     if isNumeralCast term then
-      if let .done result ← Mathlib.Meta.NormNum.tryNormNum (e := term) then return .done result
+      if let .done result ← Mathlib.Meta.NormNum.tryNormNum (e := term) then
+        if result.expr != term then return .visit result
       return .done { expr := term }
+    if term.isAppOfArity ``OfNat.ofNat 3 && term.getAppArgs[0]!.isConstOf ``Real then
+      if let some n := term.getAppArgs[1]!.rawNatLit? then
+        let literal ← withLCtx (← getLCtx) #[] (mkNumeral q(ℝ) n)
+        if ← withReducibleAndInstances (isDefEq term literal) then return .done { expr := literal }
     if (arithmeticApplication? term).isSome then return .continue
     return .done { expr := term }
   post := fun term => do
     if term.isAppOfArity ``HSMul.hSMul 6 then return ← Simp.postDefault #[] term
-    return .done { expr := term }
+    return .done { expr := ← normalizeRealOperation term }
 
 /-- Normalize standard scalar actions and closed numeral casts for arithmetic,
 transporting the comparison proofs with the resulting equalities. -/
@@ -200,5 +202,58 @@ def normalizeArithmeticComparisons (goal : Expr) (facts : Array Expr) :
     if result.expr == type then return fact
     mkAppOptM ``id #[some result.expr, some fact]
   return (goal, facts)
+
+/-- Read the two operands of a recognized comparison. -/
+def comparisonEndpoints (comparison : Expr) : Array Expr :=
+  let args := comparison.getAppArgs
+  #[args[args.size - 2]!, args[args.size - 1]!]
+
+-- A named constant or a fixed application can connect two comparisons.
+-- Numerals and casts of numerals must not connect unrelated bounds.
+private def hasClosedAnchor (term : Expr) : Bool :=
+  anyArithmetic term (fun _ => false) fun e =>
+    e.isConst || e.isProj || (e.isApp && !e.isAppOfArity ``OfNat.ofNat 3)
+
+/-- A comparison can supply a typed match through a local value or a
+named closed term, including an application at a fixed index. -/
+def hasComparisonAnchor (term : Expr) : Bool :=
+  term.hasFVar || term.hasMVar || hasClosedAnchor term
+
+/-- Extract terms that link comparisons. Keep nonlinear products, variable
+denominators and applications intact, including those at fixed indices. -/
+def connectedTerms (comparison : Expr) : MetaM (Array Expr) := do
+  let varies := fun (term : Expr) => term.hasFVar || term.hasMVar
+  let mut pending := (comparisonEndpoints comparison).toList
+  let mut visited : ExprSet := {}
+  let mut terms := #[]
+  while let value :: rest := pending do
+    pending := rest
+    if visited.contains value then continue
+    visited := visited.insert value
+    Core.checkSystem "DCP comparison terms"
+    if let some (head, operands) := arithmeticApplication? value then
+      let keepTerm := match head with
+        | ``HMul.hMul | ``HSMul.hSMul => operands.all varies
+        | ``HDiv.hDiv => varies operands[1]!
+        | _ => false
+      unless keepTerm do
+        pending := operands.toList ++ pending
+        continue
+    let term ← Expr.reduceStructure value (preserveLets := true)
+    if varies value || hasClosedAnchor term then
+      terms := terms.push term
+  return terms
+
+/-- Collect typed endpoints and terms for matching scoped comparison templates. -/
+def comparisonTargets (comparisons : Array Expr) : MetaM (Array Expr) := do
+  let mut seen : ExprSet := {}
+  let mut targets := #[]
+  for comparison in comparisons do
+    let endpoints := (comparisonEndpoints comparison).filter hasComparisonAnchor
+    for term in endpoints ++ (← connectedTerms comparison) do
+      unless seen.contains term do
+        seen := seen.insert term
+        targets := targets.push term
+  return targets
 
 end Morew.Elab.DCP.Evidence.Comparison

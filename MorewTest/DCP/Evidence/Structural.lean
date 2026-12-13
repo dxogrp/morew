@@ -14,6 +14,14 @@ open Lean Lean.Meta Lean.Elab.Term
 open Morew.Elab.DCP
 open Matrix
 
+-- A closed bound may reuse the same sum many times.
+open Qq in
+run_elab do
+  let mut total : Q(ℝ) := q(1)
+  for _ in [:20] do total := q($total + $total)
+  checkEvidenceExpr q(0 < $total)
+  checkEvidenceExpr q(0 < (2 : ℕ) • ((2 / 3 : ℚ) : ℝ))
+
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `((0 : ℝ) ≤ 2))
   checkEvidence (← `((-2 : ℝ) < 0))
@@ -39,6 +47,67 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => 0 < Real.sqrt x)) false
   checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ x) => 0 < x)) false
 
+-- Either side can supply strict positivity without strengthening every summand.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let source ← MorewTest.Affine.elaborate (← `(fun (x y : ℝ) (_ : 0 ≤ x) (_ : 0 < y) =>
+    fun a : ℝ => 0 < a + y ∧ 0 < y + a))
+  lambdaBoundedTelescope source 4 fun args goal => do
+    let mut total := args[0]!
+    for _ in [:9] do total ← mkAppM ``HAdd.hAdd #[total, total]
+    checkEvidenceExpr (goal.beta #[total])
+  checkEvidence (← `(fun (a x y : ℝ) (_ : 0 < a) (_ : x ≤ 0) (_ : y < 0) =>
+    a * x + y * a < 0))
+  checkEvidence (← `(fun (a x y : ℝ) (_ : 0 < a) (_ : x ≤ 0) (_ : y ≤ 0) =>
+    a * x + y * a < 0)) false
+
+-- A square is nonnegative without any hypotheses. The final summand
+-- supplies strictness even when the sum of squares is shared.
+open Qq in
+run_elab do
+  withLocalDeclDQ `x q(ℝ) fun x => do
+    withLocalDeclDQ `y q(ℝ) fun y => do
+      let mut sum : Q(ℝ) := q($x ^ 2)
+      for _ in [:16] do sum := q($sum + $sum)
+      withLocalDeclD `hy q(1 ≤ $y) fun _ => do
+        checkEvidenceExpr q(0 < $sum + $y)
+        checkEvidenceExpr q(-($sum + $y) < 0)
+      -- A bound can also supply strictness for a sum of distinct squares.
+      let mut shifted : Q(ℝ) := q($x ^ 2)
+      for i in [:12] do
+        let k : Q(ℝ) ← mkNumeral q(ℝ) (i + 1)
+        shifted := q($shifted + ($x + $k) ^ 2)
+      withLocalDeclD `hy q(1 ≤ $y) fun _ => checkEvidenceExpr q(0 < $shifted + $y)
+
+-- One signed operand suffices even when the other contains shared extrema.
+open Qq in
+run_elab do
+  withLocalDeclDQ `x q(ℝ) fun x => do
+    let mut value : Q(ℝ) := x
+    for _ in [:6] do value := q(max ($value + 1) ($value - 1))
+    checkEvidenceExpr q(0 ≤ max $value (Real.exp $x))
+    checkEvidenceExpr q(0 ≤ max $value ($x ^ 2 + 1))
+    checkEvidenceExpr q(0 ≤ Finset.univ.sup' Finset.univ_nonempty ![$value, (0 : ℝ)])
+      (maxSteps := 64)
+    let steps ← IO.mkRef (0 : Nat)
+    let charge := do
+      steps.modify (· + 1)
+      return decide ((← steps.get) ≤ 4096)
+    let .error .unavailable ← Evidence.Search.prove q(0 ≤ $value) { charge }
+      | throwError "expected no sign proof for the shared maximum"
+    checkEvidenceExpr q(min (-$value) (-Real.exp $x) < 0)
+
+private abbrev nonzero (x : ℝ) := x ≠ 0
+private abbrev supported (s : Finset ℕ) (i : ℕ) := i ∈ s
+private abbrev positiveDefinite (P : Matrix (Fin 2) (Fin 2) ℝ) := P.PosDef
+
+-- A predicate abbreviation may occur on either side of the lookup.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (x : ℝ) (_ : 0 < x) => nonzero x))
+  checkEvidence (← `(fun (x : ℝ) (_ : nonzero x) => x ≠ 0))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (_ : supported s i) => i ∈ s))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (_ : i ∈ s) => supported s i))
+  checkEvidence (← `(fun (P : Matrix (Fin 2) (Fin 2) ℝ) (_ : P.PosDef) => positiveDefinite P))
+
 -- Real powers preserve strict and nonstrict positivity of their bases.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x p : ℝ) (_ : 0 ≤ x) => 0 ≤ Real.rpow x p))
@@ -47,6 +116,11 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x p : ℝ) (_ : 0 < x) => 0 < x ^ p))
   checkEvidence (← `(fun (x p : ℝ) (_ : 0 ≤ x) => 0 < x ^ p)) false
   checkEvidence (← `(fun (x p : ℝ) (_ : 0 < x) => 0 < @HPow.hPow ℝ ℝ ℝ ⟨fun a _ => -a⟩ x p)) false
+
+-- Skipping a split on the first sum leaves the pointwise proof of the second available.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (f g : Fin 100 → ℝ) (_ : ∀ i, 0 ≤ g i) =>
+    0 ≤ max (∑ i, f i) (∑ i, g i))) (maxSteps := 60)
 
 -- A symbolic index requires every entry to satisfy the requested sign.
 run_cmd Lean.Elab.Command.liftTermElabM do
@@ -67,6 +141,10 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 
 -- Positive definiteness requires a strictly positive margin on the same matrix.
 run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (s : Finset ℕ) (A B : ℕ → Matrix (Fin 2) (Fin 2) ℝ)
+    (_ : ∀ i : s, (A i + B i - 1).PosSemidef) (j : ℕ) (_ : j ∈ s) => (A j + B j).PosDef))
+  checkEvidence (← `(fun (s : Finset ℕ) (A : ℕ → Matrix (Fin 2) (Fin 2) ℝ)
+    (_ : ∀ i : s, (A i - 1).PosSemidef) (j : ℕ) => (A j).PosDef)) false
   checkEvidence (← `(fun n => Set.MapsTo (fun P : Matrix (Fin n) (Fin n) ℝ => P)
     {P | (P - 1).PosSemidef} {P | P.PosDef}))
   checkEvidence (← `(fun (n : ℕ) (ε : ℝ) (_ : 0 < ε) =>
@@ -97,7 +175,7 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   lambdaTelescope source fun locals goal => do
     let bounds := (Array.range 30).map fun k =>
       (`bound, bound.beta #[locals[0]!, mkNatLit k])
-    withLocalDeclsDND bounds fun _ => checkEvidenceExpr goal (maxSteps := 256)
+    withLocalDeclsDND bounds fun _ => checkEvidenceExpr goal
 
 -- Structural signs can combine with a local bound on the other summand.
 run_cmd Lean.Elab.Command.liftTermElabM do
@@ -134,12 +212,12 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x : ℕ → ℝ) (i : ℕ)
     (_ : ∀ j, 1 ≤ x j + x j + x j + x j + x j + x j + x j + x j + x j + x j) =>
-    0 < x i + x i + x i + x i + x i + x i + x i + x i + x i + x i)) (maxSteps := 256)
+    0 < x i + x i + x i + x i + x i + x i + x i + x i + x i + x i))
   checkEvidence (← `(fun (x : ℕ → ℝ) (i : ℕ)
     (_ : ∀ j, 1 ≤ Real.exp (x j) + Real.exp (x j) + Real.exp (x j) +
       Real.exp (x j) + Real.exp (x j) + Real.exp (x j) + Real.exp (x j) + x j) =>
     0 < Real.exp (x i) + Real.exp (x i) + Real.exp (x i) + Real.exp (x i) +
-      Real.exp (x i) + Real.exp (x i) + Real.exp (x i) + x i)) (maxSteps := 256)
+      Real.exp (x i) + Real.exp (x i) + Real.exp (x i) + x i))
 
 -- Numeric evidence uses the goal's canonical real order despite unrelated local instances.
 run_cmd Lean.Elab.Command.liftTermElabM do
@@ -207,9 +285,9 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     from fun x _ => (sq_nonneg x : (0 : ℝ) ≤ x ^ 2)))
   for facts in #[#[exponential, square], #[square, exponential]] do
     checkEvidence (← `(Set.MapsTo (fun x : ℝ => max (Real.exp x) (x ^ 2))
-      Set.univ (Set.Ici 0))) (facts := facts) (maxSteps := 256)
+      Set.univ (Set.Ici 0))) (facts := facts)
     checkEvidence (← `(Set.MapsTo (fun x : ℝ => max (x ^ 2) (Real.exp x))
-      Set.univ (Set.Ici 0))) (facts := facts) (maxSteps := 256)
+      Set.univ (Set.Ici 0))) (facts := facts)
 
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (s : Finset ℕ) (w : ℕ → ℝ)
@@ -222,6 +300,10 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (s t : Finset ℕ) (w : ℕ → ℝ)
     (_ : ∀ i ∈ t, 0 ≤ w i) => 0 ≤ ∑ i ∈ s, w i)) false
   checkEvidence (← `(fun (w : ℕ → ℝ) => 0 ≤ ∑ i ∈ (∅ : Finset ℕ), w i))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (hi : i ∈ s) (b : ℕ → ℝ)
+    (_ : 0 ≤ b i) => 0 ≤ s.sup' ⟨i, hi⟩ b))
+  checkEvidence (← `(fun (s t : Finset ℕ) (hs : s.Nonempty) (i : ℕ) (_ : i ∈ t) (b : ℕ → ℝ)
+    (_ : 0 ≤ b i) => 0 ≤ s.sup' hs b)) false
 
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(Set.MapsTo (fun x : ℝ => Real.exp x) Set.univ (Set.Ioi 0)))
@@ -270,6 +352,8 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 /-! Elementary rules preserve the actual operation and order instances. -/
 
 run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (x y : ℝ) (_ : 0 < x) (_ : 0 < y) [LE ℝ] [LT ℝ] [Preorder ℝ] =>
+    @LE.le ℝ Real.instLE 0 (x + y)))
   checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) =>
     0 ≤ @HAdd.hAdd ℝ ℝ ℝ ⟨fun a b => -(a + b)⟩ x y)) false
   checkEvidence (← `(fun x y : ℝ => fun (_ : 0 ≤ x) (_ : 0 ≤ y) =>
@@ -288,13 +372,6 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     fun (x : ℝ) (_ : PLift (0 < x)) => 0 < Real.sqrt x))
   lambdaTelescope statement fun parameters goal => do
     let positive ← mkProjection parameters[1]! `down
-    let premise ← inferType positive
-    let extra (target : Expr) : MetaM (Option Expr) := do
-      return if ← isDefEq target premise then some positive else none
-    let before ← getMCtx
-    let some proof ← Evidence.prove? goal (extra := extra)
-      | throwError "square root sign did not use the supplied premise"
-    MorewTest.assertExprMVarStateUnchanged before "DCP structural premise callback"
-    MorewTest.checkCompleteWithKernel proof "incomplete structural premise evidence"
+    checkEvidenceExpr goal (facts := #[positive])
 
 end MorewTest.DCP.Evidence

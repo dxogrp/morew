@@ -8,7 +8,7 @@ module
 import Morew.Elab.DCP.Constraint
 import MorewTest.DCP.CheckSupport
 
-/-! Exact constraint derivations, finite scopes, and shared checking limits. -/
+/-! Exact constraint derivations, finite scopes, and work limits. -/
 
 namespace MorewTest.DCP.Constraints
 
@@ -46,6 +46,23 @@ private meta def assertOn (term domain convexity : TSyntax `term)
     { domain := ← Affine.elaborate domain, convexity := ← Affine.elaborate convexity } success
 
 private def Proposition := Prop
+
+private noncomputable abbrev axes (x : ℝ) := (x + 1, Real.exp x)
+
+-- General analysis and independent admission agree on the projected affine operand.
+run_elab do
+  let predicate ← Affine.elaborate (← `(fun x : ℝ => (axes x).1 ≤ 3))
+  let domain ← univDomain predicate
+  check predicate domain
+  let session ← AnalysisContext.create
+  let .ok proof ← session.deriveConstraint predicate domain (affineOnly := true)
+    | throwError "could not admit a projected affine guard"
+  checkCompleteWithKernel proof "incomplete affine guard certificate"
+  assertConstraint (← `(fun x : ℝ => (axes x + axes x).1 ≤ 3))
+  assertConstraint (← `(fun x : ℝ => 3 ≤ (axes x).2)) 0 false
+  assertConstraint (← `(fun x : ℝ =>
+    letI : HAdd (ℝ × ℝ) (ℝ × ℝ) (ℝ × ℝ) := ⟨fun a b => (a.1 - b.1, a.2)⟩
+    (axes x + axes x).1 ≤ 3)) 0 false
 
 run_elab do
   assertConstraint (← `(let predicate : ℝ → Proposition := fun x => x ≤ 1; predicate))
@@ -95,6 +112,10 @@ run_elab do
   assertConstraint (← `(fun x : Fin 0 → ℝ => ∀ i, x i < 0))
   assertConstraint (← `(fun x : ℝ => ∀ i : Fin 0, Real.log x ≤ (i : ℕ)))
   assertConstraint (← `(fun x : ℝ => ∀ i ∈ (∅ : Finset ℕ), Real.log x ≤ (i : ℝ)))
+  assertConstraint (← `(fun x : ℝ =>
+    ∀ i ∈ (Finset.univ : Finset (Fin 0)), Real.log x ≤ (i : ℕ)))
+  assertConstraint (← `(fun x : Fin 10000 → ℝ =>
+    ∀ i ∈ (Finset.univ : Finset (Fin 10000)), 0 ≤ x i))
   for term in #[
       ← `(fun (n : Nat) (x : Fin n → ℝ) => x ≤ fun _ => 1),
       ← `(fun (n : Nat) (x : Fin n → ℝ) => x ≥ fun _ => 0),
@@ -109,7 +130,7 @@ private def hiddenBound (x : ℝ) : Prop := x ≤ 1
 
 private meta def checkGuards (source : Expr) (expected : Array Expr) : MetaM Unit := do
   let before ← getMCtx
-  let result ← (← AnalysisSession.create).decomposeConstraint source
+  let result ← (← AnalysisContext.create).decomposeConstraint source
   assertExprMVarStateUnchanged before "DCP guard decomposition"
   let .ok guards := result | do
     let .error error := result | unreachable!
@@ -199,20 +220,10 @@ run_elab do
   assertConstraint (← `(fun (s : ℝ → Finset ℕ) (x : ℝ) =>
     ∀ i ∈ s x, x ≤ (i : ℝ))) 1 false
 
-private noncomputable def affineChild (x : ℝ) : ℝ := x + x
-
--- Both sides and conjunction branches consume the same helper occurrence budget.
+-- A zero work budget cannot certify even a scalar bound.
 run_elab do
-  for term in #[
-      ← `(fun x : ℝ => affineChild x ≤ affineChild x),
-      ← `(fun x : ℝ => affineChild x ≤ 2 ∧ affineChild x < 3)] do
-    let predicate ← Affine.elaborate term
-    let domain ← univDomain predicate
-    check predicate domain false (some { maxExpansionDepth := 0 })
-    check predicate domain false (some { maxExpansionSteps := 1 })
-    check predicate domain true (some { maxExpansionDepth := 1, maxExpansionSteps := 2 })
   let predicate ← Affine.elaborate (← `(fun x : ℝ => x ≤ 1))
-  check predicate (← univDomain predicate) false (some { maxSearchSteps := 0 })
+  check predicate (← univDomain predicate) false (some { maxWork := 0 })
 
 run_elab do
   let unknown ← mkFreshExprMVar (mkConst ``Real)

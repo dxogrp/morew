@@ -74,11 +74,12 @@ private def reduceFiniteIndex (term : Expr) : MetaM TransformStep := do
   let size := if size.isRawNatLit then size else args[0]!
   return .done (mkApp3 (mkConst ``Fin.mk) size value args[2]!)
 
-/-- Key a comparison term by the dimension and value of its explicit finite
-indices. The key is used for discovery, while the actual terms retain their proofs. -/
+/-- Ignore proof arguments in explicit finite indices and standard numeral
+instances. Keep dimensions, values and cast instances in the discovery key. -/
 def comparisonTermKey (term : Expr) : Expr :=
-  term.replace fun index =>
-    if index.isAppOfArity ``Fin.mk 3 then some index.appFn! else none
+  term.replace fun e =>
+    if e.isAppOfArity ``Fin.mk 3 || e.isAppOfArity ``instOfNatAtLeastTwo 4 then some e.appFn!
+    else none
 
 /-- Inspect the head and operands of a comparison or elementary arithmetic
 application without entering its types or instances. -/
@@ -105,19 +106,26 @@ private def isScalarCast (term : Expr) : Bool :=
 def isNumeralCast (term : Expr) : Bool :=
   isScalarCast term && !(term.appArg!.hasFVar || term.appArg!.hasMVar || term.appArg!.hasLooseBVars)
 
--- Real scalar multiplication is definitionally ordinary multiplication.
--- Compare the typed expressions before using the same view in relevance search.
-private def realScalarProduct (term : Expr) : MetaM Expr := do
-  unless term.isAppOfArity ``HSMul.hSMul 6 do return term
-  let args := term.getAppArgs
-  withReducibleAndInstances <| withoutModifyingState do
-    unless ← isDefEq args[0]! q(ℝ) do return term
-    unless ← isDefEq args[1]! q(ℝ) do return term
-    let a : Q(ℝ) := args[4]!
-    let b : Q(ℝ) := args[5]!
-    let product : Q(ℝ) := q($a * $b)
-    if ← isDefEq term product then return product
-    return term
+/-- Affine maps can project the standard real operations through different
+instances. Check the entire operation prefix before using ordinary real syntax. -/
+def normalizeRealOperation (term : Expr) : MetaM Expr := do
+  let some (head, operands) := arithmeticApplication? term | return term
+  let a : Q(ℝ) := operands[0]!
+  let b : Q(ℝ) := operands.back!
+  let expected ← match head with
+    | ``Neg.neg => pure q(-$a)
+    | ``HAdd.hAdd => pure q($a + $b)
+    | ``HSub.hSub => pure q($a - $b)
+    | ``HMul.hMul => pure q($a * $b)
+    | ``HDiv.hDiv => pure q($a / $b)
+    | ``HSMul.hSMul => pure q($a • $b)
+    | _ => return term
+  if term != expected then
+    let mismatch ← withReducibleAndInstances <| withoutModifyingState <|
+      Expr.operationPrefixMismatch? term expected operands.size
+    if mismatch.isSome then return term
+  -- The standard action of ℝ on itself is multiplication by definition.
+  return if head == ``HSMul.hSMul then q($a * $b) else expected
 
 -- Coordinate simplification is shared with pointwise constraint expansion.
 -- Keep the compiled theorems local to their environment and export scope.
@@ -125,7 +133,7 @@ private initialize coordinateExtension : EnvExtension (Option SimpTheorems × Op
   registerEnvExtension (pure (none, none)) (asyncMode := .local)
 
 /-- Definitional rules for pointwise operations and standard coordinate maps. -/
-def coordinateTheorems : MetaM SimpTheorems := do
+private def coordinateTheorems : MetaM SimpTheorems := do
   let env ← getEnv
   let (internal, exported) := coordinateExtension.getState env
   if let some rules := (if env.isExporting then exported else internal) then return rules
@@ -153,15 +161,17 @@ def exposeCoordinate (term : Expr) : MetaM Expr := do
         let value : Q(ℝ) := if ← isDefEq args[3]! args[4]! then q(1) else q(0)
         if ← isDefEq term value then return value
         return term
-  let context ← Simp.mkContext (config := { zeta := false })
+  -- Restrict projection simplification to the selected coordinate rules.
+  -- Reducing a class projection can hide a nonstandard operation instance.
+  let context ← Simp.mkContext (config := { zeta := false, proj := false })
     (simpTheorems := #[← coordinateTheorems])
   let (scalar, _) ← dsimp term context
   if scalar != term && (← withoutModifyingState <| isDefEq term scalar) then return scalar
   return term
 
--- A scalar operation is already in normal form. Only an additional application
--- to an index can expose a pointwise operation.
-private def isCoordinate (term : Expr) : Bool := Id.run do
+/-- A scalar operation is already in normal form. Only an additional application
+to an index can expose a pointwise operation. -/
+def isCoordinate (term : Expr) : Bool := Id.run do
   let some name := term.getAppFn.constName? | return false
   let n := term.getAppNumArgs
   match name with
@@ -209,6 +219,12 @@ private def normalizeCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT M
       if expanded != term then return .visit expanded
     return .continue
   let post (term : Expr) : m TransformStep := do
+    -- A supported family can use both i and i.val. Restore the original
+    -- subtype index after specializing the latter with its membership.
+    if operands && term.isAppOfArity ``Subtype.mk 4 then
+      if let .proj ``Subtype 0 i := term.appFn!.appArg! then
+        if ← liftM (m := MetaM) (withReducible (withoutModifyingState (isDefEq term i))) then
+          return .visit i
     if let .proj ``Prod i base := term then
       if operands && (arithmeticApplication? base).isSome then
         unless ← charge do return .done term
@@ -216,11 +232,11 @@ private def normalizeCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT M
         let scalar ← exposeCoordinate projection
         if scalar != projection && scalar != term then return .visit scalar
     if term.isApp || term.isProj || term.isFVar then
-      -- A range callback can change transparency. Leave named problems intact
-      -- so that the comparison graph can use the caller's reduction settings.
+      -- Leave named problem fields opaque during comparison indexing.
       let reduced ← Expr.reduceStructure term (preserveLets := true) (unfoldProblems := false)
+        (reduceSubtypes := true)
       if reduced != term then return .visit reduced
-    if operands then return .done (← realScalarProduct term)
+    if operands then return .done (← normalizeRealOperation term)
     return .done term
   let (result, _) ← transformWithCache expression {} (skipInstances := true)
     (skipConstInApp := true) (pre := pre) (post := post)

@@ -7,7 +7,6 @@ module
 public import Morew.DCP.Derivation
 public meta import Morew.Elab.Affine.Space
 public meta import Morew.Elab.Evidence
-public meta import Morew.Elab.Expansion
 
 /-! Shared DCP configuration and validation of evaluation domains and their algebra. -/
 
@@ -88,48 +87,19 @@ meta def DomainFiniteInventory.intersect (inventory : DomainFiniteInventory) (le
       inventory.entries.modify (·.insert domain (instances, locals))
   return domain
 
-/-- Optional evidence for obligations on the supplied domain. -/
-meta structure EvidenceProvider where
-  /-- Return a proof of the exact obligation, or leave it to the built-in rules.
-  Returned proofs are checked for completeness and checked by the kernel. -/
-  prove? : Expr → MetaM (Option Expr) := fun _ => pure none
-
-/-- Limits shared by all branches and candidate attempts in one analysis.
-Expansion bounds cover value-helper unfolding and the substitutions it exposes.
-Type checking, proof normalization, and fixed-index evaluation use Lean's resource limits. -/
+/-- The maximum amount of analysis work for one DCP invocation. -/
 meta structure Config where
-  /-- Maximum nested helper unfoldings; zero disables unfolding. -/
-  maxExpansionDepth : Nat := 32
-  /-- Maximum helper occurrences unfolded across all candidates. -/
-  maxExpansionSteps : Nat := 1024
-  /-- Maximum cumulative expanded size, charged before substitution. -/
-  maxExpansionNodes : Nat := 100000
-  /-- Shared bound on recursive checks, atom attempts, and evidence search. -/
-  maxSearchSteps : Nat := 4096
+  /-- Shared allowance for unique nodes, matches, evidence and constraints. -/
+  maxWork : Nat := 16384
 
 end Morew.Elab.DCP
 
 public meta section
 
-/-- Maximum nested helper expansions during DCP analysis. -/
-register_option morew.dcp.maxExpansionDepth : Nat := {
-  defValue := 32
-  descr := "Maximum nested helper expansions during DCP analysis (zero disables expansion)"
-}
-/-- Maximum helper occurrences unfolded during DCP analysis. -/
-register_option morew.dcp.maxExpansionSteps : Nat := {
-  defValue := 1024
-  descr := "Maximum helper unfoldings shared by DCP analysis branches"
-}
-/-- Maximum cumulative expanded expression size during DCP analysis. -/
-register_option morew.dcp.maxExpansionNodes : Nat := {
-  defValue := 100000
-  descr := "Maximum cumulative expanded expression size during DCP analysis"
-}
-/-- Maximum shared expression and evidence search work during DCP analysis. -/
-register_option morew.dcp.maxSearchSteps : Nat := {
-  defValue := 4096
-  descr := "Maximum recursive checks, atom attempts, and evidence steps during DCP analysis"
+/-- Deterministic work allowance for a single DCP invocation. -/
+register_option morew.dcp.maxWork : Nat := {
+  defValue := 16384
+  descr := "Maximum work for DCP expression analysis, matching and evidence"
 }
 
 namespace Morew.Elab.DCP
@@ -137,24 +107,9 @@ namespace Morew.Elab.DCP
 open Lean Lean.Meta Qq
 open Morew.DCP (Curvature)
 
-/-- Read locally scoped resource options. -/
-meta def Config.ofOptions (options : Options) : Config := {
-  maxExpansionDepth := morew.dcp.maxExpansionDepth.get options
-  maxExpansionSteps := morew.dcp.maxExpansionSteps.get options
-  maxExpansionNodes := morew.dcp.maxExpansionNodes.get options
-  maxSearchSteps := morew.dcp.maxSearchSteps.get options
-}
-
-/-- Translate analysis limits into the bounded helper-expansion configuration. -/
-meta def Config.expansion (config : Config) : Expansion.Config := {
-  depth := config.maxExpansionDepth
-  steps := config.maxExpansionSteps
-  nodes := config.maxExpansionNodes
-  depthOption := `morew.dcp.maxExpansionDepth
-  stepsOption := `morew.dcp.maxExpansionSteps
-  nodesOption := `morew.dcp.maxExpansionNodes
-  label := "DCP"
-}
+/-- Read the work allowance at the call site. -/
+meta def Config.ofOptions (options : Options) : Config :=
+  { maxWork := morew.dcp.maxWork.get options }
 
 /-- Construct the expression for a curvature constructor. -/
 meta def curvatureExpr : Curvature → Expr
