@@ -99,6 +99,37 @@ def dsimpPreservingProofLets (expression : Expr)
     (methods := presentationSimpMethods true preserveOperations)
   instantiateMVars expression
 
+/-- Elaborate a certificate against its exact type, keeping finite sums symbolic
+when comparing a projected objective with its defining function. -/
+def elabWithSymbolicSums (expected : Expr) (elaborate : Expr → TermElabM Expr)
+    (description : String) (projection? : Option Expr := none) : TermElabM Expr := do
+  let saved ← Term.saveState
+  let blocked ← IO.mkRef false
+  try
+    withCanUnfoldPred (fun cfg info => do
+      if info.name == ``Finset.sum && cfg.transparency == .default then
+        blocked.set true
+        return false
+      canUnfoldDefault cfg info) (elaborate expected)
+  catch error =>
+    if error.isInterrupt || error.isMaxRecDepth || error.isMaxHeartbeat || !(← blocked.get) then
+      throw error
+    -- A proof may genuinely use the reduction of a sum, e.g. over Fin 0.
+    -- Retry only if the first attempt actually blocked that reduction.
+    let retry (type : Expr) := do
+      saved.restore (restoreInfo := true)
+      tryCatchRuntimeEx (some <$> elaborate type) fun ex => do
+        unless ex.isMaxRecDepth do throw ex
+        return none
+    if let some proof ← retry expected then return proof
+    -- A proof may itself use the projected objective. Comparing the two
+    -- projections directly also avoids expanding the outer sum.
+    if let some projection := projection? then
+      if projection != expected.appArg! then
+        if let some proof ← retry (mkApp expected.appFn! projection) then return proof
+    saved.restore (restoreInfo := true)
+    throwError "Invalid {description}, expected {expected}"
+
 /-- Internal constraint splitting shared with presentation reconstruction. -/
 partial def View.Normalization.splitConstraintBody (body : Expr) (count : Nat) : MetaM (Array Expr) := do
   if let .letE name type value rest nondep := body.consumeMData then

@@ -74,6 +74,21 @@ example : (zeroMax.quadConicForm f affine).data.quadratic = 0 := rfl
 
 end Local
 
+section FiniteSum
+
+def total := problem (x : Fin 500 → ℝ) minimize ∑ i, x i
+
+variable (a : Affine.Certified total.objective)
+  (q : QuadConic.CertifiedMin (fun x : Fin 500 → ℝ => ∑ i, x i))
+
+reformulation suppliedTotal : total := by conic using a
+reformulation suppliedQuadTotal : total := by qconic using q
+
+example : Conic.Form suppliedTotal := suppliedTotal.conicForm a
+example : QuadConic.Form suppliedQuadTotal := suppliedQuadTotal.quadConicForm q
+
+end FiniteSum
+
 section Matrices
 
 variable {n : Nat}
