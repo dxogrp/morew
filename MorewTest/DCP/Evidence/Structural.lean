@@ -67,8 +67,10 @@ run_elab do
   withLocalDeclDQ `x q(ℝ) fun x => do
     withLocalDeclDQ `y q(ℝ) fun y => do
       let mut sum : Q(ℝ) := q($x ^ 2)
-      for _ in [:9] do sum := q($sum + $sum)
-      withLocalDeclD `hy q(0 < $y) fun _ => checkEvidenceExpr q(0 < $sum + $y)
+      for _ in [:16] do sum := q($sum + $sum)
+      withLocalDeclD `hy q(1 ≤ $y) fun _ => do
+        checkEvidenceExpr q(0 < $sum + $y)
+        checkEvidenceExpr q(-($sum + $y) < 0)
       -- A bound can also supply strictness for a sum of distinct squares.
       let mut shifted : Q(ℝ) := q($x ^ 2)
       for i in [:12] do

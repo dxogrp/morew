@@ -43,8 +43,8 @@ private def enter (goal binding : Expr) (action : SearchM (Option Expr)) :
       evaluation? := some (binding, goal.getAppArgs[3]!), membership? := none }) action
   let type ← inferType binding
   unless ← isProp type do return ← action
-  if let some (point, domain) := ctx.evaluation? then
-    if ctx.membership?.isNone && (← isDefEq type (← mkAppM ``Set.Mem #[domain, point])) then
+  if let (some (point, domain), none) := (ctx.evaluation?, ctx.membership?) then
+    if ← isDefEq type (← mkAppM ``Set.Mem #[domain, point]) then
       let index ← if ctx.domainFacts?.any (·.domain == domain) then pure ctx.index
         else ctx.index.add binding
       let index ← index.withRanges point domain binding ctx.ranges
@@ -111,8 +111,9 @@ private partial def proveFresh (goal : Expr) (depth : Nat) : SearchM (Option Exp
               let key := comparisonTermKey bound.expr
               for proof in proofs do
                 let type ← inferType proof
-                if comparisonTermKey type == key && (← isDefEq type bound.expr) then
-                  return some (← sign.proveShifted term offset left proof)
+                if comparisonTermKey type == key then
+                  if ← isDefEq type bound.expr then
+                    return some (← sign.proveShifted term offset left proof)
       if let some proof ← proveStructural cmp depth then return some proof
       -- Only the arithmetic leaves of this expression can contribute signs.
       -- These witnesses are local to the parent, never exported as guards.
@@ -288,7 +289,10 @@ private partial def rule (goal : Expr) (name : Name) (values : Array Expr)
     let mut fact : ScopedFact := { proof := ← mkAppM name values }
     for _ in [:16] do
       let type ← inferType fact.proof
-      if ← isDefEq type goal then return ← solveArguments goal fact depth
+      -- A pending premise cannot be a real comparison. Comparing the arrow
+      -- with the goal would unfold the order on the whole expression.
+      unless type.isForall && (OrderGoal.ofComparison? goal).isSome do
+        if ← isDefEq type goal then return ← solveArguments goal fact depth
       let .forallE _ domain _ _ ← whnf type | return none
       unless ← spend do return none
       let argument ← mkFreshExprMVar domain

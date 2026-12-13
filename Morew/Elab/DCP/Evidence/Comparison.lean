@@ -101,16 +101,21 @@ def Sign.proveShifted (sign : Sign) (term offset : Expr) (offsetLeft : Bool) (pr
   let relation ← mkAppOptM rule #[some q(ℝ), none, none, none, some a, some b]
   mkAppM ``Iff.mp #[relation, proof]
 
-/-- Recognize a canonical real comparison with an endpoint definitionally equal to zero. -/
+/-- Recognize a canonical real comparison with a zero endpoint. -/
 def signView? (goal : Expr) : MetaM (Option (Sign × Expr)) := do
   let args := goal.getAppArgs
   let strict := goal.isAppOfArity ``LT.lt 4
   unless strict || goal.isAppOfArity ``LE.le 4 do return none
   unless ← isDefEq args[0]! q(ℝ) do return none
-  if ← isDefEq args[2]! q((0 : ℝ)) then
+  -- Follow named constants, but avoid unfolding real arithmetic to test for
+  -- zero. That can expand a shared operand before the sign rules inspect it.
+  let isZero (e : Expr) := do
+    let e ← whnfHeadPred e fun t => pure t.isConst
+    withReducibleAndInstances (isDefEq e q((0 : ℝ)))
+  if ← isZero args[2]! then
     let sign := if strict then Sign.positive else Sign.nonneg
     if ← isDefEq goal (signGoal sign args[3]!) then return some (sign, args[3]!)
-  if ← isDefEq args[3]! q((0 : ℝ)) then
+  if ← isZero args[3]! then
     let sign := if strict then Sign.negative else Sign.nonpos
     if ← isDefEq goal (signGoal sign args[2]!) then return some (sign, args[2]!)
   return none
