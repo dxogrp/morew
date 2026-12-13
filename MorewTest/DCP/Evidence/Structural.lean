@@ -14,6 +14,14 @@ open Lean Lean.Meta Lean.Elab.Term
 open Morew.Elab.DCP
 open Matrix
 
+-- A closed bound may reuse the same sum many times.
+open Qq in
+run_elab do
+  let mut total : Q(ℝ) := q(1)
+  for _ in [:20] do total := q($total + $total)
+  checkEvidenceExpr q(0 < $total)
+  checkEvidenceExpr q(0 < (2 : ℕ) • ((2 / 3 : ℚ) : ℝ))
+
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `((0 : ℝ) ≤ 2))
   checkEvidence (← `((-2 : ℝ) < 0))
@@ -51,6 +59,22 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     a * x + y * a < 0))
   checkEvidence (← `(fun (a x y : ℝ) (_ : 0 < a) (_ : x ≤ 0) (_ : y ≤ 0) =>
     a * x + y * a < 0)) false
+
+-- A square is nonnegative without any hypotheses. The final summand
+-- supplies strictness even when the sum of squares is shared.
+open Qq in
+run_elab do
+  withLocalDeclDQ `x q(ℝ) fun x => do
+    withLocalDeclDQ `y q(ℝ) fun y => do
+      let mut sum : Q(ℝ) := q($x ^ 2)
+      for _ in [:9] do sum := q($sum + $sum)
+      withLocalDeclD `hy q(0 < $y) fun _ => checkEvidenceExpr q(0 < $sum + $y)
+      -- A bound can also supply strictness for a sum of distinct squares.
+      let mut shifted : Q(ℝ) := q($x ^ 2)
+      for i in [:12] do
+        let k : Q(ℝ) ← mkNumeral q(ℝ) (i + 1)
+        shifted := q($shifted + ($x + $k) ^ 2)
+      withLocalDeclD `hy q(1 ≤ $y) fun _ => checkEvidenceExpr q(0 < $shifted + $y)
 
 -- Real powers preserve strict and nonstrict positivity of their bases.
 run_cmd Lean.Elab.Command.liftTermElabM do

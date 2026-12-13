@@ -207,7 +207,10 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
     let reduced ← reduceMembership goal
     if reduced != goal then
       if let some proof ← proveCore reduced (depth + 1) then return some proof
-  let reduced ← if goal.isAppOf ``Ne then pure goal else whnf goal
+  -- Unfolding the real order can expand a shared sum before sign analysis.
+  let reduced ← if goal.isAppOf ``Ne || (OrderGoal.ofComparison? goal).isSome then
+      pure goal
+    else whnf goal
   if reduced.isConstOf ``True then return some (mkConst ``True.intro)
   if reduced.isAppOfArity ``And 2 then
     let args := reduced.getAppArgs
@@ -338,8 +341,17 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
         | .nonneg => #[``nonnegAdd] | .nonpos => #[``nonposAdd]
         | .positive => #[``positiveAddLeft, ``positiveAddRight]
         | .negative => #[``negativeAddLeft, ``negativeAddRight]
-      if names.size == 2 && (← pointIndependent b) && !(← pointIndependent a) then
-        names := names.reverse
+      if names.size == 2 then
+        -- With identical summands the two rules have the same premises.
+        if a == b then names := names.pop
+        else
+          -- Prefer a fixed summand for strictness. On a tie, try a single
+          -- term before searching for strictness throughout a nested sum.
+          let fixedLeft ← pointIndependent a
+          let fixedRight ← pointIndependent b
+          let rightFirst := if fixedLeft != fixedRight then fixedRight
+            else a.isAppOf ``HAdd.hAdd && !b.isAppOf ``HAdd.hAdd
+          if rightFirst then names := names.reverse
     if head == some ``HSub.hSub && (← canonical value q($a - $b) 2) then
       names := match sign with
         | .nonneg => #[``nonnegSub] | .nonpos => #[``nonposSub]
