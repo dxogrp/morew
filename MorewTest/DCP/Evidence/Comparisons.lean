@@ -31,6 +31,18 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x y : ℝ) (_ : 1 ≤ x) (_ : x ≤ y + 1) => 0 < affineMargin y))
   checkEvidence (← `(fun (x y : ℝ) (_ : 1 ≤ y) (_ : y ≤ 2 * affineMargin x - 2) => 0 < x))
 
+private noncomputable abbrev weighted (x y : ℝ) := 2 * x + y
+
+-- A compiled literal and a normalized cast can have different instance proofs.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (x y : ℝ) (_ : 1 ≤ ((2 : ℕ) : ℝ) * x + y) => 0 < weighted x y))
+  checkEvidence (← `(fun (x y : ℝ) (_ : 0 < 2 * x + y) => 0 < ((2 : ℕ) : ℝ) * x + y))
+  checkEvidence (← `(fun (x y : ℝ) (_ : 1 ≤ (2 : ℕ) • x + y) => 0 < weighted x y))
+  checkEvidence (← `(fun (x y : ℝ) (_ : 1 ≤ ((1 / 2 : ℚ) : ℝ) * x + y) =>
+    0 < (1 / 2) * x + y))
+  checkEvidence (← `(fun (x y : ℝ) (_ : 1 ≤ @Nat.cast ℝ ⟨fun _ => 7⟩ 2 * x + y) =>
+    0 < weighted x y)) false
+
 -- Linear evidence uses bounds connected to the requested comparison.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x y : ℝ) (_ : x ≤ 0) (_ : 1 ≤ x) => 0 < y)) false
