@@ -5,7 +5,6 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public meta import Morew.Elab.Finite
-public meta import Morew.Elab.DCP.Evidence.Matrix
 public meta import Morew.Elab.DCP.Evidence.Signs
 
 /-! Index propositions and instantiate finite families at observed operands. -/
@@ -15,6 +14,10 @@ public meta section
 namespace Morew.Elab.DCP.Evidence.Search
 
 open Lean Lean.Meta Qq Comparison
+
+/-- Preserve matrix predicates as whole obligations, including their operation instances. -/
+def isMatrixPredicate (type : Expr) : Bool :=
+  type.isAppOf ``Matrix.IsSymm || type.isAppOf ``Matrix.PosSemidef || type.isAppOf ``Matrix.PosDef
 
 -- Preprocessing can create auxiliary lemmas. Keep the rules in the same
 -- environment as their declarations and respect their export visibility.
@@ -245,6 +248,13 @@ private def matchSupport (fact : ScopedFact) (indices args : Array Expr) : MetaM
     pending := pending.push h
   return { fact with pending }
 
+/-- Align subtype coordinates with an observed operand. The caller must
+still check the full predicate and discharge all support premises. -/
+def ScopedFact.matchOperand (fact : ScopedFact) (pattern target : Expr) : MetaM ScopedFact := do
+  let pattern ← Expr.reduceStructure pattern
+  let target ← Expr.reduceStructure target
+  matchSupport fact (familyView pattern).2 (familyView target).2
+
 /-- Exact matching includes quantified matrix predicates and nonzero premises. -/
 def Facts.direct? (index : Facts) (goal : Expr) : SearchM (Option Expr) := do
   if let some proof := index.exact[goal]? then return some proof
@@ -257,9 +267,7 @@ def Facts.direct? (index : Facts) (goal : Expr) : SearchM (Option Expr) := do
       let type ← inferType fact.proof
       let fact ← if template.arity > 0 && (isMatrixPredicate goal || goal.getAppFn.isProj) &&
           type.isApp && goal.isApp then do
-          let pattern ← Expr.reduceStructure type.appArg!
-          let target ← Expr.reduceStructure goal.appArg!
-          matchSupport fact (familyView pattern).2 (familyView target).2
+          fact.matchOperand type.appArg! goal.appArg!
         else pure fact
       -- Certified preimages and matrix aliases can contain projections
       -- through a standard affine or linear map.

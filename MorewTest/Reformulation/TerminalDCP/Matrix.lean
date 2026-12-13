@@ -50,6 +50,19 @@ reformulation certifiedGuardedPencil : (guardedPencil A₀ A) := by dcp
 
 end
 
+section
+variable (s : Finset (Fin 2))
+
+def supportedLogDet :=
+  problem (A : Fin 2 → Matrix (Fin 2) (Fin 2) ℝ)
+    maximize ∑ i ∈ s, Fn.logDet (A i)
+    subject to
+      margin : ∀ j : s, (A j - 1).PosSemidef
+
+reformulation certifiedSupportedLogDet : (supportedLogDet s) := by dcp
+
+end
+
 def smallestEigenvalue :=
   problem (P : Matrix (Fin 3) (Fin 3) ℝ)
     maximize Fn.lambdaMin P

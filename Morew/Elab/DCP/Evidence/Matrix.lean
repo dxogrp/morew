@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.Elab.DCP.Evidence.Rules
-public meta import Morew.Elab.DCP.Evidence.Context
+public meta import Morew.Elab.DCP.Evidence.Facts
 
 /-! Prepare matrix-domain evidence from scoped guards and positive identity margins. -/
 
@@ -15,16 +15,36 @@ namespace Morew.Elab.DCP.Evidence.Search
 
 open Lean Lean.Meta Qq
 
-/-- Preserve matrix predicates as whole obligations, including their operation instances. -/
-def isMatrixPredicate (type : Expr) : Bool :=
-  type.isAppOf ``Matrix.IsSymm || type.isAppOf ``Matrix.PosSemidef || type.isAppOf ``Matrix.PosDef
+private def difference (matrix : Expr) : MetaM Expr := do
+  withReducible <| whnfHeadPred (← Expr.reduceStructure matrix) fun e =>
+    pure (!e.isAppOf ``HSub.hSub)
 
-/-- Match a PSD lower bound and return the scalar to check after specialization.
+/-- Specialize an implication at the matrix occurring in its conclusion.
+A positive margin has that matrix on the left of the subtraction. -/
+def matrixPremises (goal : Expr) (template : ScopedTemplate) (memberships : Array Expr) :
+    SearchM (Array Expr) := do
+  if template.arity == 0 then return #[template.proof]
+  let fact ← template.openFact
+  let premise ← inferType fact.proof
+  let matrix := goal.appArg!
+  let matchAt (pattern : Expr) : SearchM (Array Expr) :=
+    controlAt MetaM fun run => withoutModifyingMCtx <| run do
+      let fact ← fact.matchOperand pattern matrix
+      unless ← isDefEq pattern matrix do return #[]
+      specialize fact memberships
+  if goal.isAppOf ``Matrix.IsSymm then
+    let direct ← matchAt premise.appArg!
+    unless direct.isEmpty do return direct
+  unless premise.isAppOf ``Matrix.PosSemidef do return #[]
+  let bound ← difference premise.appArg!
+  unless bound.isAppOfArity ``HSub.hSub 6 do return #[]
+  matchAt bound.getAppArgs[4]!
+
+/-- Match a PSD lower bound and return the scalar whose sign remains to be proved.
 The sign remains a premise of the same scoped proof. -/
 private def positiveMargin? (matrix premise : Expr) (fact : ScopedFact) :
     SearchM (Option (ScopedFact × Option Expr)) := do
-  let bound ← withReducible <| whnfHeadPred (← Expr.reduceStructure premise.appArg!) fun e =>
-    pure (!e.isAppOf ``HSub.hSub)
+  let bound ← difference premise.appArg!
   unless bound.isAppOfArity ``HSub.hSub 6 do return none
   unless ← isDefEq bound.getAppArgs[4]! matrix do return none
   let some dimension ← Expr.squareRealMatrixDimension? (← inferType matrix) | return none

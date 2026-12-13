@@ -84,6 +84,8 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 
 -- Positive definiteness requires a strictly positive margin on the same matrix.
 run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (s : Finset ℕ) (A : ℕ → Matrix (Fin 2) (Fin 2) ℝ)
+    (_ : ∀ i : s, (A i - 1).PosSemidef) (j : ℕ) => (A j).PosDef)) false
   checkEvidence (← `(fun n => Set.MapsTo (fun P : Matrix (Fin n) (Fin n) ℝ => P)
     {P | (P - 1).PosSemidef} {P | P.PosDef}))
   checkEvidence (← `(fun (n : ℕ) (ε : ℝ) (_ : 0 < ε) =>

@@ -10,6 +10,7 @@ public import Morew.Elab.Evidence
 public import Mathlib.Data.Fin.VecNotation
 
 public meta import Morew.Elab.DCP.Evidence.DomainFacts
+public meta import Morew.Elab.DCP.Evidence.Matrix
 public meta import Morew.Elab.DCP.Evidence.Bounds
 public meta import Morew.Elab.Finite
 
@@ -112,22 +113,20 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
       return ← comparisonProof augmented cmp
     let index ← contextualFacts shape
     if let some proof ← index.direct? shape then return some proof
-    if isMatrixPredicate shape then
+    if shape.isAppOf ``Matrix.PosDef || shape.isAppOf ``Matrix.IsSymm then
       for key in #[``Matrix.PosSemidef, ``Matrix.PosDef] do
+        if key == ``Matrix.PosDef && shape.isAppOf ``Matrix.PosDef then continue
         for template in index.templates[key]?.getD #[] do
+          unless ← spend do return none
           if let some proof ← attempt goal do
-              let fact ← template.openFact
-              let some (bound, margin?) ← matrixImplication? shape (← inferType fact.proof) fact
-                | return none
-              if let some margin := margin? then
-                for proof in ← specialize fact index.memberships do
-                  let some (ground, fixed?) ← matrixImplication? shape (← inferType proof) { proof }
-                    | continue
+              for proof in ← matrixPremises shape template index.memberships do
+                let some (bound, margin?) ← matrixImplication? shape (← inferType proof) { proof }
+                  | continue
+                if let some margin := margin? then
                   if let some (point, _) := ctx.evaluation? then
-                    if ← Expr.depends point (fixed?.getD margin) then continue
-                  if let some result ← solveArguments goal ground depth then return some result
-                return none
-              solveArguments goal bound depth then return some proof
+                    if ← Expr.depends point margin then continue
+                if let some result ← solveArguments goal bound depth then return some result
+              return none then return some proof
     proveStructural shape depth
 
 -- Recover the parameters and algebra of a polymorphic matrix theorem from the
