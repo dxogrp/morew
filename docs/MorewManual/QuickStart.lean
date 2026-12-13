@@ -39,10 +39,12 @@ open Morew
 open scoped Matrix
 ```
 
-Define the problem.
+Declare the parameters and define the problem.
 
 ```anchor nonnegLS -defSite
-noncomputable def nonnegLS (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ) :=
+variable (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ)
+
+noncomputable def nonnegLS :=
   problem (x : Fin n → ℝ)
     minimize Fn.norm2 (A *ᵥ x - b)
     subject to
@@ -53,8 +55,6 @@ The objective is convex as the norm of an affine function. Use disciplined
 convex programming (DCP) to certify convexity of the objective and feasible set.
 
 ```anchor dcpNonnegLS -defSite
-variable (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ)
-
 reformulation dcpNonnegLS : (nonnegLS A b) := by
   dcp
 ```
