@@ -108,6 +108,26 @@ run_elab do
   lambdaBoundedTelescope family 2 fun _ source => do
     MorewTest.DCP.Check.check source (← MorewTest.DCP.Check.univDomain source) .convex
 
+-- Literal coordinates identify their original vector only in the matching order.
+run_elab do
+  let original ← `(fun x : Fin 2 → ℝ => x)
+  checkMatch (← `(fun x : Fin 2 → ℝ => x 0 + x 1)) original ``pairSum
+  checkMatch (← `(fun x : Fin 2 → ℝ => x 0 + x 0)) original ``incompletePair
+  checkMatch (← `(fun x : Fin 2 → ℝ => x 1 + x 0))
+    (← `(fun x : Fin 2 → ℝ => ![x 1, x 0])) ``pairSum
+  checkMatch (← `(fun x : Fin 2 → ℝ => x 0 + x 1)) original ``incompletePair false
+  checkMatch (← `(fun x : (Fin 2 → ℝ) × (Fin 2 → ℝ) => x.1 0 + x.2 1))
+    (← `(fun x : (Fin 2 → ℝ) × (Fin 2 → ℝ) => ![x.1 0, x.2 1])) ``pairSum
+
+-- An abstract domain certifies the original vector, with no extensionality proof.
+run_elab do
+  let family ← elaborateUnchecked (← `(fun (s : Set (Fin 2 → ℝ)) (hs : Convex ℝ s) =>
+    pairSum.restrict (Set.subset_univ s) hs))
+  let source ← elaborateUnchecked (← `(fun x : Fin 2 → ℝ => x 0 + x 1))
+  lambdaTelescope family fun args atom => do
+    MorewTest.DCP.Check.check source { domain := args[0]!, convexity := args[1]! } .affine
+      (selection? := some (.certificate atom))
+
 private def repeatedCoordinateTotal :
     Atom Set.univ .affine (fun x : Fin 2 → ℝ => ∑ i, ∑ _j : Fin 2, x i) where
   sound := Curvature.Holds.sum .affine Finset.univ convex_univ (fun i _ =>

@@ -194,6 +194,24 @@ private def Context.allocate (ctx : Context) (size : Nat) : MetaM Unit := do
   unless (← ctx.chargeCoordinates size) && size ≤ ctx.maxCoordinates do
     throwError "atom input allocation exceeds the coordinate limit"
 
+-- A common source vector keeps its domain evidence. Rebuilding it from its
+-- coordinates need not give a definitionally equal function.
+private def Capture.sourceVector? (input : Capture) (inputType : Expr)
+    (equations : Array InputEquation) : MetaM (Option Expr) :=
+  withoutModifyingState do
+    let mut source? := none
+    for eq in equations do
+      unless eq.coordinate?.isSome do return none
+      let some value := eq.value? | return none
+      let .app vector _ := value.consumeMData | return none
+      if let some source := source? then
+        unless vector == source do return none
+      else
+        unless ← isDefEq (← inferType vector) inputType do return none
+        source? := some vector
+      unless ← isDefEq (eq.expected.replaceFVar input.placeholder vector) eq.actual do return none
+    return source?
+
 /-- A literal coordinate pattern must determine each coordinate of the input. -/
 private def coordinates (ctx : Context) (inputType : Expr) (equations : Array InputEquation) :
     MetaM Expr := do
@@ -238,6 +256,8 @@ private def Capture.finish (input : Capture) (ctx : Context) (inputType : Expr) 
       else if let some value := equations.findSome? fun eq =>
           if eq.coordinate?.isNone && eq.field?.isNone then eq.value? else none then
         pure value
+      else if let some vector ← input.sourceVector? inputType equations then
+        pure vector
       else coordinates ctx inputType equations
     unless ← isDefEq (← inferType argument) inputType do
       throwError "the reconstructed atom input has the wrong type"
