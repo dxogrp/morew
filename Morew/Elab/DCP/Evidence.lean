@@ -74,7 +74,7 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
   if let some proof := ctx.index.exact[goal]? then return some proof
   if let some proof ← attempt goal (liftM (ctx.extra goal)) then return some proof
   withReader (fun ctx => { ctx with active := ctx.active.insert goal }) do
-    let shape ← Expr.reduceStructure goal
+    let shape ← predicateShape goal
     if let some cmp ← realComparison? shape then
       let cmp ← normalizeComparisonOperands cmp spend
       let index ← contextualFacts cmp

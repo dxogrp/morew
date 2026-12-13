@@ -39,6 +39,18 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => 0 < Real.sqrt x)) false
   checkEvidence (← `(fun x : ℝ => fun (_ : 0 ≤ x) => 0 < x)) false
 
+private abbrev nonzero (x : ℝ) := x ≠ 0
+private abbrev supported (s : Finset ℕ) (i : ℕ) := i ∈ s
+private abbrev positiveDefinite (P : Matrix (Fin 2) (Fin 2) ℝ) := P.PosDef
+
+-- A predicate abbreviation may occur on either side of the lookup.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (x : ℝ) (_ : 0 < x) => nonzero x))
+  checkEvidence (← `(fun (x : ℝ) (_ : nonzero x) => x ≠ 0))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (_ : supported s i) => i ∈ s))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (_ : i ∈ s) => supported s i))
+  checkEvidence (← `(fun (P : Matrix (Fin 2) (Fin 2) ℝ) (_ : P.PosDef) => positiveDefinite P))
+
 -- Real powers preserve strict and nonstrict positivity of their bases.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x p : ℝ) (_ : 0 ≤ x) => 0 ≤ Real.rpow x p))

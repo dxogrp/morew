@@ -120,6 +120,14 @@ def vectorBound? (type : Expr) : MetaM (Option Expr) := do
     mkForallFVars #[i] (RealOrder.le left right)
   return if ← isDefEq type expected then some expected else none
 
+/-- Unfold predicate aliases consistently on facts and goals. Stop before
+reducing the operation so its instances remain available for validation. -/
+def predicateShape (type : Expr) : MetaM Expr := do
+  withReducible <| whnfHeadPred (← Expr.reduceStructure type) fun t =>
+    pure (!t.isForall && !isMatrixPredicate t &&
+      !#[``And, ``Eq, ``Ne, ``Not, ``Set.MapsTo, ``Membership.mem,
+        ``LT.lt, ``LE.le, ``GT.gt, ``GE.ge].any t.isAppOf)
+
 /-- Split conjunctions once, retaining the actual proof and support binders.
 No implication other than a finite-support premise is used as a rule. -/
 partial def Facts.add (index : Facts) (proof : Expr) (parameters : Array Expr := #[]) :
@@ -129,9 +137,14 @@ partial def Facts.add (index : Facts) (proof : Expr) (parameters : Array Expr :=
   unless ← spend do return index
   let index := if parameters.isEmpty then { index with exact := index.exact.insert type proof }
     else index
-  let type ← Expr.reduceStructure type
-  if type.isAppOfArity ``Set.MapsTo 5 then return ← index.insert type proof parameters
-  if let some cmp ← realComparison? type then
+  let shape ← predicateShape type
+  if parameters.isEmpty && shape != type && index.exact.contains shape then return index
+  let proof ← if shape == type then pure proof else mkAppOptM ``id #[some shape, some proof]
+  let index := if parameters.isEmpty && shape != type then
+      { index with exact := index.exact.insert shape proof }
+    else index
+  if shape.isAppOfArity ``Set.MapsTo 5 then return ← index.insert shape proof parameters
+  if let some cmp ← realComparison? shape then
     let normalized ← normalizeComparisonOperands cmp spend
     let proof ← mkAppOptM ``id #[some normalized, some proof]
     if parameters.isEmpty then
@@ -140,20 +153,14 @@ partial def Facts.add (index : Facts) (proof : Expr) (parameters : Array Expr :=
         exact := index.exact.insert normalized proof
         comparisons := index.comparisons.push proof }
     return ← index.insert normalized proof parameters
-  if let some bound ← vectorBound? type then
+  if let some bound ← vectorBound? shape then
     return ← index.add (← mkAppOptM ``id #[some bound, some proof]) parameters
-  if isMatrixPredicate type then return ← index.insert type proof parameters
-  if support type then
-    return if parameters.isEmpty then { index with memberships := index.memberships.push proof }
-      else index
-  if let some exposed ← exposeMembership? proof type then
-    return ← index.add exposed parameters
-  let shape ← withReducible <| whnfHeadPred type fun t =>
-    pure (!t.isForall && !isMatrixPredicate t && !support t &&
-      !#[``And, ``Eq, ``Ne, ``Not, ``Set.MapsTo].any t.isAppOf)
+  if isMatrixPredicate shape then return ← index.insert shape proof parameters
   if support shape then
     return if parameters.isEmpty then { index with memberships := index.memberships.push proof }
       else index
+  if let some exposed ← exposeMembership? proof shape then
+    return ← index.add exposed parameters
   if shape.isAppOfArity ``And 2 then
     let left ← index.add (← mkAppM ``And.left #[proof]) parameters
     return ← left.add (← mkAppM ``And.right #[proof]) parameters
