@@ -286,6 +286,28 @@ private meta def scaled (point coefficient certificate : Expr) (value : Certifie
     nonpos?
     missing? := value.missing?.orElse (fun _ => some coefficient) }
 
+-- Transport preserves the quadratic part. Give its sign proof the type of
+-- the resulting certificate before a parent compares the two functions.
+private meta def withCurvatureTypes (point : Expr) (result : CertifiedResult) :
+    MetaM CertifiedResult := do
+  let attach (name : Name) (proof : Expr) := do
+    return mkExpectedPropHint proof (← proofApp point name #[result.certificate])
+  return { result with
+    nonneg? := ← result.nonneg?.mapM (attach ``Morew.QuadConic.CertifiedExpr.Nonneg)
+    nonpos? := ← result.nonpos?.mapM (attach ``Morew.QuadConic.CertifiedExpr.Nonpos) }
+
+-- Avoid enumerating a nonempty universe or range. For other sets compare
+-- the complete support with ∅ in the kernel, as for the final certificate.
+private meta def emptySupport (index set support supportType : Expr) : MetaM Bool := do
+  let set ← withReducible <| whnfHeadPred set fun e =>
+    pure (!e.isAppOf ``Finset.univ && !e.isAppOf ``Finset.range)
+  if set.isAppOf ``Finset.univ then
+    if (← synthInstance? (← mkAppM ``Nonempty #[index])).isSome then return false
+  if set.isAppOf ``Finset.range then
+    unless ← isDefEq set.appArg! (mkNatLit 0) do return false
+  let empty ← mkAppOptM ``Finset.empty #[some supportType]
+  return Kernel.isDefEqGuarded (← getEnv) (← getLCtx) support empty
+
 private meta partial def reifyBody (point expression : Expr) (provider : Affine.EvidenceProvider)
     (indices : Array Expr := #[]) : ReifyM CertifiedResult := do
   let expression ← Expr.reduceStructure expression (preserveLets := true)
@@ -450,7 +472,7 @@ private meta partial def reifyBody (point expression : Expr) (provider : Affine.
     let certificate ← construct point expression constructor
       (if leftCoefficient then #[coefficient, value.certificate] else #[value.certificate, coefficient])
       (some 2)
-    scaled point coefficient certificate value indices
+    withCurvatureTypes point (← scaled point coefficient certificate value indices)
   else if head == some ``HDiv.hDiv && args.size == 6 then
     let divisor : Q(ℝ) := args[5]!
     if ← Expr.depends point divisor then
@@ -488,7 +510,7 @@ private meta partial def reifyBody (point expression : Expr) (provider : Affine.
         | none =>
           combineProof? point ``Morew.QuadConic.CertifiedExpr.smul_nonpos_of_nonpos
             proofArgs negative value.nonneg?
-    return { result with nonneg?, nonpos? }
+    withCurvatureTypes point { result with nonneg?, nonpos? }
   else if head == some ``Finset.sum && args.size == 5 then
     let set := args[3]!
     if ← Expr.depends point set then reject set "the finite sum's index set depends on a decision"
@@ -510,10 +532,9 @@ private meta partial def reifyBody (point expression : Expr) (provider : Affine.
         missing? := none }
     let certificate ← construct point expression ``sumOnSupport
       #[set, sourceFamily, family.certificate] (some 2)
-    let forms ← withLocalDeclD `i supportType fun i => do
-      mkLambdaFVars #[i] (← mkProjection (mkApp family.certificate i) `quadratic)
-    let empty ← mkAppOptM ``Finset.empty #[some supportType]
-    if ← isDefEq support empty then
+    if ← emptySupport args[0]! set support supportType then
+      let forms ← withLocalDeclD `i supportType fun i => do
+        mkLambdaFVars #[i] (← mkProjection (mkApp family.certificate i) `quadratic)
       let equality ← mkEqRefl support
       return {
         certificate
@@ -526,7 +547,7 @@ private meta partial def reifyBody (point expression : Expr) (provider : Affine.
           withLocalDeclD `hi membership fun hi =>
             mkLambdaFVars #[i, hi] (mkApp proof i)
         proofApp point name #[support, family.certificate, bounded]
-    return {
+    withCurvatureTypes point {
       certificate
       nonneg? := ← sumCurvature? ``Morew.QuadConic.CertifiedExpr.sum_nonneg family.nonneg?
       nonpos? := ← sumCurvature? ``Morew.QuadConic.CertifiedExpr.sum_nonpos family.nonpos? }
