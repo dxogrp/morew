@@ -238,9 +238,7 @@ meta def mapsTo (ctx : Context) (goal argument : Expr)
     let condition ← Evidence.Search.reduceMembership predicate
     let obligation ← describeCondition condition
     let reason := match failure with
-      | .unavailable => m!"missing domain evidence: {obligation}\n\n\
-          Automatic domain inference could not establish this condition.\n\n\
-          Supply a certified evaluation domain with\n  dcp (domain := ...)"
+      | .unavailable => Evidence.Search.missingDomainEvidence obligation
       | failure => m!"{ctx.session.evidenceFailure failure} while proving {obligation}"
     reject argument (.tagged domainEvidenceTag reason)
 
