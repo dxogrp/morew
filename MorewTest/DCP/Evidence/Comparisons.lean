@@ -49,6 +49,8 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     (_ : ∀ j : s, 1 ≤ x j) => 0 < x i))
   checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (x : ℕ → ℝ)
     (_ : ∀ j : s, 1 ≤ x j) => 0 < x i)) false
+  checkEvidence (← `(fun (s t : Finset ℕ) (i : t) (x : ℕ → ℝ)
+    (_ : ∀ j : s, 1 ≤ x j) (_ : i.val ∈ s) => 0 < x i))
 
 -- Linear evidence uses bounds connected to the requested comparison.
 run_cmd Lean.Elab.Command.liftTermElabM do

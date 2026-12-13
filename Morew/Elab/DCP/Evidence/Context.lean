@@ -77,6 +77,8 @@ structure DomainFacts where
   guards : Array DomainGuard := #[]
   /-- Predicate to guard position and projections within a joint guard. -/
   positions : ExprMap (Nat × Array Nat) := {}
+  /-- Membership families indexed by their fixed target set. -/
+  bySet : ExprMap (Array Nat) := {}
   /-- Ground comparisons by term. -/
   occurrences : ExprMap (Array Nat) := {}
   /-- Quantified guards by the head of a varying term. -/

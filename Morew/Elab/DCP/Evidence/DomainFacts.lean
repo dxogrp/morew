@@ -23,18 +23,28 @@ private def key (point term : Expr) : Expr :=
 private def predicateKey (point type : Expr) : MetaM Expr := do
   if let .proj ``Set 0 set := type.getAppFn then
     let pred := mkProj ``Set 0 (← whnf set)
-    return (mkAppN pred type.getAppArgs).abstract #[point]
+    let value ← Expr.reduceStructure type.appArg!
+    return (mkApp pred value).abstract #[point]
   return type.abstract #[point]
 
 -- Record all the terms of a joint predicate at the same projection. Keep open
 -- families as templates, to be specialized by the usual scoped proof search.
 private partial def collect (point type : Expr) (position : Nat)
     (parameters : Array Expr := #[]) (path : Array Nat := #[]) :
-    StateT (ExprMap (Nat × Array Nat)) MetaM (DomainGuard × Bool) := do
+    StateT DomainFacts MetaM (DomainGuard × Bool) := do
   let type ← reduceMembership type
   if parameters.isEmpty then
     let predicate ← predicateKey point type
-    modify fun paths => paths.insert predicate (position, path)
+    modify fun index => { index with positions := index.positions.insert predicate (position, path) }
+  else if let .proj ``Set 0 set := type.getAppFn then
+    -- A quantified membership can only discharge an obligation on the same set.
+    unless parameters.any (fun i => set.containsFVar i.fvarId!) do
+      let target := (← whnf set).abstract #[point]
+      modify fun index =>
+        let existing := index.bySet[target]?.getD #[]
+        if existing.back? == some position then index
+        else { index with bySet := index.bySet.insert target (existing.push position) }
+    return ({}, false)
   if isMatrixPredicate type then return ({}, true)
   if type.isAppOfArity ``And 2 then
     let (a, ma) ← collect point type.appFn!.appArg! position parameters (path.push 0)
@@ -65,8 +75,8 @@ def admit (index : DomainFacts) (domain right : Expr) : MetaM DomainFacts := do
   let position := index.guards.size
   withLocalDeclD `point domain.getAppArgs[0]! fun point => do
     let membership ← mkAppM ``Set.Mem #[right, point]
-    let ((row, matrix), paths) ← (collect point membership position).run index.positions
-    let mut positions := paths
+    let ((row, matrix), index) ← (collect point membership position).run index
+    let mut positions := index.positions
     if let some body := row.comparison? then
       let comparison := body.instantiate1 point
       positions := positions.insert ((comparisonTermKey comparison).abstract #[point]) (position, #[])
@@ -180,6 +190,8 @@ def select (goal : Expr) : SearchM (Array Expr) := do
     for _ in [:guards.guards.size] do base := mkProj ``And 0 base
     selected := selected.push base
   let positions ← if isMatrixPredicate goal then pure guards.matrices
+    else if let .proj ``Set 0 set := goal.getAppFn then
+      pure (guards.bySet[(← whnf set).abstract #[point]]?.getD #[])
     else if let some cmp ← realComparison? goal then guards.connected ctx.index.links point cmp
     else pure #[]
   for position in positions do

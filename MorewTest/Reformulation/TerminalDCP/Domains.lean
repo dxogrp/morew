@@ -321,31 +321,59 @@ end
 
 -- An arbitrary convex set is usable as an exact domain, including as one
 -- component of a certified intersection.
-def restrictedSquare (_s : Set ℝ) (x : ℝ) := x ^ 2
+def restrictedValue (_s : Set ℝ) (f : ℝ → ℝ) (x : ℝ) := f x
 
-def restrictedAtom (s : Set ℝ) (hs : Convex ℝ s) : Atom s .convex (restrictedSquare s) :=
-  Atoms.square.restrict (Set.subset_univ s) hs
+def restrictedAtom (s : Set ℝ) (f : ℝ → ℝ) (hf : ConvexOn ℝ s f) :
+    Atom s .convex (restrictedValue s f) := { sound := hf }
 
 attribute [local morew_dcp] restrictedAtom
 
-def restrictedCost (s : Set ℝ) :=
+abbrev costDomain (s : Set ℝ) := s
+
+section
+variable (f : ℝ → ℝ) (s : Set ℝ) (hf : ConvexOn ℝ s f)
+  (h : ∀ x : ℝ, 0 ≤ x → x ∈ s) (n : ℕ)
+
+def restrictedCost :=
+  problem (x y : ℝ)
+    minimize restrictedValue s f y
+    subject to
+      bound : Real.exp x ≤ y
+
+def costPreimage : CertifiedDomain (restrictedCost f s).feasible :=
+  CertifiedDomain.affinePreimage AffineMap.snd s hf.1
+    (fun p hp => h _ ((Real.exp_pos p.1).trans_le hp).le)
+
+include hf in
+reformulation certifiedRestrictedCost : (restrictedCost f s) := by
+  dcp (domain := (costPreimage f s hf h).inter .univ)
+
+def coordinateCost (u : Finset (Fin n)) :=
+  problem (x y : Fin n → ℝ)
+    minimize ∑ i ∈ u, restrictedValue s f (y i)
+    subject to
+      bound : ∀ i, Real.exp (x i) ≤ y i
+
+variable (u : Finset (Fin n))
+
+include hf in
+reformulation certifiedCoordinateCost : (coordinateCost f s n u) := by
+  dcp (domain := CertifiedDomain.all (fun i : u =>
+    CertifiedDomain.affinePreimage ((AffineMap.proj i.val).comp (secondVector n)) s hf.1
+      (fun p hp => h _ ((Real.exp_pos (p.1 i)).trans_le (hp i)).le)))
+
+variable (d : CertifiedDomain (fun x : ℝ => 0 ≤ x)) (hd : ConvexOn ℝ d.domain f)
+
+def scalarCost :=
   problem (x : ℝ)
-    minimize restrictedSquare s x
+    minimize restrictedValue d.domain f x
     subject to
       bound : 0 ≤ x
 
-section
-variable (d : CertifiedDomain (fun x : ℝ => 0 ≤ x)) (hs : Convex ℝ d.domain)
-
-include hs in
-reformulation certifiedRestrictedCost : (restrictedCost d.domain) := by
-  dcp (domain := d.inter .univ)
-
-abbrev costDomain (s : Set ℝ) := s
-
-reformulation manualRestrictedCost : (restrictedCost d.domain) := by
+include hd in
+reformulation manualRestrictedCost : (scalarCost f d) := by
   dcp (domain := CertifiedDomain.inter .univ d) using
-    ⟨costDomain d.domain, d.domain_convex, .atom (restrictedAtom _ d.domain_convex)⟩
+    ⟨costDomain d.domain, d.domain_convex, .atom (restrictedAtom _ f hd)⟩
 
 end
 

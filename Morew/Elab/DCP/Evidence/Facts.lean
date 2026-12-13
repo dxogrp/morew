@@ -214,38 +214,18 @@ partial def specialize (fact : ScopedFact) (memberships : Array Expr) (i : Nat :
     result := result ++ found
   return result
 
-/-- Exact matching includes quantified matrix predicates and nonzero premises. -/
-def Facts.direct? (index : Facts) (goal : Expr) : SearchM (Option Expr) := do
-  if let some proof := index.exact[goal]? then return some proof
-  let key := headKey goal
-  let candidates := index.templates[key]?.getD #[]
-  for template in candidates do
-    unless ← spend do break
-    let result ← controlAt MetaM fun run => withoutModifyingMCtx <| run do
-      let fact ← template.openFact
-      let type ← inferType fact.proof
-      -- Certified preimages and matrix aliases can contain projections
-      -- through a standard affine or linear map.
-      let mode := if isMatrixPredicate goal then TransparencyMode.default else .reducible
-      unless ← withTransparency mode (isDefEq type goal) do return none
-      -- The conclusion must determine every index. A support premise
-      -- discharges membership, but cannot select an unrelated coordinate.
-      for arg in fact.pending do
-        if (← instantiateMVars arg).isMVar && !(← isProp (← inferType arg)) then return none
-      return (← specialize fact index.memberships)[0]?
-    if result.isSome then return result
-  return none
-
 -- When a family uses the value of an index in a finset subtype, match that
 -- value to an observed coordinate and keep membership as a separate premise.
 -- Leave indices used at their original subtype unchanged.
 private def matchSupport (fact : ScopedFact) (indices args : Array Expr) : MetaM ScopedFact := do
   let mut pending := fact.pending
   for x in indices, y in args do
-    let .proj ``Subtype 0 i := x | continue
+    unless x.hasMVar do continue
+    let .proj ``Subtype 0 i ← Expr.reduceStructure x (reduceSubtypes := true) | continue
     unless i.isMVar && fact.pending.contains i && !(← i.mvarId!.isAssigned) do continue
-    if let .proj ``Subtype 0 _ := y then continue
     let subtype ← withReducible (whnf (← inferType i))
+    if let .proj ``Subtype 0 j ← Expr.reduceStructure y (reduceSubtypes := true) then
+      if ← withReducible (isDefEq subtype (← inferType j)) then continue
     unless subtype.isAppOfArity ``Subtype 2 do continue
     let type := subtype.getAppArgs[0]!
     unless ← withReducible (isDefEq type (← inferType y)) do continue
@@ -257,6 +237,34 @@ private def matchSupport (fact : ScopedFact) (indices args : Array Expr) : MetaM
     i.mvarId!.assign arg
     pending := pending.push h
   return { fact with pending }
+
+/-- Exact matching includes quantified matrix predicates and nonzero premises. -/
+def Facts.direct? (index : Facts) (goal : Expr) : SearchM (Option Expr) := do
+  if let some proof := index.exact[goal]? then return some proof
+  let key := headKey goal
+  let candidates := index.templates[key]?.getD #[]
+  for template in candidates do
+    unless ← spend do break
+    let result ← controlAt MetaM fun run => withoutModifyingMCtx <| run do
+      let fact ← template.openFact
+      let type ← inferType fact.proof
+      let fact ← if template.arity > 0 && (isMatrixPredicate goal || goal.getAppFn.isProj) &&
+          type.isApp && goal.isApp then do
+          let pattern ← Expr.reduceStructure type.appArg!
+          let target ← Expr.reduceStructure goal.appArg!
+          matchSupport fact (familyView pattern).2 (familyView target).2
+        else pure fact
+      -- Certified preimages and matrix aliases can contain projections
+      -- through a standard affine or linear map.
+      let mode := if isMatrixPredicate goal then TransparencyMode.default else .reducible
+      unless ← withTransparency mode (isDefEq type goal) do return none
+      -- The conclusion must determine every index. A support premise
+      -- discharges membership, but cannot select an unrelated coordinate.
+      for arg in fact.pending do
+        if (← instantiateMVars arg).isMVar && !(← isProp (← inferType arg)) then return none
+      return (← specialize fact index.memberships)[0]?
+    if result.isSome then return result
+  return none
 
 /-- Instantiate at existing typed operands only. Specialized facts cannot
 supply new indices, so a reindexing lemma cannot grow its own input. -/
