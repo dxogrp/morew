@@ -256,7 +256,7 @@ also accept empty vectors, with value zero on their stated domains.
 *
   * [`Fn.cvar β x`](api/Morew/Fn/Cvar.html#Morew.Fn.cvar)
   * $`\operatorname{CVaR}_{\beta}(x)`
-  * $`x\in\mathbf{R}^n`, $`n>0`, $`0\leq\beta<1`
+  * $`x\in\mathbf{R}^n`, $`0\leq\beta<1`
   * {functionSymbol convex}[]
   * {functionSymbol increasing}[]
 *
@@ -301,6 +301,7 @@ the symmetric, positive semidefinite, and positive definite $`n\times n`
 matrices, respectively. The order $`A\preceq B` means $`B-A\in\mathbf{S}_+^n`.
 The `dcp` command requires matrix arguments to be affine in the optimization
 variables. In `Fn.matFrac x P`, both `x` and `P` may vary affinely.
+The DCP rules for the extreme eigenvalues and the log-determinant require $`n>0`.
 
 :::table (tag := "functions-matrix") +header
 *
@@ -312,13 +313,13 @@ variables. In `Fn.matFrac x P`, both `x` and `P` may vary affinely.
 *
   * [`Fn.lambdaMax A`](api/Morew/Fn/Matrix.html#Morew.Fn.lambdaMax)
   * $`\lambda_{\max}(A)`
-  * $`A\in\mathbf{S}^n`, $`n>0`
+  * $`A\in\mathbf{S}^n`
   * {functionSymbol convex}[]
   * {functionSymbol increasing}[] under $`\preceq`
 *
   * [`Fn.lambdaMin A`](api/Morew/Fn/Matrix.html#Morew.Fn.lambdaMin)
   * $`\lambda_{\min}(A)`
-  * $`A\in\mathbf{S}^n`, $`n>0`
+  * $`A\in\mathbf{S}^n`
   * {functionSymbol concave}[]
   * {functionSymbol increasing}[] under $`\preceq`
 *
@@ -348,7 +349,7 @@ variables. In `Fn.matFrac x P`, both `x` and `P` may vary affinely.
 *
   * [`Fn.logDet P`](api/Morew/Fn/Matrix.html#Morew.Fn.logDet)
   * $`\log\det P`
-  * $`P\in\mathbf{S}_{++}^n`, $`n>0`
+  * $`P\in\mathbf{S}_{++}^n`
   * {functionSymbol concave}[]
   * {functionSymbol increasing}[] under $`\preceq`
 :::
