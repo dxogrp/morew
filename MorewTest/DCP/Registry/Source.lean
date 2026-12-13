@@ -8,8 +8,9 @@ public import Morew.Elab.DCP.Registry
 public import Morew.DCP.Rules
 public import Mathlib.Analysis.Convex.SpecificFunctions.Basic
 public import Mathlib.Analysis.Normed.Module.Convex
+public meta import MorewTest.ElabSupport
 
-/-! Imported and scoped atoms used by registry regressions. -/
+/-! Shared atoms and candidate checks for DCP discovery and matching. -/
 
 @[expose] public section
 
@@ -48,6 +49,22 @@ def normAtom {Y : Type} [SeminormedAddCommGroup Y] [NormedSpace ℝ Y] :
     Atom Set.univ .convex (fun x : Y => ‖x‖) where
   sound := convexOn_univ_norm
 
+def arityExp (x : ℝ) (tag : Nat) : if tag = 0 then ℝ else ℝ → ℝ :=
+  if h : tag = 0 then by simpa [h] using Real.exp x
+  else by simpa [h] using (fun _ : ℝ => Real.exp x)
+
+def shortArity :
+    Atom Set.univ .convex (fun x : ℝ => arityExp x 0) where
+  sound := by simpa [Curvature.Holds, arityExp] using convexOn_exp
+
+def longArityOne (a : ℝ) :
+    Atom Set.univ .convex (fun x : ℝ => arityExp x 1 a) where
+  sound := by simpa [Curvature.Holds, arityExp] using convexOn_exp
+
+def longArityTwo (a : ℝ) :
+    Atom Set.univ .convex (fun x : ℝ => arityExp x 2 a) where
+  sound := by simpa [Curvature.Holds, arityExp] using convexOn_exp
+
 namespace Scoped
 
 @[scoped morew_dcp]
@@ -59,5 +76,15 @@ end Scoped
 private def hidden (a : ℝ) : Atom Set.univ .convex (shiftedExp a) := shifted a
 
 end
+
+open Lean Lean.Elab.Term Morew.Elab.DCP
+
+/-- Check the ordered candidates for a typed application. -/
+meta def checkCandidates (source : TSyntax `term) (expected : Array Name) :
+    TermElabM (Array Registry.Entry) := do
+  let candidates ← Registry.candidateEntries (← elaborateUnchecked source)
+  unless candidates.map (·.declaration) == expected do
+    throwError "unexpected shape-indexed atom candidates {candidates.map (·.declaration)}"
+  return candidates
 
 end MorewTest.DCP.Registry.Source

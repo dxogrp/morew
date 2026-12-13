@@ -82,6 +82,7 @@ public import MorewTest.DCP.Form
 public import MorewTest.DCP.Form.Domains
 public import MorewTest.DCP.Form.Manual
 public import MorewTest.DCP.Form.Support
+public import MorewTest.DCP.Match
 public import MorewTest.DCP.MatrixAtoms
 public import MorewTest.DCP.Registry
 public import MorewTest.DCP.Registry.Source
