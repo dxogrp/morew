@@ -217,6 +217,12 @@ private def normalizeCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT M
       if expanded != term then return .visit expanded
     return .continue
   let post (term : Expr) : m TransformStep := do
+    -- A supported family can use both i and i.val. Restore the original
+    -- subtype index after specializing the latter with its membership.
+    if operands && term.isAppOfArity ``Subtype.mk 4 then
+      if let .proj ``Subtype 0 i := term.appFn!.appArg! then
+        if ← liftM (m := MetaM) (withReducible (withoutModifyingState (isDefEq term i))) then
+          return .visit i
     if let .proj ``Prod i base := term then
       if operands && (arithmeticApplication? base).isSome then
         unless ← charge do return .done term
