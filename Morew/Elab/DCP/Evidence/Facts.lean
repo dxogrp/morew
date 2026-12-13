@@ -238,10 +238,40 @@ def collectFacts (supplied : Array Expr) : SearchM Facts := do
     if ← Morew.Elab.Evidence.complete proof then index ← index.add proof
   return index
 
-/-- Open a template without sharing assignments between specializations. -/
+/-- Open a template without sharing assignments. A finset subtype carries a
+coordinate and its membership together. Expose both before matching the whole
+predicate, including occurrences nested inside matrix or scalar operations. -/
 def ScopedTemplate.openFact (template : ScopedTemplate) : MetaM ScopedFact := do
-  let (pending, _, _) ← lambdaMetaTelescope template.proof (some template.arity)
-  return { proof := template.proof.beta pending, pending }
+  let (args, _, _) ← lambdaMetaTelescope template.proof (some template.arity)
+  let proof := template.proof.beta args
+  let mut pending := #[]
+  for arg in args do
+    let type ← withReducible (whnf (← inferType arg))
+    if type.isAppOfArity ``Subtype 2 then
+      -- An index used at its original subtype should match as a whole.
+      let projected := (← inferType proof).find? fun e =>
+        e == mkProj ``Subtype 0 arg || (e.isAppOfArity ``Subtype.val 3 && e.appArg! == arg)
+      if projected.isNone then
+        pending := pending.push arg
+        continue
+      let base := type.getAppArgs[0]!
+      let predicate := type.appArg!
+      let x ← mkFreshExprMVar base
+      let premise ← withReducible <| whnfHeadPred (mkApp predicate x) fun e => pure (!support e)
+      if support premise then
+        let h ← mkFreshExprMVar premise
+        arg.mvarId!.assign (← mkAppOptM ``Subtype.mk #[some base, some predicate, some x, some h])
+        pending := (pending.push x).push h
+        continue
+    pending := pending.push arg
+  return { proof := ← instantiateMVars proof, pending }
+
+-- A coordinate i : s already carries the proof of i.val ∈ s.
+private def supportProof? (premise : Expr) : MetaM (Option Expr) := do
+  if let .proj ``Subtype 0 i ← Expr.reduceStructure premise.appArg! (reduceSubtypes := true) then
+    let proof := mkProj ``Subtype 1 i
+    if ← withReducible (isDefEq (← inferType proof) premise) then return some proof
+  proveFinsetMembership? premise
 
 /-- Match only a complete support proposition. An unassigned coordinate without
 a corresponding membership is never guessed from the local context. -/
@@ -257,7 +287,7 @@ partial def specialize (fact : ScopedFact) (memberships : Array Expr) (i : Nat :
   let premise ← withReducible <| whnfHeadPred premise fun t => pure (!support t)
   unless support premise do return #[]
   if !premise.hasMVar then
-    if let some proof ← proveFinsetMembership? premise then
+    if let some proof ← supportProof? premise then
       arg.mvarId!.assign proof
       return ← specialize fact memberships (i + 1)
   let mut result := #[]
@@ -270,37 +300,6 @@ partial def specialize (fact : ScopedFact) (memberships : Array Expr) (i : Nat :
     result := result ++ found
   return result
 
--- When a family uses the value of an index in a finset subtype, match that
--- value to an observed coordinate and keep membership as a separate premise.
--- Leave indices used at their original subtype unchanged.
-private def matchSupport (fact : ScopedFact) (indices args : Array Expr) : MetaM ScopedFact := do
-  let mut pending := fact.pending
-  for x in indices, y in args do
-    unless x.hasMVar do continue
-    let .proj ``Subtype 0 i ← Expr.reduceStructure x (reduceSubtypes := true) | continue
-    unless i.isMVar && fact.pending.contains i && !(← i.mvarId!.isAssigned) do continue
-    let subtype ← withReducible (whnf (← inferType i))
-    if let .proj ``Subtype 0 j ← Expr.reduceStructure y (reduceSubtypes := true) then
-      if ← withReducible (isDefEq subtype (← inferType j)) then continue
-    unless subtype.isAppOfArity ``Subtype 2 do continue
-    let type := subtype.getAppArgs[0]!
-    unless ← withReducible (isDefEq type (← inferType y)) do continue
-    let predicate := subtype.appArg!
-    let premise ← withReducible <| whnfHeadPred (mkApp predicate y) fun e => pure (!support e)
-    unless support premise do continue
-    let h ← mkFreshExprMVar premise
-    let arg ← mkAppOptM ``Subtype.mk #[some type, some predicate, some y, some h]
-    i.mvarId!.assign arg
-    pending := pending.push h
-  return { fact with pending }
-
-/-- Align subtype coordinates with an observed operand. The caller must
-still check the full predicate and discharge all support premises. -/
-def ScopedFact.matchOperand (fact : ScopedFact) (pattern target : Expr) : MetaM ScopedFact := do
-  let pattern ← Expr.reduceStructure pattern
-  let target ← Expr.reduceStructure target
-  matchSupport fact (familyView pattern).2 (familyView target).2
-
 /-- Exact matching includes quantified matrix predicates and nonzero premises. -/
 def Facts.direct? (index : Facts) (goal : Expr) : SearchM (Option Expr) := do
   if let some proof := index.exact[goal]? then return some proof
@@ -311,10 +310,6 @@ def Facts.direct? (index : Facts) (goal : Expr) : SearchM (Option Expr) := do
     let result ← controlAt MetaM fun run => withoutModifyingMCtx <| run do
       let fact ← template.openFact
       let type ← inferType fact.proof
-      let fact ← if template.arity > 0 && (isMatrixPredicate goal || goal.getAppFn.isProj) &&
-          type.isApp && goal.isApp then do
-          fact.matchOperand type.appArg! goal.appArg!
-        else pure fact
       -- Certified preimages and matrix aliases can contain projections
       -- through a standard affine or linear map.
       let mode := if isMatrixPredicate goal then TransparencyMode.default else .reducible
@@ -355,7 +350,6 @@ def Facts.atOperands (index : Facts) (goal : Expr) : SearchM (Array Expr) := do
             indices.size == args.size) do continue
         unless ← spend do return result
         let matches' ← controlAt MetaM fun run => withoutModifyingMCtx <| run do
-          let fact ← matchSupport fact indices args
           if sameHead then
             unless ← withReducible (isDefEq pattern target) do return #[]
           else

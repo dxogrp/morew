@@ -29,7 +29,6 @@ def matrixPremises (goal : Expr) (template : ScopedTemplate) (memberships : Arra
   let matrix := goal.appArg!
   let matchAt (pattern : Expr) : SearchM (Array Expr) :=
     controlAt MetaM fun run => withoutModifyingMCtx <| run do
-      let fact ← fact.matchOperand pattern matrix
       unless ← isDefEq pattern matrix do return #[]
       specialize fact memberships
   if goal.isAppOf ``Matrix.IsSymm then
