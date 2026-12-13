@@ -95,8 +95,6 @@ theorem negativeDivLeft (a b : ℝ) (ha : a < 0) (hb : 0 < b) : a / b < 0 :=
   div_neg_of_neg_of_pos ha hb
 theorem negativeDivRight (a b : ℝ) (ha : 0 < a) (hb : b < 0) : a / b < 0 :=
   div_neg_of_pos_of_neg ha hb
-theorem weakenPositive (a : ℝ) (h : 0 < a) : 0 ≤ a := h.le
-theorem weakenNegative (a : ℝ) (h : a < 0) : a ≤ 0 := h.le
 theorem nonzeroPositive (a : ℝ) (h : 0 < a) : a ≠ 0 := ne_of_gt h
 theorem nonzeroNegative (a : ℝ) (h : a < 0) : a ≠ 0 := ne_of_lt h
 theorem nonzeroSymmetric (a : ℝ) (h : a ≠ 0) : (0 : ℝ) ≠ a := h.symm

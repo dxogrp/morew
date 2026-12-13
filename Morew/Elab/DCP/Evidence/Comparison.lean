@@ -8,7 +8,7 @@ meta import Mathlib.Tactic.NormNum
 public meta import Morew.Elab.DCP.Evidence.Normalization
 public meta import Morew.Elab.RealOrder
 
-/-! Recognition and normalization of real comparisons for DCP evidence search. -/
+/-! Recognize and normalize real comparisons and collect terms for DCP evidence search. -/
 
 public meta section
 
@@ -182,5 +182,62 @@ def normalizeArithmeticComparisons (goal : Expr) (facts : Array Expr) :
     if result.expr == type then return fact
     mkAppOptM ``id #[some result.expr, some fact]
   return (goal, facts)
+
+/-- Read the two operands of a recognized comparison. -/
+def comparisonEndpoints (comparison : Expr) : Array Expr :=
+  let args := comparison.getAppArgs
+  #[args[args.size - 2]!, args[args.size - 1]!]
+
+-- A named constant or a fixed application can connect two comparisons.
+-- Numerals and casts of numerals must not connect unrelated bounds.
+private partial def hasClosedAnchor (term : Expr) : Bool :=
+  if isNumeralCast term then
+    hasClosedAnchor term.appArg!
+  else if let some (_, operands) := arithmeticApplication? term then
+    operands.any hasClosedAnchor
+  else
+    term.isConst || term.isProj || (term.isApp && !term.isAppOfArity ``OfNat.ofNat 3)
+
+/-- A comparison can supply a typed match through a local value or a
+named closed term, including an application at a fixed index. -/
+def hasComparisonAnchor (term : Expr) : Bool :=
+  term.hasFVar || term.hasMVar || hasClosedAnchor term
+
+/-- Extract terms that link comparisons. Keep nonlinear products, variable
+denominators and applications intact, including those at fixed indices. -/
+def connectedTerms (comparison : Expr) : MetaM (Array Expr) := do
+  let varies := fun (term : Expr) => term.hasFVar || term.hasMVar
+  let mut pending := (comparisonEndpoints comparison).toList
+  let mut visited : ExprSet := {}
+  let mut terms := #[]
+  while let value :: rest := pending do
+    pending := rest
+    if visited.contains value then continue
+    visited := visited.insert value
+    Core.checkSystem "DCP comparison terms"
+    if let some (head, operands) := arithmeticApplication? value then
+      let keepTerm := match head with
+        | ``HMul.hMul | ``HSMul.hSMul => operands.all varies
+        | ``HDiv.hDiv => varies operands[1]!
+        | _ => false
+      unless keepTerm do
+        pending := operands.toList ++ pending
+        continue
+    let term ← Expr.reduceStructure value (preserveLets := true)
+    if varies value || hasClosedAnchor term then
+      terms := terms.push term
+  return terms
+
+/-- Collect typed endpoints and terms for matching scoped comparison templates. -/
+def comparisonTargets (comparisons : Array Expr) : MetaM (Array Expr) := do
+  let mut seen : ExprSet := {}
+  let mut targets := #[]
+  for comparison in comparisons do
+    let endpoints := (comparisonEndpoints comparison).filter hasComparisonAnchor
+    for term in endpoints ++ (← connectedTerms comparison) do
+      unless seen.contains term do
+        seen := seen.insert term
+        targets := targets.push term
+  return targets
 
 end Morew.Elab.DCP.Evidence.Comparison

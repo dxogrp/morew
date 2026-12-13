@@ -9,7 +9,7 @@ import MorewTest.ElabSupport
 
 /-! Strictness, normalization and proof witnesses for real DCP comparisons. -/
 
-namespace MorewTest.DCP.Bounds
+namespace MorewTest.DCP.Evidence
 
 open Lean Lean.Meta Lean.Elab.Term Morew.Elab.DCP.Evidence
 
@@ -63,4 +63,4 @@ run_elab do
 run_elab do
   check (← `(fun (x : ℝ) (_ : 0 ≤ (1 + x) ^ 512) => 1 ≤ (1 + x) ^ 512 + 1))
 
-end MorewTest.DCP.Bounds
+end MorewTest.DCP.Evidence
