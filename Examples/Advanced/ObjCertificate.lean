@@ -192,5 +192,28 @@ example : GlobalEquiv absoluteValueProblem dcpModel := dcpModel.equiv
 example : dcpModel.dcpForm.data.toProblem = dcpModel := dcpModel.dcpForm.represents
 example : IsDCP dcpModel := dcpModel.isDCP
 
+/-!
+## A certified evaluation domain
+
+Maximize `log y` subject to `exp x ≤ y ≤ 2`. The logarithm is concave on
+`y > 0`. Every feasible point lies in this half-space since `0 < exp x ≤ y`.
+-/
+
+def logAboveExp :=
+  problem (x y : ℝ)
+    maximize Real.log y
+    subject to
+      lower : Real.exp x ≤ y
+      upper : y ≤ 2
+
+def positiveY : DCP.CertifiedDomain logAboveExp.feasible :=
+  DCP.CertifiedDomain.positive AffineMap.snd (fun p h => (Real.exp_pos p.1).trans_le h.1)
+
+reformulation certifiedLog : logAboveExp := by
+  dcp (domain := positiveY)
+
+example : ConcaveOn ℝ {p | certifiedLog.feasible p} (fun p => Real.log p.2) :=
+  certifiedLog.dcpForm.obj_concaveOn_feasible rfl
+
 end
 end Examples.Advanced.ObjCertificate

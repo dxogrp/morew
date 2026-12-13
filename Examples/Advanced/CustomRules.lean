@@ -6,15 +6,15 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public import Morew.Reformulation.Conic
+public import Morew.Reformulation.DCP
 public import Morew.Reformulation.NLP
 
 /-!
-# Registering custom rewrite rules
+# Registering custom rules
 
 `@[morew_conic]` and `@[morew_nlp]` register representations for automatic
 selection. A representation is a `def` and may carry both attributes.
-The examples cover absolute deviation, an absolute-value graph, and a
-logarithm on positive inputs.
+`@[morew_dcp]` registers an atom for convexity verification.
 -/
 
 @[expose] public section
@@ -131,6 +131,35 @@ reformulation logarithmicNLP : logarithmicBound := by
 
 example : GlobalEquiv logarithmicBound logarithmicNLP := logarithmicNLP.equiv
 example : IsSmoothNLP logarithmicNLP := logarithmicNLP.isSmoothNLP
+
+/-!
+## A custom DCP atom
+
+To certify the convexity of `exp (x²)`, register the exponential as a convex,
+nondecreasing function on `ℝ` with positive values.
+-/
+
+def exponential (x : ℝ) : ℝ := Real.exp x
+
+@[morew_dcp]
+def exponentialAtom : DCP.Atom Set.univ .convex exponential where
+  sound := convexOn_exp
+  monotonicity := .increasing (Real.exp_monotone.monotoneOn Set.univ)
+  ranges := [{ target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }]
+
+/-!
+`dcp` proves that `x²` is convex and lies in the atom's domain, then applies
+the composition rule. `DCP.Derivation.sound` gives the convexity theorem.
+-/
+
+def expSquare :=
+  problem (x : ℝ)
+    minimize exponential (x ^ 2)
+
+reformulation certifiedExpSquare : expSquare := by dcp
+
+example : ConvexOn ℝ Set.univ (fun x : ℝ => exponential (x ^ 2)) :=
+  DCP.Derivation.sound certifiedExpSquare.dcpForm.data.objective_dcp
 
 end
 end Examples.Advanced.CustomRules
