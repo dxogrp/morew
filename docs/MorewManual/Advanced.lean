@@ -151,21 +151,39 @@ The [affine API](api/Morew/Affine.html) and
 tag := "dcp-certificates"
 %%%
 
-`dcp` checks the objective and all constraints on a common convex
-domain containing every feasible point. It uses parameter assumptions and
-existing constraints such as affine bounds and positive definiteness of an
-affine matrix. It adds no constraints.
+Supply a DCP certificate when automatic verification cannot establish a domain
+condition, the required curvature of the objective, or convexity of a constraint
+set. Let `p` be the current problem, `f` its objective, and `P` the predicate
+of the constraint named `label`.
 
-If a domain condition remains unproved, supply a `DCP.CertifiedDomain p.feasible`
-with `dcp (domain := cert)`. The checker intersects this domain with the inferred
-one. In the {ref "Morew--Examples--Advanced--Objective-certificates--A-certified-evaluation-domain"}[logarithm example],
-the checker cannot infer $`y>0` from the nonlinear constraint $`e^x\leq y`.
-The certificate proves it using $`0<e^x\leq y`.
+:::table +header
+*
+  * Clause and direction
+  * Certificate type
+*
+  * `(domain := cert)`
+  * `DCP.CertifiedDomain p.feasible`
+*
+  * `using cert`, minimization
+  * `DCP.CertifiedMin f`
+*
+  * `using cert`, maximization
+  * `DCP.CertifiedMax f`
+*
+  * `at label using cert`
+  * `DCP.CertifiedConstraint P`
+:::
 
-Use `DCP.CertifiedMin` or `DCP.CertifiedMax` for the objective and
-`DCP.CertifiedConstraint` for a named constraint. Each certificate supplies
-a convex domain and a `DCP.Derivation` or `DCP.ConstraintDerivation`.
-Its domain must contain the common evaluation domain.
+Each certificate specifies a `domain` and a proof `domain_convex` of its convexity.
+
+For a domain certificate, supply `feasible_mem_domain`, a proof that every
+feasible point belongs to the domain. The checker intersects this domain with
+the inferred domain to obtain the common evaluation domain. It adds no
+constraints. See the {ref "Morew--Examples--Advanced--Objective-certificates--A-certified-evaluation-domain"}[logarithm example].
+
+For objective and constraint certificates, supply `derivation`, a
+`DCP.Derivation` or `DCP.ConstraintDerivation`, respectively. The domain of
+each certificate must contain the common evaluation domain.
 
 # Options
 %%%
