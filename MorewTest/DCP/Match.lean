@@ -51,6 +51,7 @@ run_elab do
       (![x, 0] : Fin 2 → ℝ) 0 * Real.log ((![x, 0] : Fin 2 → ℝ) 0 / 1)),
       ← `(fun x : ℝ => (![x, 0] : Fin 2 → ℝ) 0 * Real.log (x / 1)),
       ← `(fun x : ℝ => x * Real.log ((![x, 0] : Fin 2 → ℝ) 0 / 1)),
+      ← `(fun x : ℝ => (x + 0) * Real.log ((x + ∑ _i : Fin 0, x) / 1)),
       ← `(fun x : ℝ => (![x, 0] : Fin 2 → ℝ) 0 *
         Real.log ((![x, 0] : Fin 2 → ℝ) 0 / 1) - (![x, 0] : Fin 2 → ℝ) 0 + 1),
       ← `(fun x : ℝ => (![x, 0] : Fin 2 → ℝ) 0 * Real.log (x / 1) - x + 1),

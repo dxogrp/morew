@@ -210,7 +210,8 @@ private def Capture.sourceVector? (input : Capture) (inputType : Expr)
       else
         unless ← isDefEq (← inferType vector) inputType do return none
         source? := some vector
-      unless ← isDefEq (eq.expected.replaceFVar input.placeholder vector) eq.actual do return none
+      let expected := eq.expected.replaceFVar input.placeholder vector
+      unless ← Normalize.isDefEqSource expected eq.actual do return none
     return source?
 
 /-- A literal coordinate pattern must determine each coordinate of the input. -/
@@ -264,7 +265,8 @@ private def Capture.finish (input : Capture) (ctx : Context) (inputType : Expr) 
       throwError "the reconstructed atom input has the wrong type"
     input.argument.mvarId!.assign argument
   for eq in equations do
-    unless ← isDefEq (input.resolve eq.expected) eq.actual do
+    let expected ← instantiateMVars (input.resolve eq.expected)
+    unless ← Normalize.isDefEqSource expected eq.actual do
       throwError "atom input does not match {eq.actual}"
 
 private def solveParameter (point argument : Expr) (ctx : Context) : MetaM Unit := do
@@ -320,7 +322,7 @@ private def instantiate (original point body : Expr) (ctx : Context) : MetaM App
   withLocalDeclD `input inputType fun placeholder => do
     let input : Capture := { placeholder, argument, equations := ← IO.mkRef #[] }
     matchValue point input (mkApp function placeholder) body
-    Normalize.withSymbolicAggregates (input.finish ctx inputType)
+    input.finish ctx inputType
   for parameter in parameters do solveParameter point parameter ctx
   let atom ← instantiateMVars atom
   let argument ← instantiateMVars argument
