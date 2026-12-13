@@ -4,6 +4,7 @@ SPDX-License-Identifier: Apache-2.0
 -/
 module
 
+public meta import Morew.DCP.Curvature
 public meta import Morew.Elab.DCP.Evidence.Normalization
 
 /-! Typed structural normalization for DCP expressions and atom patterns. -/
@@ -13,6 +14,15 @@ public meta section
 namespace Morew.Elab.DCP.Normalize
 
 open Lean Lean.Meta
+open Morew.DCP (Curvature)
+
+/-- Decode a curvature constructor after the caller has reduced the expression. -/
+def curvature? (value : Expr) : Option Curvature := do
+  if value.isConstOf ``Curvature.constant then return .constant
+  if value.isConstOf ``Curvature.affine then return .affine
+  if value.isConstOf ``Curvature.convex then return .convex
+  if value.isConstOf ``Curvature.concave then return .concave
+  none
 
 -- Expose reducible abbreviations, retaining mathematical definitions and
 -- their operation instances for matching and certificate validation.

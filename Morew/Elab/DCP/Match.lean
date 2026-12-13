@@ -287,14 +287,6 @@ private def missingPremise? (point : Expr) (parameters : Array Expr) : MetaM (Op
       return none
   return missing?
 
-private def readCurvature (expression : Expr) : MetaM Morew.DCP.Curvature := do
-  let expression ← whnf expression
-  if expression.isConstOf ``Morew.DCP.Curvature.constant then return .constant
-  if expression.isConstOf ``Morew.DCP.Curvature.affine then return .affine
-  if expression.isConstOf ``Morew.DCP.Curvature.convex then return .convex
-  if expression.isConstOf ``Morew.DCP.Curvature.concave then return .concave
-  throwError "the atom curvature is unresolved"
-
 private def checkSource (body : Expr) : MetaM Unit := do
   if (← Expr.hasUnresolvedStrict body) || (← Morew.Elab.Evidence.hasPlaceholders body) then
     throwError "the source expression contains unresolved terms or proof placeholders"
@@ -327,7 +319,9 @@ private def instantiate (original point body : Expr) (ctx : Context) : MetaM App
     throwError "the atom does not describe the complete source expression"
   checkWithKernel atom
   checkWithKernel argument
-  return { atom, argument, inputType, domain, function, curvature := ← readCurvature curvature }
+  let some curvature := Normalize.curvature? (← whnf curvature)
+    | throwError "the atom curvature is unresolved"
+  return { atom, argument, inputType, domain, function, curvature }
 
 private def checked (prepare : MetaM Expr) (point body : Expr) (ctx : Context) :
     MetaM (Except Expr.Error Application) :=

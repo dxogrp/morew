@@ -55,14 +55,6 @@ def atom (type : Expr) : MetaM (Expr × Expr × Expr × Expr) := do
   let arguments := type.getAppArgs
   return (arguments[0]!, arguments[3]!, arguments[4]!, arguments[5]!)
 
-private def knownCurvature? (curvature : Expr) : MetaM (Option Curvature) := do
-  let curvature ← Normalize.structural curvature
-  if curvature.isConstOf ``Curvature.constant then return some .constant
-  if curvature.isConstOf ``Curvature.affine then return some .affine
-  if curvature.isConstOf ``Curvature.convex then return some .convex
-  if curvature.isConstOf ``Curvature.concave then return some .concave
-  return none
-
 private def natLiteral? (expression : Expr) : Option Nat := do
   let expression := expression.consumeMData
   if let some n := getRawNatValue? expression then return n
@@ -140,7 +132,7 @@ private def entry (declaration : Name) : MetaM Entry := do
         if let some n := natLiteral? argument then
           natLiterals := natLiterals.push (i, n)
       let operandHeads ← operandHeads body
-      let curvature? ← knownCurvature? curvature
+      let curvature? := Normalize.curvature? (← Normalize.structural curvature)
       return {
         declaration, head, curvature?, natLiterals, operandHeads
         arity? := some arguments.size, exponentType? := powerExponentType? body }

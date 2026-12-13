@@ -18,15 +18,6 @@ open Morew.DCP (Curvature)
 
 namespace Check
 
-/-- Read a concrete curvature from its checked expression. -/
-meta def readCurvature (value : Expr) : MetaM (Option Curvature) := do
-  let value ← whnf value
-  if value.isConstOf ``Curvature.constant then return some .constant
-  if value.isConstOf ``Curvature.affine then return some .affine
-  if value.isConstOf ``Curvature.convex then return some .convex
-  if value.isConstOf ``Curvature.concave then return some .concave
-  return none
-
 /-- Construct an available weakening between two curvatures. -/
 meta def weakening? (source target : Curvature) : MetaM (Option Expr) := do
   if source == target then return some (← mkAppM ``Morew.DCP.Curvature.WeakensTo.refl
@@ -54,7 +45,7 @@ private meta def validate (ctx : Context) (point body certificate : Expr)
     let expected ← Expr.reduceStructure (mkApp source point)
     unless (← Expr.operationPrefixMismatch? body expected count).isNone do
       reject body "unsupported operation instance"
-  let some actual ← readCurvature args[args.size - 2]!
+  let some actual := Normalize.curvature? (← whnf args[args.size - 2]!)
     | reject body "unresolved curvature"
   let some weakening ← weakening? actual required
     | reject body m!"the rule does not establish the requested curvature"

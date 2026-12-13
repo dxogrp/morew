@@ -308,7 +308,7 @@ where
       let function ← mkLambdaFVars #[point] (mkApp argument i)
       mkAppM ``Morew.DCP.Derivation #[ctx.domain.domain, curvature, function]
     indexedFamily ctx argument index motiveAt fun ctx i => do
-      let some curvature ← readCurvature (← required i)
+      let some curvature := Normalize.curvature? (← whnf (← required i))
         | reject argument "unresolved coordinate direction"
       let child ← analyze ctx point (mkApp argument i) curvature
       return (child.derivation, child.ranges)
