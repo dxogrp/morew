@@ -24,12 +24,20 @@ namespace Examples.Advanced.CustomRules
 open Morew
 noncomputable section
 
+/-!
+## An absolute deviation epigraph
+
+For a fixed center `c`, minimize `t` subject to `|x - c| ≤ t`. This bound is
+equivalent to the two affine inequalities `x - c ≤ t` and `-(x - c) ≤ t`.
+No auxiliary variable is needed, so `Auxiliary` is `Unit`.
+-/
+
 def absoluteDeviation (center x : ℝ) : ℝ := |x - center|
 
 @[morew_conic, morew_nlp]
 def absoluteDeviationEpigraph (center : ℝ) :
     EpigraphRepr (absoluteDeviation center) where
-  Auxiliary := Unit -- No auxiliary optimization variable.
+  Auxiliary := Unit
   target x t _ := x - center ≤ t ∧ -(x - center) ≤ t
   source_iff_exists x t := Rewrite.absEpigraph.source_iff_exists (x - center) t
 
@@ -43,16 +51,16 @@ section
 
 variable (center : ℝ)
 
--- `conic at` selects the registered rule and infers `center`.
+/-! `conic at deviation` selects the registered rule and infers `center`. -/
 reformulation conicRows : (fitting center) := by
   conic at deviation
 
-/-! The bound is replaced by `x - center ≤ t` and `-(x - center) ≤ t`. -/
 #printp conicRows
+
 example : GlobalEquiv (fitting center) (conicRows center) :=
   conicRows.equiv center
 
--- `nlp` applies the registered rule and certifies smoothness.
+/-! `nlp` applies the same rule and certifies smoothness. -/
 reformulation smooth : (fitting center) := by
   nlp
 
@@ -62,7 +70,7 @@ example : (smooth.nlpForm center).data.toProblem = smooth center :=
   (smooth.nlpForm center).represents
 example : IsSmoothNLP (smooth center) := smooth.isSmoothNLP center
 
--- `using` selects a rule explicitly and infers its parameters.
+/-! The `using` clause selects the rule explicitly. Morew infers `center`. -/
 reformulation selected : (fitting center) := by
   conic at deviation using absoluteDeviationEpigraph
   conic
@@ -75,8 +83,13 @@ example : IsConic (selected center) := selected.isConic center
 
 end
 
--- The equation `y = |x|` is equivalent to `0 ≤ y` and `y² = x²`.
--- Register this graph formula for smooth NLP reformulations.
+/-!
+## An absolute value graph
+
+The equation `y = |x|` is equivalent to the smooth polynomial constraints
+`0 ≤ y` and `y² = x²`. Register this representation for `nlp`.
+-/
+
 @[morew_nlp]
 def absoluteGraph : GraphRepr (fun x : ℝ => |x|) where
   Auxiliary := Unit
@@ -94,8 +107,7 @@ def signedGraph :=
     minimize y
     subject to graph : y = -|x ^ 2 - 1|
 
--- Negation changes the graph equation to `-y = |x² - 1|`. The registered
--- formula expresses this equation using smooth polynomial constraints.
+/-! For `y = -|x² - 1|`, `nlp` applies the rule to `-y = |x² - 1|`. -/
 reformulation signedGraphNLP : signedGraph := by nlp
 
 #printp signedGraphNLP
@@ -103,7 +115,14 @@ reformulation signedGraphNLP : signedGraph := by nlp
 example : GlobalEquiv signedGraph signedGraphNLP := signedGraphNLP.equiv
 example : IsSmoothNLP signedGraphNLP := signedGraphNLP.isSmoothNLP
 
--- A subtype states the representation's domain, proved from existing constraints.
+/-!
+## A logarithmic epigraph
+
+For `x > 0`, the inequality `log x ≤ t` holds if and only if there is a real
+`u` with `x = exp u` and `u ≤ t`. The subtype `{x : ℝ // 0 < x}` specifies
+the domain of the representation.
+-/
+
 def positiveLogEpigraph :
     EpigraphRepr (fun x : {x : ℝ // 0 < x} => Real.log x.1) where
   Auxiliary := ℝ
@@ -122,7 +141,11 @@ def logarithmicBound :=
       positive : 1 ≤ x
       bound : Real.log x ≤ t
 
--- `positive` supplies `0 < x`; the rewrite adds `x = exp u` and `u ≤ t`.
+/-!
+The constraint `positive` implies `0 < x`, so `nlp` can apply the rule to
+`bound` and introduce the auxiliary variable `u`.
+-/
+
 reformulation logarithmicNLP : logarithmicBound := by
   nlp at bound using positiveLogEpigraph
   nlp
