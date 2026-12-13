@@ -57,6 +57,16 @@ run_elab do
     (Finset.univ.sup' Finset.univ_nonempty (fun i => Real.exp (x i))) ^ 2)
   check maximum (← univDomain maximum) .convex
 
+-- Matching a two-coordinate atom and constructing its coordinate proofs
+-- must preserve the symbolic finite expressions in each operand.
+open Qq in
+run_elab do
+  let peak := q(fun x : Fin 500 → ℝ => max (∑ i, x i) 0)
+  check peak (← univDomain peak) .convex
+  let nonlinear := q(fun x : Fin 500 → ℝ =>
+    max (id (∑ i, Real.exp (x i))) (Finset.univ.sup' Finset.univ_nonempty x))
+  check nonlinear (← univDomain nonlinear) .convex
+
 -- Each call checks its own domain. A strict bound cannot leak to a weaker domain.
 run_elab do
   let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => Real.log x))

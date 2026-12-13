@@ -79,7 +79,7 @@ meta def affine (ctx : Context) (source : Expr) : MetaM (Except Expr.Error Expr)
       finiteInstances := Expr.sourceFiniteInstancesSyntax
       memoize := true
       diagnoseOperands := false }
-    let result ← liftM (m := MetaM) <|
+    let result ← liftM (m := MetaM) <| Normalize.withSymbolicAggregates <|
       Affine.reifyAffineWith source policy { nonzeroEvidence? := some (proveEvidence? ctx) }
     match result with
     | .error error => throwThe Expr.Error error

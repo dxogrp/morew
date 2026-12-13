@@ -45,6 +45,13 @@ private def finiteInstance? (index : Expr) : MetaM (Option Expr) := do
   let some finite ← synthInstance? (← mkAppM ``Finite #[index]) | return none
   return some (← mkAppOptM ``Fintype.ofFinite #[some index, some finite])
 
+-- Comparing a nonempty universe with ∅ can enumerate the entire index type.
+private def emptySupport (point index set : Expr) : MetaM Bool := do
+  let set ← Normalize.reduce point set false
+  if set.isAppOf ``Finset.univ && (← synthInstance? (← mkAppM ``Nonempty #[index])).isSome then
+    return false
+  isDefEq set (← mkAppOptM ``Finset.empty #[some index])
+
 -- Preserve the actual finite carrier and membership instance before any unfolding.
 private partial def support? (session : AnalysisContext) (point index body : Expr) :
     MetaM (Option (Expr × Expr)) := do
@@ -260,7 +267,7 @@ private partial def certify (session : AnalysisContext) (prepared : PreparedDoma
         let .forallE name membership child info := supported | unreachable!
         let terms ← withLocalDecl name info membership fun hi => do
           let child := child.instantiate1 hi
-          if ← isDefEq set (← mkAppOptM ``Finset.empty #[some index]) then
+          if ← emptySupport point index set then
             let contradiction ← mkAppM ``Finset.notMem_empty #[i, hi]
             let target ← mkAppM ``Morew.DCP.ConstraintDerivation
               #[domain.domain, ← mkLambdaFVars #[point] child]

@@ -154,7 +154,9 @@ def exposeCoordinate (term : Expr) : MetaM Expr := do
         let value : Q(ℝ) := if ← isDefEq args[3]! args[4]! then q(1) else q(0)
         if ← isDefEq term value then return value
         return term
-  let context ← Simp.mkContext (config := { zeta := false })
+  -- Restrict projection simplification to the selected coordinate rules.
+  -- Reducing a class projection can hide a nonstandard operation instance.
+  let context ← Simp.mkContext (config := { zeta := false, proj := false })
     (simpTheorems := #[← coordinateTheorems])
   let (scalar, _) ← dsimp term context
   if scalar != term && (← withoutModifyingState <| isDefEq term scalar) then return scalar

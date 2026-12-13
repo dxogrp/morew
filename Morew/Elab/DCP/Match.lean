@@ -112,7 +112,8 @@ private partial def matchValue (point : Expr) (input : Capture)
     (expected actual : Expr) (indices : Array Expr := #[]) : MetaM Unit := do
   let expected ← Normalize.structural expected
   if expected == input.placeholder then
-    unless ← isDefEq input.argument actual do
+    let argument ← instantiateMVars input.argument
+    unless ← Normalize.isDefEqSource argument actual do
       throwError "atom input does not match {actual}"
     return
   if expected.isMVar then
@@ -319,7 +320,7 @@ private def instantiate (original point body : Expr) (ctx : Context) : MetaM App
   withLocalDeclD `input inputType fun placeholder => do
     let input : Capture := { placeholder, argument, equations := ← IO.mkRef #[] }
     matchValue point input (mkApp function placeholder) body
-    input.finish ctx inputType
+    Normalize.withSymbolicAggregates (input.finish ctx inputType)
   for parameter in parameters do solveParameter point parameter ctx
   let atom ← instantiateMVars atom
   let argument ← instantiateMVars argument
@@ -335,7 +336,7 @@ private def instantiate (original point body : Expr) (ctx : Context) : MetaM App
   let (inputType, domain, curvature, function) ← Registry.atom (← inferType atom)
   unless ← isDefEq (← inferType argument) inputType do
     throwError "the reconstructed atom input has the wrong type"
-  unless ← isDefEq (mkApp function argument) body do
+  unless ← Normalize.isDefEqSource (mkApp function argument) body do
     throwError "the atom does not describe the complete source expression"
   checkWithKernel atom
   checkWithKernel argument

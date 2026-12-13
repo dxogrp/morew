@@ -47,6 +47,23 @@ private meta def assertOn (term domain convexity : TSyntax `term)
 
 private def Proposition := Prop
 
+private noncomputable abbrev axes (x : ℝ) := (x + 1, Real.exp x)
+
+-- General analysis and independent admission agree on the projected affine operand.
+run_elab do
+  let predicate ← Affine.elaborate (← `(fun x : ℝ => (axes x).1 ≤ 3))
+  let domain ← univDomain predicate
+  check predicate domain
+  let session ← AnalysisContext.create
+  let .ok proof ← session.deriveConstraint predicate domain (affineOnly := true)
+    | throwError "could not admit a projected affine guard"
+  checkCompleteWithKernel proof "incomplete affine guard certificate"
+  assertConstraint (← `(fun x : ℝ => (axes x + axes x).1 ≤ 3))
+  assertConstraint (← `(fun x : ℝ => 3 ≤ (axes x).2)) 0 false
+  assertConstraint (← `(fun x : ℝ =>
+    letI : HAdd (ℝ × ℝ) (ℝ × ℝ) (ℝ × ℝ) := ⟨fun a b => (a.1 - b.1, a.2)⟩
+    (axes x + axes x).1 ≤ 3)) 0 false
+
 run_elab do
   assertConstraint (← `(let predicate : ℝ → Proposition := fun x => x ≤ 1; predicate))
   for term in #[
@@ -95,6 +112,10 @@ run_elab do
   assertConstraint (← `(fun x : Fin 0 → ℝ => ∀ i, x i < 0))
   assertConstraint (← `(fun x : ℝ => ∀ i : Fin 0, Real.log x ≤ (i : ℕ)))
   assertConstraint (← `(fun x : ℝ => ∀ i ∈ (∅ : Finset ℕ), Real.log x ≤ (i : ℝ)))
+  assertConstraint (← `(fun x : ℝ =>
+    ∀ i ∈ (Finset.univ : Finset (Fin 0)), Real.log x ≤ (i : ℕ)))
+  assertConstraint (← `(fun x : Fin 10000 → ℝ =>
+    ∀ i ∈ (Finset.univ : Finset (Fin 10000)), 0 ≤ x i))
   for term in #[
       ← `(fun (n : Nat) (x : Fin n → ℝ) => x ≤ fun _ => 1),
       ← `(fun (n : Nat) (x : Fin n → ℝ) => x ≥ fun _ => 0),

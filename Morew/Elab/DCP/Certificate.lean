@@ -54,7 +54,7 @@ private meta def validate (ctx : Context) (point body certificate : Expr)
   let source ← mkLambdaFVars #[point] body
   let expected ← mkAppM ``Morew.DCP.Derivation
     #[ctx.domain.domain, curvatureExpr required, source]
-  unless ← isDefEq (← inferType result) expected do
+  unless ← Normalize.isDefEqSource (← inferType result) expected do
     reject body "the derivation does not describe the original typed function on the supplied domain"
   let result ← instantiateMVars result
   unless ← Morew.Elab.Evidence.complete result do
@@ -69,7 +69,7 @@ meta def deferProof (build : CheckM Expr) : MetaM Certificate := do
   let value ← IO.mkRef (none : Option Expr)
   return { build := do
     if let some proof ← value.get then return proof
-    let proof ← withLCtx lctx instances build
+    let proof ← Normalize.withSymbolicAggregates (withLCtx lctx instances build)
     value.set (some proof)
     return proof }
 

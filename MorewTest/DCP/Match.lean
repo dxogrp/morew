@@ -42,6 +42,9 @@ private meta def checkMatch (source expectedArgument : TSyntax `term) (name : Na
 
 -- Repeated inputs accept definitionally equal operands in either order.
 run_elab do
+  MorewTest.DCP.Check.assertDCP
+    (← `(fun x : ℝ => (x + ∑ _i : Fin 0, x) + (x + 0))) .affine
+    (selection? := some (.declaration ``repeated))
   let domain ← elaborateUnchecked (← `(Set.Ici (0 : ℝ)))
   let convexity ← elaborateUnchecked (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ)))
   for term in #[← `(fun x : ℝ =>
@@ -56,6 +59,21 @@ run_elab do
     MorewTest.DCP.Check.check source { domain, convexity } .convex
 
 private noncomputable def expSum : Problem ℝ ℝ := ⟨fun x => 1 + Real.exp x, fun _ => True⟩
+
+private noncomputable def rise (x : ℝ) : ℝ := Real.exp x
+
+@[morew_dcp] private noncomputable def riseAtom :
+    Atom Set.univ .convex (fun x : ℝ => rise (id x)) := Atoms.exp
+
+-- A reducible operand in a registered pattern can also occur in the source.
+run_elab do
+  for term in #[← `(fun x : ℝ => rise (id x)), ← `(fun x : ℝ => rise x)] do
+    checkMatch term (← `(fun x : ℝ => x)) ``riseAtom
+    MorewTest.DCP.Check.assertDCP term .convex
+  checkMatch (← `(fun x : ℝ => Real.exp x)) (← `(fun x : ℝ => x)) ``riseAtom false
+  MorewTest.DCP.Check.assertRejected (← `(fun x : ℝ =>
+    letI : HAdd ℝ ℝ ℝ := ⟨fun a b => a - b⟩
+    rise (id (x + x)))) .convex
 
 -- Discovery and typed matching use the same source view under a fixed operand.
 run_elab do
