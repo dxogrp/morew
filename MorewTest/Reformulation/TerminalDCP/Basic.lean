@@ -117,7 +117,7 @@ def positiveY : CertifiedDomain logAboveExp.feasible :=
 #guard_error_fragments ["objective", "domain :="] in
 reformulation missingPositiveY : logAboveExp := by dcp
 
-#guard_error_fragments ["objective", "domain :="] in
+#guard_error_fragments ["objective", "0 <", "supplied evaluation domain"] in
 reformulation insufficientDomain : logAboveExp := by dcp (domain := CertifiedDomain.univ)
 
 reformulation certifiedLogAboveExp : logAboveExp := by dcp (domain := positiveY)

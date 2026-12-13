@@ -5,7 +5,6 @@ SPDX-License-Identifier: Apache-2.0
 module
 
 public meta import Morew.Elab.Finite
-public meta import Morew.Elab.DCP.Evidence.Matrix
 public meta import Morew.Elab.DCP.Evidence.Signs
 
 /-! Index propositions and instantiate finite families at observed operands. -/
@@ -15,6 +14,10 @@ public meta section
 namespace Morew.Elab.DCP.Evidence.Search
 
 open Lean Lean.Meta Qq Comparison
+
+/-- Preserve matrix predicates as whole obligations, including their operation instances. -/
+def isMatrixPredicate (type : Expr) : Bool :=
+  type.isAppOf ``Matrix.IsSymm || type.isAppOf ``Matrix.PosSemidef || type.isAppOf ``Matrix.PosDef
 
 -- Preprocessing can create auxiliary lemmas. Keep the rules in the same
 -- environment as their declarations and respect their export visibility.
@@ -85,16 +88,60 @@ def linkKey (term : Expr) : Expr :=
   let (head, indices) := familyView (comparisonTermKey term)
   mkAppN head indices
 
--- A local comparison can bridge two different guards, e.g. a ≤ b in a
--- chain 1 ≤ a ≤ b ≤ x. Connect all its operands through one representative.
-private def Facts.link (index : Facts) (comparison : Expr) : MetaM Facts := do
-  let terms := (← connectedTerms comparison).map linkKey
-  let some first := terms[0]? | return index
-  let mut links := index.links
-  for term in terms[1:] do
-    links := links.insert first ((links[first]?.getD #[]).push term)
-    links := links.insert term ((links[term]?.getD #[]).push first)
-  return { index with links }
+/-- Use only fixed operands and family heads independent of the bound coordinates. -/
+def comparisonOperands (comparison : Expr) (parameters : Array Expr)
+    (key : Expr → Expr) : MetaM Operands := do
+  let mut terms := #[]
+  let mut families := #[]
+  for term in ← connectedTerms comparison do
+    if parameters.any (fun i => term.containsFVar i.fvarId!) then
+      let head := (familyView term).1
+      unless parameters.any (fun i => head.containsFVar i.fvarId!) do
+        families := families.push (key head)
+    else
+      terms := terms.push (key term)
+  return { terms, families }
+
+/-- Record every comparison before looking up any of its neighbors. -/
+def OperandIndex.push (index : OperandIndex α) (row : Operands) (value : α) : OperandIndex α := Id.run do
+  let position := index.rows.size
+  let mut occurrences := index.occurrences
+  for term in row.terms do
+    occurrences := occurrences.insert term ((occurrences[term]?.getD #[]).push position)
+  let mut families := index.families
+  for head in row.families do
+    families := families.insert head ((families[head]?.getD #[]).push position)
+  return { rows := index.rows.push (row, value), occurrences, families }
+
+/-- Follow fixed terms and transfer observed coordinate tuples across related
+families. The keys select candidates only. Proofs use the original typed operands. -/
+def OperandIndex.connected [Inhabited α] (index : OperandIndex α) (roots : Array Expr)
+    (neighbors : Expr → Array Expr := fun _ => #[]) : MetaM (Array Nat) := do
+  let mut pending := roots
+  let mut visited : Std.HashSet Nat := {}
+  let mut seen : ExprSet := {}
+  let mut selected := #[]
+  let mut cursor := 0
+  while let some term := pending[cursor]? do
+    cursor := cursor + 1
+    if seen.contains term then continue
+    seen := seen.insert term
+    Core.checkSystem "DCP comparison selection"
+    pending := pending ++ neighbors term
+    let ground := index.occurrences[term]?.getD #[]
+    let templates := index.families[term.getAppFn]?.getD #[]
+    if term.isApp then
+      for position in templates do
+        for head in index.rows[position]!.1.families do
+          let other := mkAppN head term.getAppArgs
+          unless seen.contains other do pending := pending.push other
+    for position in ground ++ templates do
+      if visited.contains position then continue
+      visited := visited.insert position
+      selected := selected.push position
+      let row := index.rows[position]!.1
+      pending := pending ++ row.terms ++ row.families
+  return selected.qsort (· < ·)
 
 /-- A pointwise vector bound supplies exactly its coordinate comparisons.
 Check the whole proposition so a local order instance cannot change the rule. -/
@@ -111,6 +158,14 @@ def vectorBound? (type : Expr) : MetaM (Option Expr) := do
     | return none
   return if ← isDefEq type expected then some expected else none
 
+/-- Unfold predicate aliases consistently on facts and goals. Stop before
+reducing the operation so its instances remain available for validation. -/
+def predicateShape (type : Expr) : MetaM Expr := do
+  withReducible <| whnfHeadPred (← Expr.reduceStructure type) fun t =>
+    pure (!t.isForall && !isMatrixPredicate t &&
+      !#[``And, ``Eq, ``Ne, ``Not, ``Set.MapsTo, ``Membership.mem,
+        ``LT.lt, ``LE.le, ``GT.gt, ``GE.ge].any t.isAppOf)
+
 /-- Split conjunctions once, retaining the actual proof and support binders.
 No implication other than a finite-support premise is used as a rule. -/
 partial def Facts.add (index : Facts) (proof : Expr) (parameters : Array Expr := #[]) :
@@ -120,23 +175,21 @@ partial def Facts.add (index : Facts) (proof : Expr) (parameters : Array Expr :=
   unless ← spend do return index
   let index := if parameters.isEmpty then { index with exact := index.exact.insert type proof }
     else index
-  -- Expose predicate aliases before dispatch, stopping at the operation so
-  -- comparison and membership rules still see the original instances.
-  let shape ← withReducible <| whnfHeadPred (← Expr.reduceStructure type) fun t =>
-    pure (!t.isForall && !isMatrixPredicate t &&
-      !#[``And, ``Eq, ``Ne, ``Not, ``Set.MapsTo, ``Membership.mem,
-        ``LT.lt, ``LE.le, ``GT.gt, ``GE.ge].any t.isAppOf)
+  let shape ← predicateShape type
+  if parameters.isEmpty && shape != type && index.exact.contains shape then return index
   let proof ← if shape == type then pure proof else mkAppOptM ``id #[some shape, some proof]
+  let index := if parameters.isEmpty && shape != type then
+      { index with exact := index.exact.insert shape proof }
+    else index
   if shape.isAppOfArity ``Set.MapsTo 5 then return ← index.insert shape proof parameters
   if let some cmp ← realComparison? shape then
     let normalized ← normalizeComparisonOperands cmp spend
     let proof ← mkAppOptM ``id #[some normalized, some proof]
-    if parameters.isEmpty then
-      let index ← index.link normalized
-      return { index with
-        exact := index.exact.insert normalized proof
-        comparisons := index.comparisons.push proof }
-    return ← index.insert normalized proof parameters
+    let operands ← comparisonOperands normalized parameters linkKey
+    let template := { proof := ← mkLambdaFVars parameters proof, arity := parameters.size }
+    return { index with
+      exact := if parameters.isEmpty then index.exact.insert normalized proof else index.exact
+      comparisons := index.comparisons.push operands template }
   if let some bound ← vectorBound? shape then
     return ← index.add (← mkAppOptM ``id #[some bound, some proof]) parameters
   if isMatrixPredicate shape then return ← index.insert shape proof parameters
@@ -173,10 +226,33 @@ def collectFacts (supplied : Array Expr) : SearchM Facts := do
     if ← Morew.Elab.Evidence.complete proof then index ← index.add proof
   return index
 
-/-- Open a template without sharing assignments between specializations. -/
+/-- Open a template without sharing assignments. A finset subtype carries a
+coordinate and its membership together. Expose both before matching the whole
+predicate, including occurrences nested inside matrix or scalar operations. -/
 def ScopedTemplate.openFact (template : ScopedTemplate) : MetaM ScopedFact := do
-  let (pending, _, _) ← lambdaMetaTelescope template.proof (some template.arity)
-  return { proof := template.proof.beta pending, pending }
+  let (args, _, _) ← lambdaMetaTelescope template.proof (some template.arity)
+  let proof := template.proof.beta args
+  let mut pending := #[]
+  for arg in args do
+    let type ← withReducible (whnf (← inferType arg))
+    if type.isAppOfArity ``Subtype 2 then
+      -- An index used at its original subtype should match as a whole.
+      let projected := (← inferType proof).find? fun e =>
+        e == mkProj ``Subtype 0 arg || (e.isAppOfArity ``Subtype.val 3 && e.appArg! == arg)
+      if projected.isNone then
+        pending := pending.push arg
+        continue
+      let base := type.getAppArgs[0]!
+      let predicate := type.appArg!
+      let x ← mkFreshExprMVar base
+      let premise ← exposeMembership (mkApp predicate x)
+      if ← isFinsetMembership premise then
+        let h ← mkFreshExprMVar premise
+        arg.mvarId!.assign (← mkAppOptM ``Subtype.mk #[some base, some predicate, some x, some h])
+        pending := (pending.push x).push h
+        continue
+    pending := pending.push arg
+  return { proof := ← instantiateMVars proof, pending }
 
 -- A coordinate i : s already carries the proof of i.val ∈ s.
 private def supportProof? (premise : Expr) : MetaM (Option Expr) := do
@@ -212,41 +288,6 @@ partial def specialize (fact : ScopedFact) (memberships : Array Expr) (i : Nat :
     result := result ++ found
   return result
 
--- When a family uses the value of an index in a finset subtype, match that
--- value to an observed coordinate and keep membership as a separate premise.
--- Leave indices used at their original subtype unchanged.
-private def matchSupport (fact : ScopedFact) (indices args : Array Expr) : MetaM ScopedFact := do
-  let mut pending := fact.pending
-  for x in indices, y in args do
-    unless x.hasMVar do continue
-    let .proj ``Subtype 0 i ← Expr.reduceStructure x (reduceSubtypes := true) | continue
-    unless i.isMVar && fact.pending.contains i do continue
-    if ← i.mvarId!.isAssigned then continue
-    let subtype ← withReducible (whnf (← inferType i))
-    if let .proj ``Subtype 0 j ← Expr.reduceStructure y (reduceSubtypes := true) then
-      if ← withReducible (isDefEq subtype (← inferType j)) then continue
-    unless subtype.isAppOfArity ``Subtype 2 do continue
-    let type := subtype.getAppArgs[0]!
-    unless ← withReducible (isDefEq type (← inferType y)) do continue
-    let predicate := subtype.appArg!
-    let premise ← exposeMembership (mkApp predicate y)
-    unless ← isFinsetMembership premise do continue
-    let h ← mkFreshExprMVar premise
-    let arg ← mkAppOptM ``Subtype.mk #[some type, some predicate, some y, some h]
-    i.mvarId!.assign arg
-    pending := pending.push h
-  return { fact with pending }
-
--- Only inspect the value arguments of recognized predicates. The entire
--- proposition must still match after assigning any observed coordinates.
-private def directOperands (type : Expr) : Array Expr := Id.run do
-  if type.isApp && (isMatrixPredicate type || type.getAppFn.isProj) then return #[type.appArg!]
-  if type.isAppOfArity ``Ne 3 then return comparisonEndpoints type
-  let some eq := (if type.isAppOfArity ``Not 1 then some type.appArg!
-    else if type.isForall && type.bindingBody!.isConstOf ``False then some type.bindingDomain!
-    else none) | return #[]
-  return if eq.isAppOfArity ``Eq 3 then comparisonEndpoints eq else #[]
-
 /-- Exact matching includes quantified matrix predicates and nonzero premises. -/
 def Facts.direct? (index : Facts) (goal : Expr) : SearchM (Option Expr) := do
   if let some proof := index.exact[goal]? then return some proof
@@ -257,36 +298,34 @@ def Facts.direct? (index : Facts) (goal : Expr) : SearchM (Option Expr) := do
     let result ← controlAt MetaM fun run => withoutModifyingMCtx <| run do
       let fact ← template.openFact
       let type ← inferType fact.proof
-      let mut matched := fact
-      if template.arity > 0 then
-        for pattern in directOperands type, target in directOperands goal do
-          let pattern ← Expr.reduceStructure pattern
-          let target ← Expr.reduceStructure target
-          matched ← matchSupport matched (familyView pattern).2 (familyView target).2
       -- Certified preimages and matrix aliases can contain projections
       -- through a standard affine or linear map.
       let mode := if isMatrixPredicate goal then TransparencyMode.default else .reducible
       unless ← withTransparency mode (isDefEq type goal) do return none
       -- The conclusion must determine every index. A support premise
       -- discharges membership, but cannot select an unrelated coordinate.
-      for arg in matched.pending do
+      for arg in fact.pending do
         if (← instantiateMVars arg).isMVar && !(← isProp (← inferType arg)) then return none
-      return (← specialize matched index.memberships)[0]?
+      return (← specialize fact index.memberships)[0]?
     if result.isSome then return result
   return none
 
 /-- Instantiate at existing typed operands only. Specialized facts cannot
 supply new indices, so a reindexing lemma cannot grow its own input. -/
 def Facts.atOperands (index : Facts) (goal : Expr) : SearchM (Array Expr) := do
-  let families := #[``LE.le, ``LT.lt, ``Eq].foldl
-    (fun acc name => acc ++ index.templates[name]?.getD #[]) #[]
-  if families.isEmpty then return index.comparisons
-  let sources := #[goal] ++ (← index.comparisons.mapM fun e => do inferType e)
+  if index.comparisons.rows.isEmpty then return #[]
+  let roots := (← comparisonTargets #[goal]).map linkKey
+  let mut result := #[]
+  let mut families := #[]
+  for position in ← index.comparisons.connected roots do
+    let template := index.comparisons.rows[position]!.2
+    if template.arity == 0 then result := result.push template.proof
+    else families := families.push template
+  if families.isEmpty then return result
+  let sources := #[goal] ++ (← result.mapM fun e => do inferType e)
   let targets := (← comparisonTargets sources).map fun target => (target, familyView target)
-  let mut result := index.comparisons
   let mut seen : ExprSet := {}
   for template in families do
-    if template.arity == 0 then continue
     let fact ← template.openFact
     let some cmp ← realComparison? (← inferType fact.proof) | continue
     let patterns ← comparisonTargets #[cmp]
@@ -299,7 +338,6 @@ def Facts.atOperands (index : Facts) (goal : Expr) : SearchM (Array Expr) := do
             indices.size == args.size) do continue
         unless ← spend do return result
         let matches' ← controlAt MetaM fun run => withoutModifyingMCtx <| run do
-          let fact ← matchSupport fact indices args
           if sameHead then
             unless ← withReducible (isDefEq pattern target) do return #[]
           else

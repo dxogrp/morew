@@ -68,14 +68,17 @@ initialize registerTraceClass `morew.dcp.analysis
 meta structure AnalysisContext where
   /-- Limits for this analysis. -/
   config : Config
+  /-- Whether the caller has already supplied a certified evaluation domain. -/
+  hasSuppliedDomain : Bool := false
   private state : IO.Ref WorkState
   private finiteInventory : DomainFiniteInventory
 
 /-- Start an analysis whose failed alternatives retain their consumed resources. -/
-meta def AnalysisContext.create (config? : Option Config := none) : MetaM AnalysisContext := do
+meta def AnalysisContext.create (config? : Option Config := none)
+    (hasSuppliedDomain : Bool := false) : MetaM AnalysisContext := do
   let config := config?.getD (Config.ofOptions (← getOptions))
   return {
-    config
+    config, hasSuppliedDomain
     state := ← IO.mkRef {}
     finiteInventory := ← DomainFiniteInventory.create }
 

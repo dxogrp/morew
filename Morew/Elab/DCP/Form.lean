@@ -140,7 +140,7 @@ private meta def exposeDomain (domain : Expr) : MetaM Expr := do
       if value.isAppOf (term.getAppFn.constName!.getPrefix ++ `mk) then
         return .visit value.getAppArgs[4]!
       -- Keep the parameters of an opaque certificate, even inside an intersection.
-      return .done (← mkProjection term.appArg! `domain)
+      return .done (← mkProjection value `domain)
     -- Reduce the map before application to preserve the input's operation instances.
     unless term.isAppOf ``DFunLike.coe && term.getAppNumArgs ≥ 5 do return .continue
     let args := term.getAppArgs
@@ -313,7 +313,7 @@ private meta def buildFormCore (presentation : PresentationState)
       unless ← isDefEq type predicateType do
         throwError "predicate has type{indentExpr type}\nbut expected{indentExpr predicateType}"
   let canonical ← presentation.canonicalProblem
-  let session ← AnalysisContext.create config?
+  let session ← AnalysisContext.create config? manual.domain?.isSome
   try
     let instances ← presentationFiniteInstances presentation
     State.withInstances `_dcpFinite instances do

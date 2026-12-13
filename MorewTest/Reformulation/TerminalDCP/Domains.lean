@@ -354,6 +354,19 @@ reformulation certifiedSupportedUtility : (supportedUtility n s) := by
 
 end
 
+def scaledLogUtility :=
+  problem (x y : ℝ)
+    maximize Real.log (y + 3 * x)
+    subject to
+      bound : Real.exp x ≤ y + 3 * x
+
+reformulation certifiedScaledLogUtility : scaledLogUtility := by
+  dcp (domain := CertifiedDomain.positive (AffineMap.snd + (3 : ℝ) • AffineMap.fst)
+    (fun p h => (Real.exp_pos p.1).trans_le h))
+
+example : certifiedScaledLogUtility.dcpForm.data.toProblem = scaledLogUtility :=
+  certifiedScaledLogUtility.dcpForm.represents
+
 -- An arbitrary convex set is usable as an exact domain, including as one
 -- component of a certified intersection.
 def restrictedValue (_s : Set ℝ) (f : ℝ → ℝ) (x : ℝ) := f x
@@ -409,6 +422,15 @@ include hd in
 reformulation manualRestrictedCost : (scalarCost f d) := by
   dcp (domain := CertifiedDomain.inter .univ d) using
     ⟨costDomain d.domain, d.domain_convex, .atom (restrictedAtom _ f hd)⟩
+
+-- A type ascription preserves the opaque domain. The affine guard supplies
+-- the other conjunct of the objective's domain.
+include hd in
+reformulation restrictedCostOnIntersection : (scalarCost f d) := by
+  dcp (domain := (show CertifiedDomain (scalarCost f d).feasible from d)) using
+    ⟨d.domain ∩ Set.Ici 0, d.domain_convex.inter (convex_Ici 0),
+      .restrict (.atom (restrictedAtom _ f hd)) Set.inter_subset_left
+        (d.domain_convex.inter (convex_Ici 0))⟩
 
 end
 

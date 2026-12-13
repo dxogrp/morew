@@ -106,19 +106,26 @@ private def isScalarCast (term : Expr) : Bool :=
 def isNumeralCast (term : Expr) : Bool :=
   isScalarCast term && !(term.appArg!.hasFVar || term.appArg!.hasMVar || term.appArg!.hasLooseBVars)
 
--- Real scalar multiplication is definitionally ordinary multiplication.
--- Compare the typed expressions before using the same view in relevance search.
-private def realScalarProduct (term : Expr) : MetaM Expr := do
-  unless term.isAppOfArity ``HSMul.hSMul 6 do return term
-  let args := term.getAppArgs
-  withReducibleAndInstances <| withoutModifyingState do
-    unless ← isDefEq args[0]! q(ℝ) do return term
-    unless ← isDefEq args[1]! q(ℝ) do return term
-    let a : Q(ℝ) := args[4]!
-    let b : Q(ℝ) := args[5]!
-    let product : Q(ℝ) := q($a * $b)
-    if ← isDefEq term product then return product
-    return term
+/-- Affine maps can project the standard real operations through different
+instances. Check the entire operation prefix before using ordinary real syntax. -/
+def normalizeRealOperation (term : Expr) : MetaM Expr := do
+  let some (head, operands) := arithmeticApplication? term | return term
+  let a : Q(ℝ) := operands[0]!
+  let b : Q(ℝ) := operands.back!
+  let expected ← match head with
+    | ``Neg.neg => pure q(-$a)
+    | ``HAdd.hAdd => pure q($a + $b)
+    | ``HSub.hSub => pure q($a - $b)
+    | ``HMul.hMul => pure q($a * $b)
+    | ``HDiv.hDiv => pure q($a / $b)
+    | ``HSMul.hSMul => pure q($a • $b)
+    | _ => return term
+  if term != expected then
+    let mismatch ← withReducibleAndInstances <| withoutModifyingState <|
+      Expr.operationPrefixMismatch? term expected operands.size
+    if mismatch.isSome then return term
+  -- The standard action of ℝ on itself is multiplication by definition.
+  return if head == ``HSMul.hSMul then q($a * $b) else expected
 
 -- Coordinate simplification is shared with pointwise constraint expansion.
 -- Keep the compiled theorems local to their environment and export scope.
@@ -223,7 +230,7 @@ private def normalizeCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT M
       let reduced ← Expr.reduceStructure term (preserveLets := true) (unfoldProblems := false)
         (reduceSubtypes := true)
       if reduced != term then return .visit reduced
-    if operands then return .done (← realScalarProduct term)
+    if operands then return .done (← normalizeRealOperation term)
     return .done term
   let (result, _) ← transformWithCache expression {} (skipInstances := true)
     (skipConstInApp := true) (pre := pre) (post := post)

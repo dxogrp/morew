@@ -14,6 +14,14 @@ open Lean Lean.Meta Lean.Elab.Term
 open Morew.Elab.DCP
 open Matrix
 
+-- Follow the observed coordinate through two related families without
+-- specializing the unrelated bounds at every fixed coordinate of f.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (f g x y : ℕ → ℝ) (i : ℕ)
+    (_ : 0 ≤ f 0) (_ : 0 ≤ f 1) (_ : 0 ≤ f 2) (_ : 0 ≤ f 3)
+    (_ : ∀ j, g j ≤ 1) (_ : ∀ j, g j ≤ 2) (_ : ∀ j, g j ≤ 3) (_ : ∀ j, g j ≤ 4)
+    (_ : ∀ j, x j ≤ y j) (_ : ∀ j, y j ≤ 1) => x i < 2)) (maxSteps := 80)
+
 -- Linear evidence accepts both orientations of canonical real order.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => fun (_ : x ≥ 1) => 0 < x))

@@ -11,6 +11,7 @@ public import Mathlib.Data.Fin.VecNotation
 
 public meta import Morew.Elab.DCP.Evidence.DomainFacts
 public meta import Morew.Elab.DCP.Normalize
+public meta import Morew.Elab.DCP.Evidence.Matrix
 public meta import Morew.Elab.DCP.Evidence.Bounds
 public meta import Morew.Elab.Finite
 
@@ -89,7 +90,7 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
     -- Unlike proofs, a failed search has no declarations to roll back.
     -- Only reuse it if neither a cycle nor a resource limit cut it short.
     modify fun state =>
-      if state.cycles != cycles || state.exhausted || state.depthLimited then state
+      if state.cycles != cycles || state.exhausted || state.splitSkipped || state.depthLimited then state
       else { state with unavailable := state.unavailable.insert goal }
     return none
   let proof ← instantiateMVars proof
@@ -100,7 +101,7 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
 private partial def proveFresh (goal : Expr) (depth : Nat) : SearchM (Option Expr) := do
   let ctx ← read
   withReader (fun ctx => { ctx with active := ctx.active.insert goal }) do
-    let shape ← Expr.reduceStructure goal
+    let shape ← predicateShape goal
     if let some cmp ← realComparison? shape then
       let cmp ← normalizeComparisonOperands cmp spend
       let index ← contextualFacts cmp
@@ -142,22 +143,20 @@ private partial def proveFresh (goal : Expr) (depth : Nat) : SearchM (Option Exp
       return ← comparisonProof augmented cmp
     let index ← contextualFacts shape
     if let some proof ← index.direct? shape then return some proof
-    if isMatrixPredicate shape then
+    if shape.isAppOf ``Matrix.PosDef || shape.isAppOf ``Matrix.IsSymm then
       for key in #[``Matrix.PosSemidef, ``Matrix.PosDef] do
+        if key == ``Matrix.PosDef && shape.isAppOf ``Matrix.PosDef then continue
         for template in index.templates[key]?.getD #[] do
+          unless ← spend do return none
           if let some proof ← attempt goal do
-              let fact ← template.openFact
-              let some (bound, margin?) ← matrixImplication? shape (← inferType fact.proof) fact
-                | return none
-              if let some margin := margin? then
-                for proof in ← specialize fact index.memberships do
-                  let some (ground, fixed?) ← matrixImplication? shape (← inferType proof) { proof }
-                    | continue
+              for proof in ← matrixPremises shape template index.memberships do
+                let some (bound, margin?) ← matrixImplication? shape (← inferType proof) { proof }
+                  | continue
+                if let some margin := margin? then
                   if let some (point, _) := ctx.evaluation? then
-                    if ← Expr.depends point (fixed?.getD margin) then continue
-                  if let some result ← solveArguments goal ground depth then return some result
-                return none
-              solveArguments goal bound depth then return some proof
+                    if ← Expr.depends point margin then continue
+                if let some result ← solveArguments goal bound depth then return some result
+              return none then return some proof
     proveStructural shape depth
 
 -- Recover the parameters and algebra of a polymorphic matrix theorem from the
@@ -246,7 +245,7 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
     let some n ← getNatValue? (← whnf typeShape.appArg!) | return none
     if let some remaining := (← read).remaining? then
       if n > (← remaining) then
-        modify fun state => { state with exhausted := true }
+        modify fun state => { state with splitSkipped := true }
         return none
     let mut values := #[]
     for k in [:n] do
@@ -429,7 +428,7 @@ def Search.prove (goal : Expr) (sources : Search.Context)
         | some parameters => sources.facts.foldlM (fun index proof => index.add proof) parameters
       withReader (fun ctx => { ctx with index }) (proveCore goal 0)
     let (proof?, state) ← (action.run sources).run {}
-    if state.exhausted then return .error .steps
+    if state.exhausted || (state.splitSkipped && proof?.isNone) then return .error .steps
     let some proof := proof? | return .error (if state.depthLimited then .depth else .unavailable)
     let proof ← instantiateMVars proof
     unless (← Morew.Elab.Evidence.complete proof) && (← isDefEq (← inferType proof) goal) do

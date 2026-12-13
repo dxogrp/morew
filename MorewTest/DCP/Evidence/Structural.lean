@@ -96,6 +96,18 @@ run_elab do
       | throwError "expected no sign proof for the shared maximum"
     checkEvidenceExpr q(min (-$value) (-Real.exp $x) < 0)
 
+private abbrev nonzero (x : ℝ) := x ≠ 0
+private abbrev supported (s : Finset ℕ) (i : ℕ) := i ∈ s
+private abbrev positiveDefinite (P : Matrix (Fin 2) (Fin 2) ℝ) := P.PosDef
+
+-- A predicate abbreviation may occur on either side of the lookup.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (x : ℝ) (_ : 0 < x) => nonzero x))
+  checkEvidence (← `(fun (x : ℝ) (_ : nonzero x) => x ≠ 0))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (_ : supported s i) => i ∈ s))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (_ : i ∈ s) => supported s i))
+  checkEvidence (← `(fun (P : Matrix (Fin 2) (Fin 2) ℝ) (_ : P.PosDef) => positiveDefinite P))
+
 -- Real powers preserve strict and nonstrict positivity of their bases.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x p : ℝ) (_ : 0 ≤ x) => 0 ≤ Real.rpow x p))
@@ -104,6 +116,11 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x p : ℝ) (_ : 0 < x) => 0 < x ^ p))
   checkEvidence (← `(fun (x p : ℝ) (_ : 0 ≤ x) => 0 < x ^ p)) false
   checkEvidence (← `(fun (x p : ℝ) (_ : 0 < x) => 0 < @HPow.hPow ℝ ℝ ℝ ⟨fun a _ => -a⟩ x p)) false
+
+-- Skipping a split on the first sum leaves the pointwise proof of the second available.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (f g : Fin 100 → ℝ) (_ : ∀ i, 0 ≤ g i) =>
+    0 ≤ max (∑ i, f i) (∑ i, g i))) (maxSteps := 60)
 
 -- A symbolic index requires every entry to satisfy the requested sign.
 run_cmd Lean.Elab.Command.liftTermElabM do
@@ -124,6 +141,10 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 
 -- Positive definiteness requires a strictly positive margin on the same matrix.
 run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (s : Finset ℕ) (A B : ℕ → Matrix (Fin 2) (Fin 2) ℝ)
+    (_ : ∀ i : s, (A i + B i - 1).PosSemidef) (j : ℕ) (_ : j ∈ s) => (A j + B j).PosDef))
+  checkEvidence (← `(fun (s : Finset ℕ) (A : ℕ → Matrix (Fin 2) (Fin 2) ℝ)
+    (_ : ∀ i : s, (A i - 1).PosSemidef) (j : ℕ) => (A j).PosDef)) false
   checkEvidence (← `(fun n => Set.MapsTo (fun P : Matrix (Fin n) (Fin n) ℝ => P)
     {P | (P - 1).PosSemidef} {P | P.PosDef}))
   checkEvidence (← `(fun (n : ℕ) (ε : ℝ) (_ : 0 < ε) =>
