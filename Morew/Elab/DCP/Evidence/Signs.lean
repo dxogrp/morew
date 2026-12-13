@@ -278,9 +278,14 @@ def simpleSignRules (sign : Sign) (value : Expr) : SearchM (Array (Name × Array
         | .negative => #[``negativeMinLeft, ``negativeMinRight]
     if names.size == 2 then
       if a == b then names := names.pop
-      else if !(← immediateSign sign a) &&
-          ((← immediateSign sign b) || ((← pointIndependent b) && !(← pointIndependent a))) then
-        names := names.reverse
+      else if !(← immediateSign sign a) then
+        if ← immediateSign sign b then names := names.reverse
+        else
+          let fixedLeft ← pointIndependent a
+          let fixedRight ← pointIndependent b
+          let rightFirst := if fixedLeft != fixedRight then fixedRight
+            else b.approxDepth < a.approxDepth
+          if rightFirst then names := names.reverse
     rules := rules ++ names.map (fun name => (name, (#[a, b] : Array Expr)))
   if head == some ``Morew.Fn.geoMean && args.size == 2 then
     if sign == .nonneg then rules := rules.push (``Morew.Fn.geoMean_nonneg, #[args[1]!])

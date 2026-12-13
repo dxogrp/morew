@@ -30,6 +30,10 @@ namespace Search
 structure SearchState where
   /-- Exact proofs available at the current binder depth. -/
   proven : ExprMap Expr := {}
+  /-- Unavailable obligations under the current hypotheses. -/
+  unavailable : ExprSet := {}
+  /-- A cycle makes a failure depend on the active path. -/
+  cycles : Nat := 0
   /-- A step request was refused during this search. -/
   exhausted : Bool := false
   /-- A nested obligation reached the depth limit. -/

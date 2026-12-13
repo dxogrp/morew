@@ -32,8 +32,9 @@ private def contextualFacts (goal : Expr) : SearchM Facts := do
 -- A complete checked proposition is the only result allowed to cross a binder.
 private def withFreshProofs (action : SearchM (Option Expr)) : SearchM (Option Expr) := do
   let proven := (← get).proven
-  modify fun state => { state with proven := {} }
-  try action finally modify fun state => { state with proven }
+  let unavailable := (← get).unavailable
+  modify fun state => { state with proven := {}, unavailable := {} }
+  try action finally modify fun state => { state with proven, unavailable }
 
 private def enter (goal binding : Expr) (action : SearchM (Option Expr)) :
     SearchM (Option Expr) := withFreshProofs do
@@ -76,10 +77,21 @@ private partial def proveCore (goal : Expr) (depth : Nat) : SearchM (Option Expr
   unless (← withinDepth depth) && (← spend) do return none
   let goal ← instantiateMVars goal
   let ctx ← read
-  if goal.hasMVar || ctx.active.contains goal then return none
+  if goal.hasMVar then return none
+  if ctx.active.contains goal then
+    modify fun state => { state with cycles := state.cycles + 1 }
+    return none
   if let some proof := ctx.index.exact[goal]? then return some proof
   if let some proof := (← get).proven[goal]? then return some proof
-  let some proof ← proveFresh goal depth | return none
+  if (← get).unavailable.contains goal then return none
+  let cycles := (← get).cycles
+  let some proof ← proveFresh goal depth | do
+    -- Unlike proofs, a failed search has no declarations to roll back.
+    -- Only reuse it if neither a cycle nor a resource limit cut it short.
+    modify fun state =>
+      if state.cycles != cycles || state.exhausted || state.depthLimited then state
+      else { state with unavailable := state.unavailable.insert goal }
+    return none
   let proof ← instantiateMVars proof
   unless proof.hasMVar do
     modify fun state => { state with proven := state.proven.insert goal proof }
@@ -324,8 +336,7 @@ private partial def extremumWitness (goal indexType : Expr) (operands : Array Ex
           candidates := candidates.push args
         for args in candidates do
           if let some proof ← rule goal name args depth then return some proof
-  -- The sign rule can also infer its witness from a supplied membership fact.
-  rule goal name operands depth
+  return none
 
 private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
     (depth : Nat) : SearchM (Option Expr) := do
@@ -380,12 +391,23 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
       | false, .nonpos => ``nonposInf
       | false, .positive => ``positiveInf
       | false, .negative => ``negativeInf
-    -- A uniform sign proof over the support is independent of its cardinality.
-    -- Only a genuinely nonuniform family needs an individual witness.
+    let some witness := witness? | return ← rule goal name operands depth
+    -- A membership proof supplies a specific index, even for an abstract
+    -- support. Check the full premise in the rule before using its sign.
+    for included in (← read).index.memberships do
+      unless ← spend do return none
+      let membership ← inferType included
+      unless ← withReducible (isDefEq membership.appFn!.appArg! operands[0]!) do continue
+      let args := operands ++ #[membership.appArg!, included]
+      if let some proof ← rule goal witness args depth then return some proof
+    let member := extremumWitness goal args[1]! operands witness sign depth
+    -- A literal vector may contain a numerical witness. For a symbolic
+    -- family, first try the uniform proof without enumerating the support.
+    if operands[2]!.isAppOf ``Matrix.vecCons then
+      if let some proof ← member then return some proof
+      return ← rule goal name operands depth
     if let some proof ← rule goal name operands depth then return some proof
-    if let some witness := witness? then
-      return ← extremumWitness goal args[1]! operands witness sign depth
-    return none
+    return ← member
   for (name, operands) in rules do
     if let some proof ← rule goal name operands depth then return some proof
   return none

@@ -85,6 +85,15 @@ run_elab do
     let mut value : Q(ℝ) := x
     for _ in [:6] do value := q(max ($value + 1) ($value - 1))
     checkEvidenceExpr q(0 ≤ max $value (Real.exp $x))
+    checkEvidenceExpr q(0 ≤ max $value ($x ^ 2 + 1))
+    checkEvidenceExpr q(0 ≤ Finset.univ.sup' Finset.univ_nonempty ![$value, (0 : ℝ)])
+      (maxSteps := 64)
+    let steps ← IO.mkRef (0 : Nat)
+    let charge := do
+      steps.modify (· + 1)
+      return decide ((← steps.get) ≤ 4096)
+    let .error .unavailable ← Evidence.Search.prove q(0 ≤ $value) { charge }
+      | throwError "expected no sign proof for the shared maximum"
     checkEvidenceExpr q(min (-$value) (-Real.exp $x) < 0)
 
 -- Real powers preserve strict and nonstrict positivity of their bases.
@@ -270,6 +279,10 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (s t : Finset ℕ) (w : ℕ → ℝ)
     (_ : ∀ i ∈ t, 0 ≤ w i) => 0 ≤ ∑ i ∈ s, w i)) false
   checkEvidence (← `(fun (w : ℕ → ℝ) => 0 ≤ ∑ i ∈ (∅ : Finset ℕ), w i))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (hi : i ∈ s) (b : ℕ → ℝ)
+    (_ : 0 ≤ b i) => 0 ≤ s.sup' ⟨i, hi⟩ b))
+  checkEvidence (← `(fun (s t : Finset ℕ) (hs : s.Nonempty) (i : ℕ) (_ : i ∈ t) (b : ℕ → ℝ)
+    (_ : 0 ≤ b i) => 0 ≤ s.sup' hs b)) false
 
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(Set.MapsTo (fun x : ℝ => Real.exp x) Set.univ (Set.Ioi 0)))
