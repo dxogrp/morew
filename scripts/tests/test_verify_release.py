@@ -8,16 +8,17 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qsl, urlsplit
 
 
-SPEC = importlib.util.spec_from_file_location(
-    "verify_release", Path(__file__).resolve().parents[1] / "verify_release.py"
-)
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location("verify_release", ROOT / "scripts/verify_release.py")
 assert SPEC is not None and SPEC.loader is not None
 release = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(release)
@@ -150,6 +151,22 @@ class WorkflowGateTests(unittest.TestCase):
             run.return_value = subprocess.CompletedProcess([], 0, response, "")
             with self.subTest(response=response), self.assertRaises(release.VerificationError):
                 release.fetch_workflow_runs(REPOSITORY, "ci.yml", SHA, "push")
+
+
+class InstallationVersionTests(unittest.TestCase):
+    def test_morew_dependency_matches_release_tag(self):
+        expected = f"v{release.stable_version(ROOT)}"
+        for guide in ("README.md", "docs/MorewManual/Installation.lean"):
+            with self.subTest(guide=guide, expected=expected):
+                text = (ROOT / guide).read_text(encoding="utf-8")
+                revisions = set()
+                for block in re.findall(r"(?ms)^[ \t]*```[^\n]*\n(.*?)^[ \t]*```[ \t]*$", text):
+                    if not re.search(r"\[\[\s*require\s*\]\]", block):
+                        continue
+                    for dependency in tomllib.loads(block).get("require", []):
+                        if dependency.get("name") == "morew":
+                            revisions.add(dependency.get("rev"))
+                self.assertEqual(revisions, {expected})
 
 
 class ReleaseIdentityTests(unittest.TestCase):
