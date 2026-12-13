@@ -371,9 +371,6 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
       | false, .nonpos => some ``nonposInfOfMember
       | false, .negative => some ``negativeInfOfMember
       | _, _ => none
-    if let some witness := witness? then
-      if let some proof ← extremumWitness goal args[1]! operands witness sign depth then
-        return some proof
     let name := match sup, sign with
       | true, .nonneg => ``nonnegSup
       | true, .nonpos => ``nonposSup
@@ -383,7 +380,12 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
       | false, .nonpos => ``nonposInf
       | false, .positive => ``positiveInf
       | false, .negative => ``negativeInf
-    rules := rules.push (name, operands)
+    -- A uniform sign proof over the support is independent of its cardinality.
+    -- Only a genuinely nonuniform family needs an individual witness.
+    if let some proof ← rule goal name operands depth then return some proof
+    if let some witness := witness? then
+      return ← extremumWitness goal args[1]! operands witness sign depth
+    return none
   for (name, operands) in rules do
     if let some proof ← rule goal name operands depth then return some proof
   return none

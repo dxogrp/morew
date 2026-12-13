@@ -191,6 +191,36 @@ def pointIndependent (expr : Expr) : SearchM Bool := do
   let (dependent, unresolved) ← Expr.inspectLocals expr (some point.fvarId!)
   return !dependent && !unresolved
 
+/-- The immediate scalar operands used by structural sign and bound rules.
+Keep indices, operation instances and unrelated functions opaque. -/
+def signOperands (term : Expr) : Array Expr :=
+  if let some (_, operands) := arithmeticApplication? term then operands
+  else if term.isAppOfArity ``Min.min 4 || term.isAppOfArity ``Max.max 4 then
+    #[term.appFn!.appArg!, term.appArg!]
+  else if term.isAppOfArity ``HPow.hPow 6 || term.isAppOfArity ``Real.rpow 2 then
+    #[term.appFn!.appArg!]
+  else if term.isApp && #[``Real.sqrt, ``Real.log, ``Real.exp, ``abs, ``Inv.inv,
+      ``PosPart.posPart, ``NegPart.negPart].any term.isAppOf then #[term.appArg!]
+  else #[]
+
+-- A single operand can certify a lower bound on max or an upper bound on min.
+-- Prefer a known bound or an unconditional sign before searching the other operand.
+private def immediateSign (sign : Sign) (term : Expr) : SearchM Bool := do
+  let exact := (← read).index.exact
+  let proven := (← get).proven
+  let known := fun s =>
+    let goal := signGoal s term
+    exact.contains goal || proven.contains goal
+  if known sign || (sign == .nonneg && known .positive) ||
+      (sign == .nonpos && known .negative) then return true
+  let unconditional (x : Expr) : MetaM Bool := do
+    if sign == .positive || sign == .negative then return x.isAppOfArity ``Real.exp 1
+    return (← nonnegativeRule? x false).isSome
+  if sign == .nonneg || sign == .positive then return ← unconditional term
+  unless term.isAppOfArity ``Neg.neg 3 do return false
+  let x : Q(ℝ) := term.appArg!
+  return (← canonical term q(-$x) 1) && (← unconditional x)
+
 /-- Select rules whose premises can use ordinary recursive search. Addition, subtraction,
 and finite extrema have specialized searches for comparisons and witnesses. -/
 def simpleSignRules (sign : Sign) (value : Expr) : SearchM (Array (Name × Array Expr)) := do
@@ -246,8 +276,11 @@ def simpleSignRules (sign : Sign) (value : Expr) : SearchM (Array (Name × Array
         | .nonpos => #[``nonposMinLeft, ``nonposMinRight]
         | .positive => #[``positiveMin]
         | .negative => #[``negativeMinLeft, ``negativeMinRight]
-    if names.size == 2 && (← pointIndependent b) && !(← pointIndependent a) then
-      names := names.reverse
+    if names.size == 2 then
+      if a == b then names := names.pop
+      else if !(← immediateSign sign a) &&
+          ((← immediateSign sign b) || ((← pointIndependent b) && !(← pointIndependent a))) then
+        names := names.reverse
     rules := rules ++ names.map (fun name => (name, (#[a, b] : Array Expr)))
   if head == some ``Morew.Fn.geoMean && args.size == 2 then
     if sign == .nonneg then rules := rules.push (``Morew.Fn.geoMean_nonneg, #[args[1]!])

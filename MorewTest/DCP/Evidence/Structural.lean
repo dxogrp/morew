@@ -78,6 +78,15 @@ run_elab do
         shifted := q($shifted + ($x + $k) ^ 2)
       withLocalDeclD `hy q(1 ≤ $y) fun _ => checkEvidenceExpr q(0 < $shifted + $y)
 
+-- One signed operand suffices even when the other contains shared extrema.
+open Qq in
+run_elab do
+  withLocalDeclDQ `x q(ℝ) fun x => do
+    let mut value : Q(ℝ) := x
+    for _ in [:6] do value := q(max ($value + 1) ($value - 1))
+    checkEvidenceExpr q(0 ≤ max $value (Real.exp $x))
+    checkEvidenceExpr q(min (-$value) (-Real.exp $x) < 0)
+
 -- Real powers preserve strict and nonstrict positivity of their bases.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x p : ℝ) (_ : 0 ≤ x) => 0 ≤ Real.rpow x p))

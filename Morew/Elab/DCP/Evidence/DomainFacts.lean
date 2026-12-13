@@ -138,13 +138,7 @@ private def anchors (comparison : Expr) : MetaM (Array Expr) := do
     cursor := cursor + 1
     if seen.contains term then continue
     seen := seen.insert term
-    let children := if let some (_, operands) := arithmeticApplication? term then operands
-      else if #[``Real.sqrt, ``Real.log, ``Real.exp, ``abs, ``Inv.inv,
-          ``PosPart.posPart, ``NegPart.negPart].any term.isAppOf && term.isApp then
-        #[term.appArg!]
-      else if term.isAppOfArity ``HPow.hPow 6 then #[term.appFn!.appArg!]
-      else #[]
-    for child in children do
+    for child in signOperands term do
       if hasComparisonAnchor child && !seen.contains child then terms := terms.push child
   return terms
 
