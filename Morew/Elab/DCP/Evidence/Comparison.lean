@@ -139,17 +139,25 @@ def realComparison? (proposition : Expr) : MetaM (Option Expr) := do
   unless ← isDefEq proposition expected do return none
   return some expected
 
-private def needsArithmeticNormalization (term : Expr) : Bool := Id.run do
+-- Visit a shared arithmetic expression once, without entering types or instances.
+private def anyArithmetic (term : Expr) (operation leaf : Expr → Bool) : Bool := Id.run do
   let mut pending := [term]
   let mut seen : ExprSet := {}
   while let value :: rest := pending do
     pending := rest
     if seen.contains value then continue
     seen := seen.insert value
-    if value.isAppOfArity ``HSMul.hSMul 6 || isNumeralCast value then return true
-    if let some (_, operands) := arithmeticApplication? value then
+    if isNumeralCast value then
+      if operation value then return true
+      pending := value.appArg! :: pending
+    else if let some (_, operands) := arithmeticApplication? value then
+      if operation value then return true
       pending := operands.toList ++ pending
+    else if leaf value then return true
   return false
+
+private def needsArithmeticNormalization (term : Expr) : Bool :=
+  anyArithmetic term (fun e => e.isAppOf ``HSMul.hSMul || isNumeralCast e) (fun _ => false)
 
 -- Numeral and scalar-action rewrites can introduce definitionally equal
 -- instances through class projections. Restore ordinary real syntax for keys.
@@ -207,13 +215,9 @@ def comparisonEndpoints (comparison : Expr) : Array Expr :=
 
 -- A named constant or a fixed application can connect two comparisons.
 -- Numerals and casts of numerals must not connect unrelated bounds.
-private partial def hasClosedAnchor (term : Expr) : Bool :=
-  if isNumeralCast term then
-    hasClosedAnchor term.appArg!
-  else if let some (_, operands) := arithmeticApplication? term then
-    operands.any hasClosedAnchor
-  else
-    term.isConst || term.isProj || (term.isApp && !term.isAppOfArity ``OfNat.ofNat 3)
+private def hasClosedAnchor (term : Expr) : Bool :=
+  anyArithmetic term (fun _ => false) fun e =>
+    e.isConst || e.isProj || (e.isApp && !e.isAppOfArity ``OfNat.ofNat 3)
 
 /-- A comparison can supply a typed match through a local value or a
 named closed term, including an application at a fixed index. -/

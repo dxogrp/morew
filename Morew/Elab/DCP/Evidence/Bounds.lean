@@ -38,7 +38,7 @@ private def Operand.scale (x : Operand) (a : Rat) : Operand :=
 
 /-- Preserve sums as vertices as well as recording the bounds on their terms. -/
 private inductive Term where
-  | atom (key original : Expr)
+  | atom (key : Expr)
   | literal (value : Rat)
   | scale (a : Rat) (arg : Term)
   | add (key : Expr) (operand : Operand) (left right : Term)
@@ -46,7 +46,7 @@ private inductive Term where
 private instance : Nonempty Term := ⟨.literal 0⟩
 
 private def Term.operand : Term → Operand
-  | .atom x _ => ⟨x, 1, 0⟩
+  | .atom x => ⟨x, 1, 0⟩
   | .literal v => ⟨zero, 0, v⟩
   | .scale a x => x.operand.scale a
   | .add _ operand _ _ => operand
@@ -85,35 +85,38 @@ private partial def parseCached (e : Expr) : MonadCacheT Expr Term MetaM Term :=
     if let some n := e.getAppArgs[1]!.rawNatLit? then
       if ← isDefEq e (← mkNumeral q(ℝ) n) then return .literal n
   let key := comparisonTermKey e
-  let some (op, args) := arithmeticApplication? e | return .atom key e
+  let some (op, args) := arithmeticApplication? e | return .atom key
   let a : Q(ℝ) := args[0]!
   if op == ``Neg.neg then
     if ← canonical e q(-$a) 1 then return .mul (-1) (← parseCached a)
-    return .atom key e
+    return .atom key
   let b : Q(ℝ) := args[1]!
   let expected : Expr ← match op with
     | ``HAdd.hAdd => pure q($a + $b)
     | ``HSub.hSub => pure q($a - $b)
     | ``HMul.hMul => pure q($a * $b)
     | ``HDiv.hDiv => pure q($a / $b)
-    | _ => return .atom key e
-  unless ← canonical e expected 2 do return .atom key e
+    | _ => return .atom key
+  unless ← canonical e expected 2 do return .atom key
   let l ← parseCached a
   let r ← parseCached b
   if op == ``HMul.hMul then
     if let .literal k := l then return .mul k r
     if let .literal k := r then return .mul k l
-    return .atom key e
+    return .atom key
   if op == ``HDiv.hDiv then
     if let .literal k := r then
       if k != 0 then return .mul k⁻¹ l
-    return .atom key e
+    return .atom key
   let r := if op == ``HSub.hSub then r.mul (-1) else r
   if let .literal x := l then
     if let .literal y := r then return .literal (x + y)
   return .sum key l r
 
-private def parse (e : Expr) : MetaM Term := (parseCached e).run
+-- Endpoints can mention local instances, but arithmetic and generated
+-- coefficients always use the standard operations on the reals.
+private def parse (e : Expr) : MetaM Term := do
+  withLCtx (← getLCtx) #[] (parseCached e).run
 
 private structure Premise extends OrderGoal where
   proof : Expr
@@ -123,7 +126,7 @@ private structure Premise extends OrderGoal where
 private inductive Witness where
   | empty
   | given (fact : Premise)
-  | add (left right : Witness)
+  | add (left right : Witness) (endpoint? : Option (Expr × Bool))
   | scale (coefficient : Rat) (arg : Witness)
 
 private structure Bound where
@@ -134,10 +137,10 @@ private structure Bound where
 private def Bound.mul (b : Bound) (a : Rat) : Bound :=
   if a == 1 then b else { b with value := a * b.value, witness := .scale a b.witness }
 
-private def Bound.plus (a b : Bound) : Bound :=
+private def Bound.plus (a b : Bound) (endpoint? : Option (Expr × Bool) := none) : Bound :=
   let witness := match a.witness, b.witness with
     | .empty, w | w, .empty => w
-    | l, r => Witness.add l r
+    | l, r => Witness.add l r endpoint?
   ⟨a.value + b.value, a.strict || b.strict, witness⟩
 
 private def Bound.stronger (a b : Bound) : Bool :=
@@ -298,6 +301,12 @@ private def pair? (g : Graph) (x y : Operand) : MetaM (Option Bound) := do
   let residual := { path with value := path.value - rel.offset }
   return some (residual.mul rel.denom)
 
+-- A sum may be indexed under a common scale and a constant offset.
+private def Operand.lowerBound? (x : Operand) (g : Graph) : Option Bound := do
+  let source := if x.factor > 0 then g.lower else g.upper
+  let bound := (← source[x.key]?).mul |x.factor|
+  return { bound with value := bound.value + x.offset }
+
 -- A known endpoint of one summand can supplement a difference bound.
 -- For example, y - (x + z) is positive when x ≤ y and z < 0. Only inspect
 -- the two immediate summands, without generating new graph edges.
@@ -317,26 +326,26 @@ private def pairWithShift? (g : Graph) (lhs rhs : Term) (lower : Bool) :
     let right := v.operand.scale a
     if left.factor == 0 || right.factor == 0 then continue
     for (part, shift) in #[(left, right), (right, left)] do
-      let source := if shift.factor > 0 then g.lower else g.upper
-      let some known := source[shift.key]? | continue
+      let some known := shift.lowerBound? g | continue
       let some path ← pair? g fixed part | continue
-      let b := path.plus (known.mul |shift.factor|)
-      best := strongest best (some { b with value := b.value + shift.offset })
+      best := strongest best (some (path.plus known))
   return best
 
 -- For lower bounds store `value ≤ term`, for upper bounds `value ≤ -term`.
 private def endpoint (g : Graph) (lower : Bool) :
     Term → MonadCacheT (Expr × Bool) (Option Bound) MetaM (Option Bound)
   | .literal v => return some { value := if lower then v else -v }
-  | .atom key _ => return (if lower then g.lower else g.upper)[key]?
+  | .atom key => return (if lower then g.lower else g.upper)[key]?
   | .scale k x => do
     let some b ← endpoint g (if k > 0 then lower else !lower) x | return none
     return some (b.mul |k|)
-  | .add key _ x y => checkCache (key, lower) fun _ => do
-    let mut best := (if lower then g.lower else g.upper)[key]?
+  | .add key operand x y => checkCache (key, lower) fun _ => do
+    let signed := if lower then operand else operand.scale (-1)
+    let mut best := signed.lowerBound? g
     best := strongest best (← pairWithShift? g x y lower)
     if let some l ← endpoint g lower x then
-      if let some r ← endpoint g lower y then best := strongest best (some (l.plus r))
+      if let some r ← endpoint g lower y then
+        best := strongest best (some (l.plus r (some (key, lower))))
     return best
 
 private def span? (g : Graph) (left right : Term) : MetaM (Option Bound) := do
@@ -368,10 +377,15 @@ private def Premise.plus (a b : Premise) : MetaM Premise := do
   let v : Q(ℝ) := b.right
   return ⟨⟨q($x + $u), q($y + $v), strict⟩, ← mkAppM rule #[a.proof, b.proof]⟩
 
-private def Witness.realize : Witness → MetaM Premise
+-- An endpoint can occur in several branches. Reuse its proof within this witness.
+private def Witness.realize : Witness → MonadCacheT (Expr × Bool) Premise MetaM Premise
   | .empty => return ⟨⟨zero, zero, false⟩, q(le_refl (0 : ℝ))⟩
   | .given p => return p
-  | .add a b => do (← a.realize).plus (← b.realize)
+  | .add a b key? =>
+    let combine := do (← a.realize).plus (← b.realize)
+    match key? with
+    | some key => checkCache key fun _ => combine
+    | none => combine
   | .scale k a => do
     let p ← a.realize
     let x : Q(ℝ) := p.left
@@ -391,37 +405,81 @@ private def transport (a b x y : Q(ℝ)) (h : Q($b - $a = $y - $x)) (proof : Exp
     let hp : Q($a ≤ $b) := proof
     q(sub_nonneg.mp (le_of_le_of_eq (sub_nonneg.mpr $hp) $h))
 
-private def Term.atoms (terms : Array (Expr × Expr)) : Term → Array (Expr × Expr)
-  | .atom key e => if e.isFVar then terms else terms.push (key, e)
-  | .literal _ => terms
-  | .scale _ x => x.atoms terms
-  | .add _ _ x y => y.atoms (x.atoms terms)
+section
 
--- Keep the certificate algebra linear. Ring normalization on the original
--- leaves could expand, for example, an unrelated large power of a sum.
+open Mathlib.Tactic Mathlib.Tactic.Ring
+
+private def realSemiring := q(inferInstance : CommSemiring ℝ)
+private abbrev LinearResult := Common.Result (u := 0) (ExSum realSemiring)
+private abbrev CachedResult := Σ e, LinearResult e
+
+private def realRing : Common.Cache realSemiring :=
+  { rα := some q(inferInstance : CommRing ℝ)
+    dsα := some q(inferInstance : Semifield ℝ)
+    czα := some q(inferInstance : CharZero ℝ) }
+
+-- Normalize each distinct node once. Only enter the arithmetic recognized by
+-- the parser, so an opaque leaf such as a large power never gets expanded.
+private partial def evalLinear (terms : ExprMap Term) (e : Q(ℝ)) :
+    MonadCacheT Expr CachedResult AtomM (LinearResult e) := do
+  let key : Expr := e
+  if let some ⟨_, r⟩ ← MonadCache.findCached? (β := CachedResult) key then
+    return ⟨r.expr, r.val, r.proof⟩
+  let rc := ringCompute realRing
+  let eval := evalLinear terms
+  let result : LinearResult e ← do
+    if let some (.atom ..) := terms[key]? then return ← Common.evalAtom rc rcℕ e
+    have t : Q(ℝ) := e.consumeMData
+    have : $e =Q $t := ⟨⟩
+    match t with
+    | ~q($a + $b) =>
+      let ⟨_, va, pa⟩ ← eval a
+      let ⟨_, vb, pb⟩ ← eval b
+      let ⟨v, w, p⟩ ← Common.evalAdd rc rcℕ va vb
+      return ⟨v, w, q(Common.add_congr $pa $pb $p)⟩
+    | ~q($a - $b) =>
+      let ⟨_, va, pa⟩ ← eval a
+      let ⟨_, vb, pb⟩ ← eval b
+      let ⟨v, w, p⟩ ← Common.evalSub rc rcℕ q(inferInstance) va vb
+      return ⟨v, w, q(Common.sub_congr $pa $pb $p)⟩
+    | ~q($a * $b) =>
+      let ⟨_, va, pa⟩ ← eval a
+      let ⟨_, vb, pb⟩ ← eval b
+      let ⟨v, w, p⟩ ← Common.evalMul rc rcℕ va vb
+      return ⟨v, w, q(Common.mul_congr $pa $pb $p)⟩
+    | ~q($a / $b) =>
+      let ⟨_, va, pa⟩ ← eval a
+      let ⟨_, vb, pb⟩ ← eval b
+      let ⟨v, w, p⟩ ← Common.evalDiv rc rcℕ q(inferInstance) realRing.czα va vb
+      return ⟨v, w, q(Common.div_congr $pa $pb $p)⟩
+    | ~q(-$a) =>
+      let ⟨_, va, pa⟩ ← eval a
+      let ⟨v, w, p⟩ ← Common.evalNeg rc q(inferInstance) va
+      return ⟨v, w, q(Common.neg_congr $pa $p)⟩
+    | _ => return ← rc.derive e
+  MonadCache.cache (β := CachedResult) key ⟨e, result⟩
+  return result
+
 private def linearIdentity (lhs rhs : Q(ℝ)) : MetaM Expr := do
-  let mut indices : ExprMap Nat := {}
-  let mut keys : ExprMap Nat := {}
-  let mut values := #[]
-  for (key, e) in (← parse rhs).atoms ((← parse lhs).atoms #[]) do
-    let index := keys.getD key values.size
-    if index == values.size then
-      keys := keys.insert key index
-      values := values.push e
-    indices := indices.insert e index
-  let slots := indices
-  let original := values
-  withLocalDeclsD (values.map fun _ => (`operand, fun _ => pure q(ℝ))) fun vars => do
-    let identity := q($lhs = $rhs)
-    let target := identity.replace fun e => slots[e]?.map (vars[·]!)
-    let eq ← mkFreshExprMVar target
-    Mathlib.Tactic.AtomM.run .instances <| Mathlib.Tactic.Ring.proveEq eq.mvarId!
-    return mkAppN (← mkLambdaFVars vars (← instantiateMVars eq)) original
+  let terms ← MonadCacheT.run do
+    let _ ← parseCached lhs
+    let _ ← parseCached rhs
+    MonadHashMapCacheAdapter.getCache
+  AtomM.run .instances <| MonadCacheT.run do
+    let ⟨a, va, pa⟩ ← evalLinear terms lhs
+    let ⟨b, vb, pb⟩ ← evalLinear terms rhs
+    unless va.eq rcℕ (ringCompute realRing) vb do failure
+    have : $a =Q $b := ⟨⟩
+    return q(Ring.of_eq $pa $pb)
+
+end
 
 private def Bound.proof (bound : Bound) (goal : OrderGoal) : MetaM Expr := do
-  let mut p ← bound.witness.realize
+  let mut p ← bound.witness.realize.run
   if bound.value > 0 then
-    if p.left == goal.left && !p.right.hasFVar && !goal.right.hasFVar then
+    -- Restrict direct numerical transitivity to numerals. Evaluating a shared
+    -- arithmetic expression with norm_num can repeat its subexpressions.
+    if p.left == goal.left && p.right.isAppOf ``OfNat.ofNat && goal.right.isAppOf ``OfNat.ofNat then
       if let .literal _ ← parse p.right then
         if let .literal _ ← parse goal.right then
           let suffix : OrderGoal := ⟨p.right, goal.right, true⟩
@@ -440,8 +498,8 @@ private def Bound.proof (bound : Bound) (goal : OrderGoal) : MetaM Expr := do
   let eq ← linearIdentity q($b - $a) q($y - $x)
   return transport a b x y eq proof goal.strict
 
-private def realize (bound : Bound) (goal : OrderGoal) : MetaM Expr :=
-  State.withInstances `_dcpBounds
+private def realize (bound : Bound) (goal : OrderGoal) : MetaM Expr := do
+  withLCtx (← getLCtx) #[] <| State.withInstances `_dcpBounds
     [q(inferInstance : Field ℝ), q(inferInstance : LinearOrder ℝ),
       q(inferInstance : Preorder ℝ), q(inferInstance : PartialOrder ℝ),
       q(inferInstance : IsStrictOrderedRing ℝ), q(inferInstance : LE ℝ),
