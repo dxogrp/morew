@@ -97,16 +97,60 @@ def linkKey (term : Expr) : Expr :=
   let (head, indices) := familyView (comparisonTermKey term)
   mkAppN head indices
 
--- A local comparison can bridge two different guards, e.g. a ≤ b in a
--- chain 1 ≤ a ≤ b ≤ x. Connect all its operands through one representative.
-private def Facts.link (index : Facts) (comparison : Expr) : MetaM Facts := do
-  let terms := (← connectedTerms comparison).map linkKey
-  let some first := terms[0]? | return index
-  let mut links := index.links
-  for term in terms[1:] do
-    links := links.insert first ((links[first]?.getD #[]).push term)
-    links := links.insert term ((links[term]?.getD #[]).push first)
-  return { index with links }
+/-- Use only fixed operands and family heads independent of the bound coordinates. -/
+def comparisonOperands (comparison : Expr) (parameters : Array Expr)
+    (key : Expr → Expr) : MetaM Operands := do
+  let mut terms := #[]
+  let mut families := #[]
+  for term in ← connectedTerms comparison do
+    if parameters.any (fun i => term.containsFVar i.fvarId!) then
+      let head := (familyView term).1
+      unless parameters.any (fun i => head.containsFVar i.fvarId!) do
+        families := families.push (key head)
+    else
+      terms := terms.push (key term)
+  return { terms, families }
+
+/-- Record every comparison before looking up any of its neighbors. -/
+def OperandIndex.push (index : OperandIndex α) (row : Operands) (value : α) : OperandIndex α := Id.run do
+  let position := index.rows.size
+  let mut occurrences := index.occurrences
+  for term in row.terms do
+    occurrences := occurrences.insert term ((occurrences[term]?.getD #[]).push position)
+  let mut families := index.families
+  for head in row.families do
+    families := families.insert head ((families[head]?.getD #[]).push position)
+  return { rows := index.rows.push (row, value), occurrences, families }
+
+/-- Follow fixed terms and transfer observed coordinate tuples across related
+families. The keys select candidates only. Proofs use the original typed operands. -/
+def OperandIndex.connected [Inhabited α] (index : OperandIndex α) (roots : Array Expr)
+    (neighbors : Expr → Array Expr := fun _ => #[]) : MetaM (Array Nat) := do
+  let mut pending := roots
+  let mut visited : Std.HashSet Nat := {}
+  let mut seen : ExprSet := {}
+  let mut selected := #[]
+  let mut cursor := 0
+  while let some term := pending[cursor]? do
+    cursor := cursor + 1
+    if seen.contains term then continue
+    seen := seen.insert term
+    Core.checkSystem "DCP comparison selection"
+    pending := pending ++ neighbors term
+    let ground := index.occurrences[term]?.getD #[]
+    let templates := index.families[term.getAppFn]?.getD #[]
+    if term.isApp then
+      for position in templates do
+        for head in index.rows[position]!.1.families do
+          let other := mkAppN head term.getAppArgs
+          unless seen.contains other do pending := pending.push other
+    for position in ground ++ templates do
+      if visited.contains position then continue
+      visited := visited.insert position
+      selected := selected.push position
+      let row := index.rows[position]!.1
+      pending := pending ++ row.terms ++ row.families
+  return selected.qsort (· < ·)
 
 /-- A pointwise vector bound supplies exactly its coordinate comparisons.
 Check the whole proposition so a local order instance cannot change the rule. -/
@@ -150,12 +194,11 @@ partial def Facts.add (index : Facts) (proof : Expr) (parameters : Array Expr :=
   if let some cmp ← realComparison? shape then
     let normalized ← normalizeComparisonOperands cmp spend
     let proof ← mkAppOptM ``id #[some normalized, some proof]
-    if parameters.isEmpty then
-      let index ← index.link normalized
-      return { index with
-        exact := index.exact.insert normalized proof
-        comparisons := index.comparisons.push proof }
-    return ← index.insert normalized proof parameters
+    let operands ← comparisonOperands normalized parameters linkKey
+    let template := { proof := ← mkLambdaFVars parameters proof, arity := parameters.size }
+    return { index with
+      exact := if parameters.isEmpty then index.exact.insert normalized proof else index.exact
+      comparisons := index.comparisons.push operands template }
   if let some bound ← vectorBound? shape then
     return ← index.add (← mkAppOptM ``id #[some bound, some proof]) parameters
   if isMatrixPredicate shape then return ← index.insert shape proof parameters
@@ -284,15 +327,19 @@ def Facts.direct? (index : Facts) (goal : Expr) : SearchM (Option Expr) := do
 /-- Instantiate at existing typed operands only. Specialized facts cannot
 supply new indices, so a reindexing lemma cannot grow its own input. -/
 def Facts.atOperands (index : Facts) (goal : Expr) : SearchM (Array Expr) := do
-  let families := #[``LE.le, ``LT.lt, ``Eq].foldl
-    (fun acc name => acc ++ index.templates[name]?.getD #[]) #[]
-  if families.isEmpty then return index.comparisons
-  let sources := #[goal] ++ (← index.comparisons.mapM fun e => do inferType e)
+  if index.comparisons.rows.isEmpty then return #[]
+  let roots := (← comparisonTargets #[goal]).map linkKey
+  let mut result := #[]
+  let mut families := #[]
+  for position in ← index.comparisons.connected roots do
+    let template := index.comparisons.rows[position]!.2
+    if template.arity == 0 then result := result.push template.proof
+    else families := families.push template
+  if families.isEmpty then return result
+  let sources := #[goal] ++ (← result.mapM fun e => do inferType e)
   let targets := (← comparisonTargets sources).map fun target => (target, familyView target)
-  let mut result := index.comparisons
   let mut seen : ExprSet := {}
   for template in families do
-    if template.arity == 0 then continue
     let fact ← template.openFact
     let some cmp ← realComparison? (← inferType fact.proof) | continue
     let patterns ← comparisonTargets #[cmp]

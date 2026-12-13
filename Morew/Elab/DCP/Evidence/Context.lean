@@ -43,7 +43,24 @@ structure ScopedTemplate where
   proof : Expr
   /-- The number of leading arguments to open for specialization. -/
   arity : Nat
+  deriving Inhabited
 
+/-- Discovery keys for a comparison or a conjunction of guards. -/
+structure Operands where
+  /-- Complete terms that connect comparisons. -/
+  terms : Array Expr := #[]
+  /-- Heads of terms depending on quantified indices. -/
+  families : Array Expr := #[]
+  deriving Inhabited
+
+/-- Shared selection of local proofs and projections from the evaluation domain. -/
+structure OperandIndex (α : Type) where
+  /-- Rows in their original order, with their proof or projection information. -/
+  rows : Array (Operands × α) := #[]
+  /-- Comparisons by fixed term. -/
+  occurrences : ExprMap (Array Nat) := {}
+  /-- Quantified comparisons by the head of a varying term. -/
+  families : ExprMap (Array Nat) := {}
 
 /-- Indexed propositions in one scope. Templates have only coordinate and support binders. -/
 structure Facts where
@@ -51,22 +68,10 @@ structure Facts where
   exact : ExprMap Expr := {}
   /-- Closed families grouped by the head of the conclusion. -/
   templates : Std.HashMap Name (Array ScopedTemplate) := {}
-  /-- Canonical scalar comparisons with complete proofs. -/
-  comparisons : Array Expr := #[]
-  /-- Adjacency of normalized operands in ground comparisons. -/
-  links : ExprMap (Array Expr) := {}
+  /-- Ground and quantified comparisons, indexed together before specialization. -/
+  comparisons : OperandIndex ScopedTemplate := {}
   /-- Available finite support memberships. -/
   memberships : Array Expr := #[]
-
-/-- The terms of an admitted guard, abstracted over the evaluation point. -/
-structure DomainGuard where
-  /-- Complete comparison terms that can connect this guard to another one. -/
-  terms : Array Expr := #[]
-  /-- Heads of terms depending on quantified indices. -/
-  families : Array Expr := #[]
-  /-- A single comparison, when the guard itself proves one. -/
-  comparison? : Option Expr := none
-  deriving Inhabited
 
 /-- An index for one left-associated intersection. Positions describe projections,
 so no proof or local hypothesis has to survive a change of search scope. -/
@@ -75,16 +80,12 @@ structure DomainFacts where
   domain : Expr
   /-- A pre-existing domain outside the chain of admitted guards. -/
   hasBase : Bool := false
-  /-- Admitted guards in intersection order. -/
-  guards : Array DomainGuard := #[]
+  /-- Guard projections, with the abstracted comparison for a single scalar bound. -/
+  guards : OperandIndex (Option Expr) := {}
   /-- Predicate to guard position and projections within a joint guard. -/
   positions : ExprMap (Nat × Array Nat) := {}
   /-- Membership families indexed by their fixed target set. -/
   bySet : ExprMap (Array Nat) := {}
-  /-- Ground comparisons by term. -/
-  occurrences : ExprMap (Array Nat) := {}
-  /-- Quantified guards by the head of a varying term. -/
-  families : ExprMap (Array Nat) := {}
   /-- Matrix guards, including positive margins. -/
   matrices : Array Nat := #[]
 
