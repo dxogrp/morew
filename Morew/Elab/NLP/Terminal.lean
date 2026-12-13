@@ -227,6 +227,7 @@ private partial def lower (original : PresentationState) (work : Work)
 
 private def planCore (presentation : PresentationState) (reduce? : Option (Expr → MetaM Expr)) :
     MetaM (Except Domain.DomainError Result) := do
+  let presentation := { presentation with objective := presentation.objectiveFunction }
   let canonical ← presentation.canonicalProblem
   let work : Work := {
     presentation

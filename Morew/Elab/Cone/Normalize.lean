@@ -89,7 +89,8 @@ private meta def literalZero (value zero : Expr) : MetaM Bool := do
   let literal := value.isAppOfArity ``Zero.zero 2 ||
     (value.isAppOfArity ``OfNat.ofNat 3 &&
       (args[1]! == mkRawNatLit 0 || args[1]! == mkNatLit 0))
-  return literal && (← isDefEq value zero)
+  unless literal do return false
+  isDefEq value zero
 
 private meta def subtract (lhs rhs : Expr) : MetaM (Expr × Expr) := do
   let difference := (← mkAppM' nativeDifference #[lhs, rhs]).headBeta

@@ -82,6 +82,7 @@ def prepareTerminalConeForm
     let context ← instantiateLCtxMVars (← getLCtx)
     withLCtx' context do
     let presentation := state.typed.presentation.replaceFVars state.sectionFVars sectionFVars
+    let presentation := { presentation with objective := presentation.objectiveFunction }
     let backend ← makeBackend presentation
     let presentation ← Presentation.normalizeDirectPresentation backend presentation
     match ← Morew.Elab.Cone.Terminal.planWith backend presentation with
