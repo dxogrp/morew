@@ -10,15 +10,16 @@ public import Morew.Reformulation.DCP
 public import Mathlib.LinearAlgebra.Matrix.PosDef
 
 /-!
-# Providing objective certificates
+# Manual certificates
 
 Use `conic using cert`, `qconic using cert`, or `dcp using cert` to supply
-an objective certificate.
+an objective certificate. `dcp` also accepts certificates for individual
+constraints and the evaluation domain.
 -/
 
 @[expose] public section
 
-namespace Examples.Advanced.ObjCertificate
+namespace Examples.Advanced.Certificates
 
 open Morew
 open scoped Matrix
@@ -216,4 +217,4 @@ example : ConcaveOn ℝ {p | certifiedLog.feasible p} (fun p => Real.log p.2) :=
   certifiedLog.dcpForm.obj_concaveOn_feasible rfl
 
 end
-end Examples.Advanced.ObjCertificate
+end Examples.Advanced.Certificates

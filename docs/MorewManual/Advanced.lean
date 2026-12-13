@@ -177,7 +177,7 @@ Each certificate specifies a `domain` and a proof `domain_convex` of its convexi
 For a domain certificate, supply `feasible_mem_domain`, a proof that every
 feasible point belongs to the domain. The checker intersects this domain with
 the inferred domain to obtain the common evaluation domain. Note that this manual
-certificate adds no constraints to the problem. See the {ref "Morew--Examples--Advanced--Objective-certificates--A-certified-evaluation-domain"}[logarithm example].
+certificate adds no constraints to the problem. See the {ref "Morew--Examples--Advanced--Manual-certificates--A-certified-evaluation-domain"}[logarithm example].
 
 For objective and constraint certificates, supply `derivation`, a
 `DCP.Derivation` or `DCP.ConstraintDerivation`, respectively. The domain of
