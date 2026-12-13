@@ -88,16 +88,18 @@ private def rewriteConstraintCore (presentation : PresentationState) (index : Na
   let oldRows := presentation.constraints.map (·.predicate)
   let source := oldRows[index]!
   let (objective, retainedRows) ← match auxiliary? with
-    | none => pure (presentation.objective, oldRows)
+    | none => pure (presentation.objectiveFunction, oldRows)
     | some _ => withLocalDeclD `point nextDomain fun point => do
       let original ← mkAppM ``Prod.fst #[point]
-      let objective ← mkLambdaFVars #[point] (mkApp presentation.objective original)
+      let objective ← mkLambdaFVars #[point] (mkApp presentation.objectiveFunction original)
       let retained ← oldRows.mapM fun row => do
         mkLambdaFVars #[point] (mkApp row original)
       pure (objective, retained)
   let nextRows := splice retainedRows index rows
   let feasible ← mkFeasibleFunction nextDomain nextRows
-  let targetProblem ← mkAppM ``Morew.Problem.mk #[objective, feasible]
+  -- The function alone need not carry the declared OrderDual codomain.
+  let targetProblem ← mkAppOptM ``Morew.Problem.mk
+    #[some nextDomain, some presentation.valueType, some objective, some feasible]
   let (natural, primitive) ← match auxiliary? with
     | none => pure (oldProblem, none)
     | some _ => do
@@ -156,8 +158,10 @@ private def rewriteConstraintCore (presentation : PresentationState) (index : Na
     mkLambdaFVars #[point] proof
   let objectiveEq ← withLocalDeclD `point nextDomain fun point => do
     mkLambdaFVars #[point] (← mkEqRefl (mkApp objective point))
-  let normalization ← mkAppM ``Morew.pointwiseEquiv
-    #[natural, targetProblem, objectiveEq, feasibleIff]
+  -- Infer from the two problems. The kernel checks the pointwise proofs
+  -- without the elaborator expanding a finite sum in the objective.
+  let builder ← mkAppM ``Morew.pointwiseEquiv #[natural, targetProblem]
+  let normalization := mkApp2 builder objectiveEq feasibleIff
   let equiv ← match primitive with
     | none => pure normalization
     | some primitive => mkAppM ``Morew.GlobalEquiv.trans #[primitive, normalization]
@@ -198,7 +202,9 @@ def rewriteConstraintContextual (presentation : PresentationState) (index : Nat)
     throwError "conditional conic certificate does not match the selected row and retained constraints"
   checkWithKernel conditionalIff
   let feasible ← mkFeasibleFunction domain nextRows
-  let targetProblem ← mkAppM ``Morew.Problem.mk #[presentation.objective, feasible]
+  let objective := presentation.objectiveFunction
+  let targetProblem ← mkAppOptM ``Morew.Problem.mk
+    #[some domain, some presentation.valueType, some objective, some feasible]
   let feasibleIff ← withLocalDeclD `point domain fun point => do
     let proof ← proveIff (mkAndN (applyRows oldRows point).toList)
       (mkAndN (applyRows nextRows point).toList) (fun h => do
@@ -218,9 +224,9 @@ def rewriteConstraintContextual (presentation : PresentationState) (index : Nat)
         mkAndIntroN (before ++ #[selected] ++ after).toList)
     mkLambdaFVars #[point] proof
   let objectiveEq ← withLocalDeclD `point domain fun point => do
-    mkLambdaFVars #[point] (← mkEqRefl (mkApp presentation.objective point))
-  let equiv ← instantiateMVars (← mkAppM ``Morew.pointwiseEquiv
-    #[oldProblem, targetProblem, objectiveEq, feasibleIff])
+    mkLambdaFVars #[point] (← mkEqRefl (mkApp objective point))
+  let builder ← mkAppM ``Morew.pointwiseEquiv #[oldProblem, targetProblem]
+  let equiv ← instantiateMVars (mkApp2 builder objectiveEq feasibleIff)
   if equiv.hasMVar then
     throwError "conditional constraint replacement contains unresolved metavariables"
   checkWithKernel equiv

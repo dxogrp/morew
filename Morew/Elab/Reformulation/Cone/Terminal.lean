@@ -67,10 +67,13 @@ private def materializeTerminalConeForm (adapter : TerminalAdapter) (artifactSte
 /-- Elaborate an objective certificate against its backend's expected type. -/
 def elaborateObjectiveCertificate (provided : Term) (expected : Expr) : TermElabM Expr :=
   withRef provided do
-    let proof ← elabTermEnsuringType provided expected
-    synthesizeSyntheticMVarsNoPostponing
-    if (← getThe Core.State).messages.hasErrors then throwAbortTerm
-    return ← instantiateMVars proof
+    let elaborate (type : Expr) : TermElabM Expr := do
+      let proof ← elabTermEnsuringType provided type
+      synthesizeSyntheticMVarsNoPostponing
+      if (← getThe Core.State).messages.hasErrors then throwAbortTerm
+      instantiateMVars proof
+    let proof ← elabWithSymbolicSums expected elaborate "objective certificate"
+    mkExpectedTypeHint proof expected
 
 /-- Plan the complete exact conversion and request all generated local names.
 Build the backend in the current section context before normalizing the objective. -/
@@ -82,6 +85,7 @@ def prepareTerminalConeForm
     let context ← instantiateLCtxMVars (← getLCtx)
     withLCtx' context do
     let presentation := state.typed.presentation.replaceFVars state.sectionFVars sectionFVars
+    let presentation := { presentation with objective := presentation.objectiveFunction }
     let backend ← makeBackend presentation
     let presentation ← Presentation.normalizeDirectPresentation backend presentation
     match ← Morew.Elab.Cone.Terminal.planWith backend presentation with

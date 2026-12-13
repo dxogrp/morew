@@ -53,6 +53,40 @@ example : maximumNLP.nlpForm.data.toProblem = maximumNLP := maximumNLP.nlpForm.r
 example (x y : ℝ) : maximumConic.objective (x, y) = x - y := rfl
 example (x y : ℝ) : maximumNLP.objective (x, y) = x - y := rfl
 
+-- Concrete dimensions must stay symbolic during certification and row replacement.
+def total :=
+  problem (x : Fin 500 → ℝ)
+    maximize ∑ i, x i
+    subject to
+      budget : ∑ i, x i ≤ 5
+      bound : |x 0| ≤ 1
+
+reformulation totalConic : total := by conic
+reformulation totalQuadConic : total := by qconic
+reformulation totalNLP : total := by
+  nlp at bound
+  nlp
+
+example : totalConic.conicForm.data.sense = .maximize := rfl
+example : totalQuadConic.quadConicForm.data.sense = .maximize := rfl
+example : totalNLP.nlpForm.data.sense = .maximize := rfl
+example : totalConic.conicForm.data.toProblem = totalConic := totalConic.conicForm.represents
+example : totalQuadConic.quadConicForm.data.toProblem = totalQuadConic :=
+  totalQuadConic.quadConicForm.represents
+example : totalNLP.nlpForm.data.toProblem = totalNLP := totalNLP.nlpForm.represents
+
+def squaredLoss :=
+  problem (x : Fin 500 → ℝ)
+    minimize ∑ i, x i ^ 2
+    subject to fixed : x 0 = 5
+
+reformulation lossNLP : squaredLoss := by nlp
+reformulation lossQuadConic : squaredLoss := by qconic
+
+example : lossNLP.nlpForm.data.toProblem = lossNLP := lossNLP.nlpForm.represents
+example : lossQuadConic.quadConicForm.data.toProblem = lossQuadConic :=
+  lossQuadConic.quadConicForm.represents
+
 def directRelations :=
   problem (x : ℝ)
     minimize x

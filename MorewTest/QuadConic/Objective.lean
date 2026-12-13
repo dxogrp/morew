@@ -105,6 +105,11 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   assertQuadratic (← `(fun (w : Fin 0 → ℝ) =>
     fun x : ℝ => ∑ i, w i * x^2)) 1 .maximize
 
+-- A parent operation consumes the curvature of the complete sum.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  assertQuadratic (← `(fun x : ℝ =>
+    x - (∑ i ∈ Finset.range (250 + 250), (x - i)^2) / 2)) 0 .maximize
+
 /-! Bounded parameter evidence is retained within the exact finite support. -/
 
 run_cmd Lean.Elab.Command.liftTermElabM do

@@ -808,16 +808,11 @@ private def certifyCore (source : Expr) : CertifyM Certificate := do
   let domain := result.domain
   unless ← Domain.Evidence.complete proof do
     reject source .unresolved "smoothness construction left unresolved metavariables or placeholders"
-  let function ← certificateFunction proof
-  unless ← isDefEq function source do
-    reject source .invalidInstance "certificate does not prove smoothness of the original function"
-  -- Construct the target with fixed order, domain, and instances.
+  -- Let the kernel compare the proof with the exact source, domain and
+  -- instances. Unifying a projected objective can enumerate a finite sum.
   let expected ← Space.withCanonicalSpaces #[decision] <|
     mkAppM ``ContDiffOn #[q(ℝ), q((2 : WithTop ℕ∞)), source, domain]
-  unless ← isDefEq (← inferType proof) expected do
-    reject source .invalidInstance "certificate does not establish the exact C² target"
-  let proof ← if (← get).steps == 0 then pure proof else
-    mkAppOptM ``id #[some expected, some proof]
+  let proof := mkExpectedPropHint proof expected
   checkWithKernel proof
   for evidence in #[result.isOpen, result.included] do
     unless ← Domain.Evidence.complete evidence do
