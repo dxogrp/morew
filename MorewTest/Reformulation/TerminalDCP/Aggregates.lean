@@ -51,6 +51,15 @@ def largeMaxSum := problem (x : Fin 500 → ℝ) maximize ∑ i, -(x i ^ 2)
 
 reformulation certifiedLargeMaxSum : largeMaxSum := by dcp
 
+def boundedLeastSquares := problem (x : Fin 500 → ℝ)
+  minimize ∑ i, (x i - 1) ^ 2
+  subject to
+    upper : ∑ i, x i ^ 2 ≤ 100
+
+reformulation certifiedLeastSquaresEpigraph : boundedLeastSquares := by
+  epigraph t
+  dcp
+
 def residualNorm {m n : ℕ} (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ) :=
   problem (x : Fin n → ℝ)
     minimize ‖WithLp.toLp 2 (A *ᵥ x - b)‖

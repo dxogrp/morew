@@ -301,7 +301,7 @@ def checkedPointwiseNormalization (sourceName : Name)
   let objectiveEquality := mkExpectedPropHint (← instantiateMVars objectiveEquality) objectiveType
   let feasibleIff ← elabTerm proofSyntax (some feasibleType)
   synthesizeSyntheticMVarsNoPostponing
-  let feasibleIff ← instantiateMVars feasibleIff
+  let feasibleIff := mkExpectedPropHint (← instantiateMVars feasibleIff) feasibleType
   let equiv ← mkAppM ``Morew.pointwiseEquiv
     #[semantic, canonical, objectiveEquality, feasibleIff]
   let normalization : Morew.Elab.Reformulation.PointwiseNormalization := {
