@@ -19,6 +19,38 @@ open MorewTest.DCP.Check
 
 noncomputable section
 
+-- A failed composition rolls back auxiliary simplification lemmas.
+-- The next variant must reconstruct any fixed ranges that used them.
+private def gain (a : ℝ) : ℝ := Real.exp a
+
+@[morew_dcp] private def gainAtom :
+    Atom {a | a ∈ (Set.univ : Set ℝ) ∧ a ∈ (Set.univ : Set ℝ)} .convex gain where
+  sound := by
+    have hu : {a | a ∈ (Set.univ : Set ℝ) ∧ a ∈ (Set.univ : Set ℝ)} = Set.univ := by ext; simp
+    rw [hu]
+    exact Atoms.exp.sound
+  ranges := [{ target := Set.Ioi 0, sound := fun x _ => Real.exp_pos x }]
+
+attribute [local irreducible] gain in
+run_elab assertDCP (← `(fun (a x : ℝ) => ((gain a + 1) * Real.exp x) ^ 2)) .convex 1
+
+-- Computing optional ranges must not prevent use of the atom itself.
+private def delayed : ℕ → List (RangeFact Set.univ Real.exp)
+  | 0 => []
+  | n + 1 => delayed n
+
+private def delayedExp : Atom Set.univ .convex Real.exp where
+  sound := convexOn_exp
+  ranges := { target := Set.univ, sound := fun _ _ => Set.mem_univ _ } :: delayed 100000
+
+section
+attribute [-morew_dcp] Morew.DCP.Atoms.exp
+attribute [local morew_dcp] delayedExp
+
+run_elab assertDCP (← `(fun x : ℝ => (1 + Real.exp x) ^ 2)) .convex
+
+end
+
 private def rise (x : ℝ) : ℝ := Real.exp x
 
 @[morew_dcp] private def riseAtom : Atom Set.univ .convex rise where

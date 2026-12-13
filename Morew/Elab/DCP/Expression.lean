@@ -43,12 +43,22 @@ meta def OutputRanges.join (left right : OutputRanges) : OutputRanges :=
         entries := entries.push entry
     return { entries }
 
-/-- Close each proof over a sum index, membership, coordinate or local definition. -/
-meta def OutputRanges.bind (ranges : OutputRanges) (close : Expr → MetaM Expr)
-    (binder : Bool := true) : MetaM OutputRanges := do
+/-- Only domain-independent bounds can justify a fixed scalar's sign. -/
+meta def OutputRanges.independentProofs (ranges : OutputRanges) : Array Expr :=
+  ranges.entries.filterMap fun r => if r.independent then some r.proof else none
+
+/-- Close a local definition without adding an index to the range. -/
+meta def OutputRanges.closeLet (ranges : OutputRanges) (close : Expr → MetaM Expr) :
+    MetaM OutputRanges := do
   let entries ← ranges.entries.mapM fun r => do
-    return { proof := ← close r.proof, arity := if binder then r.arity + 1 else r.arity
-             : Evidence.Search.Range }
+    return { r with proof := ← close r.proof }
+  return { entries }
+
+/-- A fact independent of the index or its support needs no specialization. -/
+meta def OutputRanges.abstractBinder (ranges : OutputRanges) (x : Expr) : MetaM OutputRanges := do
+  let entries ← ranges.entries.mapM fun r => do
+    unless r.proof.containsFVar x.fvarId! do return r
+    return { r with proof := ← mkLambdaFVars #[x] r.proof, arity := r.arity + 1 }
   return { entries }
 
 /-- A certified expression and the established ranges available to parents. -/
@@ -79,6 +89,7 @@ meta structure Context where
   /-- Independent local facts, collected once before examining any alternatives. -/
   parameters? : Option Evidence.Search.Facts
   private nodes : IO.Ref (ExprMap Node)
+  private fixed : IO.Ref (PersistentExprMap OutputRanges)
   private memo : IO.Ref (PersistentExprMap (List (Summary Result)))
   private failures : IO.Ref (ExprMap (List (Summary Expr.Error)))
 
@@ -93,7 +104,7 @@ meta def Context.create (session : AnalysisContext) (domain : DomainContext)
       pure (some facts)
     else pure none
   return { domain, session, parameters?, nodes := ← IO.mkRef {}, memo := ← IO.mkRef {},
-           failures := ← IO.mkRef {} }
+           fixed := ← IO.mkRef {}, failures := ← IO.mkRef {} }
 
 /-- Scoped parameters and support assumptions cannot escape the binder. -/
 meta def Context.enterBinder (ctx : Context) : MetaM Context :=
@@ -104,6 +115,14 @@ meta def tick (ctx : Context) (expression : Expr)
     (phase : WorkKind := .expression) : CheckM Unit := do
   unless ← charge ctx.session phase do
     reject expression (ctx.session.evidenceFailure .steps)
+
+/-- Fixed leaves of an affine expression are shared within the current scope. -/
+meta def Context.memoizeRanges (ctx : Context) (body : Expr) (compute : CheckM OutputRanges) :
+    CheckM OutputRanges := do
+  if let some ranges := (← ctx.fixed.get).find? body then return ranges
+  let ranges ← compute
+  ctx.fixed.modify (·.insert body ranges)
+  return ranges
 
 /-- Intern normalized source nodes within the current binder and domain. -/
 meta def Context.node (ctx : Context) (point original : Expr) : CheckM Node := do
@@ -128,8 +147,11 @@ meta def CheckM.runCatching (action : CheckM α) (expression : Expr) :
 meta def attempt (ctx : Context) (expression : Expr) (action : CheckM α) :
     CheckM (Except Expr.Error α) := do
   let saved ← ctx.memo.get
+  let fixed ← ctx.fixed.get
   let result ← liftM (m := MetaM) <| State.withIsolatedMVars (action.runCatching expression)
-  if let .error _ := result then ctx.memo.set saved
+  if let .error _ := result then
+    ctx.memo.set saved
+    ctx.fixed.set fixed
   return result
 
 /-- Compute a curvature once per shared node. An explicit selection applies

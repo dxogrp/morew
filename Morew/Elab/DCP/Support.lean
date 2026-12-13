@@ -77,6 +77,7 @@ meta def affine (ctx : Context) (source : Expr) : MetaM (Except Expr.Error Expr)
       reduce := fun point e keep => Normalize.reduce point e keep
       substituteLet := fun _ _ value body => pure (body.instantiate1 value)
       finiteInstances := Expr.sourceFiniteInstancesSyntax
+      memoize := true
       diagnoseOperands := false }
     let result ← liftM (m := MetaM) <|
       Affine.reifyAffineWith source policy { nonzeroEvidence? := some (proveEvidence? ctx) }
@@ -107,11 +108,48 @@ meta def withMatrixAffine (ctx : Context) (source argument : Expr)
   let (group, module) ← Affine.Space.canonicalSpace type
   withInstances `_dcpMatrix [group, module] certify
 
-/-- Project the proved range list exactly once after validating the input
-domain. Only closed proofs on the current evaluation domain are retained. -/
+-- A restricted atom maps its original list of ranges. Allow such reductions,
+-- but leave the remaining evidence search intact if a computed tail is slow.
+private meta def exposeRanges (list : Expr) : MetaM Expr := do
+  if list.isAppOf ``List.cons || list.isAppOf ``List.nil then return list
+  Core.checkSystem "DCP range list exposure"
+  let ctx ← readThe Core.Context
+  let elapsed := (← IO.getNumHeartbeats) - ctx.initHeartbeats
+  let allowance := if ctx.maxHeartbeats == 0 then 100_000
+    else min 100_000 ((ctx.maxHeartbeats - elapsed) / 4)
+  if allowance == 0 then return list
+  let saved ← saveState
+  tryCatchRuntimeEx
+    (withTheReader Core.Context (fun ctx => { ctx with maxHeartbeats := elapsed + allowance })
+      (whnf list))
+    fun error => do
+      saved.restore
+      setEnv saved.core.env
+      unless error.isMaxRecDepth || error.isMaxHeartbeat do throw error
+      Core.checkSystem "DCP range list exposure"
+      return list
+
+/-- Project the proved ranges after validating the input domain. For a fixed
+expression, check the domain only if a range would be available. -/
 meta def outputRanges (ctx : Context) (point body source : Expr) (app : Match.Application)
-    (range : Expr) : MetaM OutputRanges := do
-  let mut list ← whnf (← mkProjection app.atom `ranges)
+    (range? : Option Expr := none) (fixedInputs : CheckM OutputRanges := pure {}) :
+    CheckM OutputRanges := do
+  let mut list ← exposeRanges (← mkProjection app.atom `ranges)
+  unless list.isAppOf ``List.cons do return {}
+  -- Parameter signs require a proof independent of the evaluation domain.
+  -- A domain-relative bound is still useful to a parent composition.
+  let getRange : CheckM (Expr × Bool) := do
+    if let some proof := range? then return (proof, false)
+    let goal ← Evidence.Search.reduceMembership (← mkAppM ``Set.Mem #[app.domain, app.argument])
+    if let some proof ← proveEvidence? ctx goal then return (proof, true)
+    -- Only a nested fixed atom needs its children's ranges. Reuse those
+    -- proofs for both the parameter check and the domain-relative fallback.
+    let inputs ← fixedInputs
+    let facts := inputs.independentProofs
+    if !facts.isEmpty then
+      if let .ok proof ← proveEvidence ctx goal facts then return (proof, true)
+    pure (← inputRange ctx source app inputs, false)
+  let (range, independent) ← getRange
   let mut entries := #[]
   let mut seen : ExprSet := {}
   let function ← mkLambdaFVars #[point] body
@@ -123,13 +161,18 @@ meta def outputRanges (ctx : Context) (point body source : Expr) (app : Match.Ap
     if !seen.contains target then
       seen := seen.insert target
       let sound ← mkProjection fact `sound
-      let proof ← mkAppOptM ``Set.MapsTo.comp
-        #[none, none, none, some ctx.domain.domain, some app.domain, some target,
-          some source, some app.function, some sound, some range]
-      let type ← mkAppM ``Set.MapsTo #[function, ctx.domain.domain, target]
-      entries := entries.push { proof := ← mkAppOptM ``id #[some type, some proof]
-                                : Evidence.Search.Range }
-    list ← whnf args[2]!
+      if independent then
+        let type ← Evidence.Search.reduceMembership (← mkAppM ``Set.Mem #[target, body])
+        let proof := mkExpectedPropHint (mkApp2 sound app.argument range) type
+        entries := entries.push { proof, independent := true : Evidence.Search.Range }
+      else
+        let proof ← mkAppOptM ``Set.MapsTo.comp
+          #[none, none, none, some ctx.domain.domain, some app.domain, some target,
+            some source, some app.function, some sound, some range]
+        let type ← mkAppM ``Set.MapsTo #[function, ctx.domain.domain, target]
+        -- Matching already checked the complete source. Avoid unfolding it again.
+        entries := entries.push { proof := mkExpectedPropHint proof type : Evidence.Search.Range }
+    list ← exposeRanges args[2]!
   return { entries }
 
 /-- Read the monotonicity relation and its proof from a matched atom. -/

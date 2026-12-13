@@ -43,6 +43,20 @@ run_elab do
     mkLambdaFVars #[x] term
   check source (← univDomain source) .convex
 
+-- A failed alternative must not consume work for unvisited coordinates.
+-- The range of a dot product also stays symbolic at a literal dimension.
+open Qq in
+run_elab do
+  let norm := q(fun x : Fin 10000 → ℝ => Morew.Fn.norm2 x ^ 2)
+  check norm (← univDomain norm) .convex
+  let dot := q(fun x : Fin 500 → ℝ => dotProduct x x)
+  check dot (← univDomain dot) .convex
+  let sum := q(fun x : Fin 10000 → ℝ => (∑ i, Real.exp (x i)) ^ 2)
+  check sum (← univDomain sum) .convex
+  let maximum := q(fun x : Fin 10000 → ℝ =>
+    (Finset.univ.sup' Finset.univ_nonempty (fun i => Real.exp (x i))) ^ 2)
+  check maximum (← univDomain maximum) .convex
+
 -- Each call checks its own domain. A strict bound cannot leak to a weaker domain.
 run_elab do
   let source ← MorewTest.Affine.elaborate (← `(fun x : ℝ => Real.log x))
@@ -157,6 +171,31 @@ run_elab do
     (scaledExp a x) ^ 2)) .convex 2
   assertRejected (← `(fun (a : ℝ) (_h : 0 ≤ a ∨ False) (x : ℝ) =>
     (scaledExp a x) ^ 2)) .convex 2
+
+-- A fixed child contributes its registered range only on the atom's domain.
+run_elab do
+  assertDCP (← `(fun (a : ℝ) (_ha : 0 < a) (x : ℝ) =>
+    (Real.exp x + (2 * Morew.Fn.klDiv 1 a + 1)) ^ 2)) .convex 2
+  assertDCP (← `(fun (a : ℝ) (_ha : 0 < a) (x : ℝ) =>
+    let k := Morew.Fn.klDiv 1 a
+    ((1 + k) * Real.exp x) ^ 2)) .convex 2
+  assertDCP (← `(fun (a : ℝ) (_ha : 0 < a) (x : ℝ) =>
+    (Real.exp x + Morew.Fn.klDiv 1 (1 + Morew.Fn.klDiv 1 a)) ^ 2)) .convex 2
+  assertDCP (← `(fun (a : ℝ) (_ha : 0 < a) (x : ℝ) =>
+    (max x (Morew.Fn.klDiv 1 a)) ^ 2)) .convex 2
+  assertRejected (← `(fun (a : ℝ) (_ha : 0 ≤ a) (x : ℝ) =>
+    (Real.exp x + Morew.Fn.klDiv 1 a) ^ 2)) .convex 2
+
+-- An affine shortcut must retain parameter bounds under a sum. The
+-- coefficient is fixed, but its proof depends on the summation index.
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun (a : Fin 3 → ℝ) (_ha : ∀ i, 0 < a i)
+      (x : ℝ) => (Real.exp x + ∑ i, Morew.Fn.klDiv 1 (a i) * x) ^ 2))
+  let domain ← MorewTest.Affine.elaborate (← `(Set.Ici (0 : ℝ)))
+  let convexity ← MorewTest.Affine.elaborate (← `(convex_Ici (𝕜 := ℝ) (0 : ℝ)))
+  lambdaBoundedTelescope source 2 fun _ f => check f { domain, convexity } .convex
+  assertDCP (← `(fun (n : ℕ) (a : Fin n → ℝ) (_ha : ∀ i, 0 < a i) (x : ℝ) =>
+    Morew.Fn.geoMean (fun i => Morew.Fn.klDiv 1 (a i)) * Real.exp x)) .convex 3
 
 -- Unresolved expressions fail without assigning any caller metavariables.
 run_elab do

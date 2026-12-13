@@ -54,18 +54,20 @@ where
         let close := fun e => mkLetFVars #[binding] e (generalizeNondepLet := false)
         return {
           derivation := ← deferProof do close (← child.derivation.build)
-          ranges := ← child.ranges.bind close false }
+          ranges := ← child.ranges.closeLet close }
     if let some selection := selection? then
       let app ← matchAtom ctx point body selection
       return ← compose ctx point body required app
-    if !(← Expr.depends point body) then
+    -- Fixed expressions have a constant certificate independently of any
+    -- atom. A matching atom can still certify a range used by the parent.
+    let constant? ← if ← Expr.depends point body then pure none else do
       let certificate := application ``Morew.DCP.Derivation.const
         #[.inl ctx.domain.convexity, .inl body]
-      return { derivation := ← finish ctx point body certificate required }
+      pure (some (← finish ctx point body certificate required))
 
     -- Match every compatible declaration in stable order. A successful
     -- variant can supply a bound absent from the chosen curvature proof.
-    let mut chosen? : Option Result := none
+    let mut chosen? : Option Result := constant?.map fun derivation => { derivation }
     let mut matchError? : Option Expr.Error := none
     let mut failure? : Option Expr.Error := none
     for entry in ← Registry.candidateEntries body (some point) do
@@ -74,7 +76,13 @@ where
           (matchAtom ctx point body (.declaration entry.declaration)).run
         match matched with
         | .error error => return Except.error error
-        | .ok app => return .ok (← compose ctx point body required app)
+        | .ok app =>
+          if let some derivation := constant? then
+            let source ← mkLambdaFVars #[point] app.argument
+            let ranges ← outputRanges ctx point body source app
+              (fixedInputs := fixedInputRanges ctx point app.argument)
+            return .ok { derivation, ranges }
+          return .ok (← compose ctx point body required app)
       match result with
       | .ok (.ok summary) =>
         chosen? := some (match chosen? with
@@ -88,7 +96,13 @@ where
             else pure error
           else pure error
         matchError? := some (preferEvidenceFailure (matchError?.getD error) error)
-    if let some summary := chosen? then return summary
+    if let some summary := chosen? then
+      -- An affine input can bypass coordinate composition. The sign of a
+      -- minimum or maximum still depends on the ranges of fixed operands.
+      let extremum := body.isAppOfArity ``Min.min 4 || body.isAppOfArity ``Max.max 4
+      if constant?.isNone && !extremum then return summary
+      let ranges ← structuralRanges ctx point body
+      return { summary with ranges := summary.ranges.join ranges }
     match ← attempt ctx body (arithmetic ctx point body required) with
     | .ok result => return result
     | .error error =>
@@ -96,10 +110,70 @@ where
       let error := markOperandFailure body error
       throwThe Expr.Error (preferEvidenceFailure (primary.getD error) error)
 
+  -- Keep explicitly supplied coordinates and indexed families symbolic.
+  -- No index is enumerated to infer a fixed atom's input domain.
+  fixedInputRanges (ctx : Check.Context) (point argument : Expr) : CheckM OutputRanges := do
+    if let .lam name index value info := argument then
+      unless value.hasLooseBVars do return ← fixedRanges ctx point #[value]
+      return ← withLocalDecl name info index fun i => do
+        let ranges ← fixedRanges (← ctx.enterBinder) point #[value.instantiate1 i]
+        ranges.abstractBinder i
+    unless argument.isAppOfArity ``Matrix.vecCons 4 do
+      return ← fixedRanges ctx point #[argument]
+    let mut operands := #[]
+    let mut tail := argument
+    while tail.isAppOfArity ``Matrix.vecCons 4 do
+      operands := operands.push tail.appFn!.appArg!
+      tail := tail.appArg!
+    fixedRanges ctx point operands
+
+  fixedRanges (ctx : Check.Context) (point : Expr) (operands : Array Expr) :
+      CheckM OutputRanges := do
+    let mut ranges : OutputRanges := {}
+    for operand in operands do
+      let node ← ctx.node point operand
+      let operand := node.body
+      unless operand.isLet || (operand.isApp && !operand.isAppOf ``OfNat.ofNat) do continue
+      unless ← isDefEq node.type q(ℝ) do continue
+      let child ← if ← Expr.depends point operand then
+          structuralRanges ctx point operand
+        else pure (← analyze ctx point operand .constant).ranges
+      ranges := ranges.join child
+    return ranges
+
+  -- A direct affine proof does not visit the scalar expression graph.
+  -- Recover fixed leaves only along edges used by structural sign rules.
+  structuralRanges (ctx : Check.Context) (point body : Expr) : CheckM OutputRanges :=
+    ctx.memoizeRanges body do
+      if let .letE _ _ value rest _ := body then
+        return ← fixedRanges ctx point #[rest.instantiate1 value]
+      let sum := body.isAppOfArity ``Finset.sum 5
+      if sum || body.isAppOfArity ``Finset.sup' 6 || body.isAppOfArity ``Finset.inf' 6 then
+        let args := body.getAppArgs
+        let index := args[if sum then 0 else 1]!
+        let set := args[3]!
+        if ← Expr.depends point set then return {}
+        return ← withLocalDeclD `i index fun i => do
+          let member ← mkAppM ``Membership.mem #[set, i]
+          withLocalDeclD `hi member fun hi => do
+            let ranges ← fixedRanges (← ctx.enterBinder) point #[mkApp body.appArg! i]
+            (← ranges.abstractBinder hi).abstractBinder i
+      fixedRanges ctx point (Evidence.Search.signOperands body)
+
   compose (ctx : Check.Context) (point body : Expr) (required : Curvature)
       (app : Match.Application) : CheckM Result := do
     let source ← mkLambdaFVars #[point] app.argument
-    let domainProof := inputRange ctx source app
+    -- Direct and monotone composition may ask for the same input domain.
+    -- Retry only when a child supplied different checked range proofs.
+    let failures ← IO.mkRef ([] : List (OutputRanges × Expr.Error))
+    let domainProof (ranges : OutputRanges) : CheckM Expr := do
+      for (previous, error) in ← failures.get do
+        if previous.entries.isEqv ranges.entries (fun a b =>
+            a.arity == b.arity && a.proof == b.proof) then
+          throwThe Expr.Error error
+      tryCatchThe Expr.Error (inputRange ctx source app ranges) fun error => do
+        failures.modify ((ranges, error) :: ·)
+        throwThe Expr.Error error
     let composeArguments (constantInputs : Bool) : CheckM Result := do
       let inputCurvature := if constantInputs then Curvature.constant else .affine
       let (certificate, ranges, range) ← if ← isDefEq app.inputType (mkConst ``Real) then do
@@ -319,7 +393,7 @@ where
     let (symbolic, uniform) ← withLocalDeclD `i index fun i => do
       let result ← attempt ctx argument do
         let (derivation, ranges) ← deriveAt (← ctx.enterBinder) i
-        return (← abstractProof i derivation, ← ranges.bind (mkLambdaFVars #[i] ·))
+        return (← abstractProof i derivation, ← ranges.abstractBinder i)
       return (i, result)
     match uniform with
       | .ok result => return result
@@ -328,11 +402,10 @@ where
         unless indexShape.isAppOfArity ``Fin 1 do throwThe Expr.Error error
         let some n ← getNatValue? (← whnf indexShape.getAppArgs[0]!) | throwThe Expr.Error error
         tick ctx argument
-        unless ← charge ctx.session .expression n do
-          reject argument (ctx.session.evidenceFailure .steps)
         let mut values := #[]
         let mut ranges : OutputRanges := {}
         for k in [:n] do
+          tick ctx argument
           let i ← mkAppM ``Fin.ofNat #[mkNatLit n, mkNatLit k]
           let (derivation, childRanges) ← tryCatchThe Expr.Error (deriveAt ctx i) fun specialized => do
             -- A symbolic failure on one operand can disappear at a concrete index.
@@ -357,7 +430,8 @@ where
       if let .ok certificate ← liftM (m := MetaM) (affine ctx source) then
         let certificate := application ``Morew.DCP.Derivation.ofAffine
           #[.inl certificate, .inl ctx.domain.convexity]
-        return { derivation := ← finish ctx point body certificate required }
+        return { derivation := ← finish ctx point body certificate required
+                 ranges := ← structuralRanges ctx point body }
     if head == some ``Neg.neg && args.size == 3 then
       let value : Q(ℝ) := args[2]!
       unless (← Expr.operationPrefixMismatch? body q(-$value) 1).isNone do
@@ -401,6 +475,8 @@ where
       let scalar : Q(ℝ) := if division then q($coefficient⁻¹) else coefficient
       let signGoal (nonnegative : Bool) :=
         if nonnegative then RealOrder.le q(0) scalar else RealOrder.le scalar q(0)
+      let ranges ← fixedRanges ctx point #[coefficient]
+      let facts := ranges.independentProofs
       let scaled : CheckM (Result × Certificate) := do
         let mut failure? : Option Expr.Error := none
         let mut signLimit? : Option (Expr × Evidence.Failure) := none
@@ -408,7 +484,7 @@ where
         for nonnegative in #[true, false] do
           let goal := signGoal nonnegative
           let signed ← attempt ctx body do
-            match ← proveEvidence ctx goal with
+            match ← proveEvidence ctx goal facts with
             | .error failure => return Except.error failure
             | .ok sign =>
               let child ← analyze ctx point value (if nonnegative then required else required.neg)
@@ -454,8 +530,9 @@ where
           throwError "unsupported multiplication or division instance"
         mkLambdaFVars #[x] proof
       let result := application ``Morew.DCP.Derivation.transport #[.inr result, .inl equality]
-      return { child with
-        derivation := ← finish ctx point body result required }
+      return {
+        derivation := ← finish ctx point body result required
+        ranges := child.ranges.join ranges }
     if head == some ``Finset.sum && args.size == 5 then
       let set := args[3]!
       let (family, ranges) ← supportFamily ctx point args[0]! set args[4]! required
@@ -501,7 +578,7 @@ where
             return (⟨pure (← mkLambdaFVars #[hi] impossible)⟩, {})
         let child ← analyze (← ctx.enterBinder) point (mkApp terms i) required
         return (← abstractProof hi child.derivation,
-          ← child.ranges.bind (mkLambdaFVars #[hi] ·))
+          ← child.ranges.abstractBinder hi)
 
 
 end Morew.Elab.DCP
