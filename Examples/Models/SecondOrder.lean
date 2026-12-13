@@ -6,6 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 -- ANCHOR: nonnegLSSetup
 module
 
+public import Morew.Reformulation.DCP
 public import Morew.Reformulation.Conic
 open Morew
 open scoped Matrix
@@ -41,10 +42,15 @@ noncomputable def nonnegLS (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ) 
       nonneg : x ≥ 0
 -- ANCHOR_END: nonnegLS
 
--- ANCHOR: conicNonnegLS
+-- ANCHOR: dcpNonnegLS
 variable (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ)
 
-reformulation conicNonnegLS : (nonnegLS A b) := by
+reformulation dcpNonnegLS : (nonnegLS A b) := by
+  dcp
+-- ANCHOR_END: dcpNonnegLS
+
+-- ANCHOR: conicNonnegLS
+reformulation conicNonnegLS : (dcpNonnegLS A b) := by
   epigraph t as residualBound
   conic at residualBound
   rename residualBound_conic_1 to residualCone
@@ -52,10 +58,16 @@ reformulation conicNonnegLS : (nonnegLS A b) := by
 -- ANCHOR_END: conicNonnegLS
 
 -- ANCHOR: nonnegLSCertificate
-noncomputable example : GlobalEquiv (nonnegLS A b) (conicNonnegLS A b) :=
-  conicNonnegLS.equiv A b
+example : IsDCP (dcpNonnegLS A b) := dcpNonnegLS.isDCP A b
 example : IsConic (conicNonnegLS A b) := conicNonnegLS.isConic A b
+
+noncomputable example : GlobalEquiv (nonnegLS A b) (conicNonnegLS A b) :=
+  (dcpNonnegLS.equiv A b).trans (conicNonnegLS.equiv A b)
 -- ANCHOR_END: nonnegLSCertificate
+
+-- Recover x by dropping the epigraph variable t.
+example (z : FeasiblePoint (conicNonnegLS A b)) :
+    (((dcpNonnegLS.equiv A b).trans (conicNonnegLS.equiv A b)).backward.map z).val = z.val.1 := rfl
 
 -- ANCHOR: printNonnegLS
 #printp conicNonnegLS
