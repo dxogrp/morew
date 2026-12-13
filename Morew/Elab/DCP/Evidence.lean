@@ -237,7 +237,7 @@ private partial def proveStructural (goal : Expr) (depth : Nat) : SearchM (Optio
         return some (← mkLambdaFVars #[binding] proof)
       let some proof ← enter goal binding (proveCore target (depth + 1)) | return none
       return some (← mkLambdaFVars #[binding] proof)
-    if symbolic.isSome then return symbolic
+    if symbolic.isSome || (← read).deferSplits then return symbolic
     -- Fixed Fin families have a complete, finite decomposition. No indices
     -- from the surrounding context are tried as candidate witnesses.
     let typeShape ← whnf type
@@ -406,6 +406,7 @@ private partial def proveSign (goal : Expr) (sign : Sign) (source : Expr)
       if let some proof ← member then return some proof
       return ← rule goal name operands depth
     if let some proof ← rule goal name operands depth then return some proof
+    if (← read).deferSplits then return none
     return ← member
   for (name, operands) in rules do
     if let some proof ← rule goal name operands depth then return some proof

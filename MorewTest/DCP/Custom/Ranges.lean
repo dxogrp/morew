@@ -80,6 +80,10 @@ run_elab do
     let source ← MorewTest.Affine.elaborate term
     check source (← univDomain source) .convex true (some { maxWork := 128 })
 
+  let scaled ← MorewTest.Affine.elaborate (← `(fun (a x : ℝ) => -rise a * Real.exp x))
+  lambdaBoundedTelescope scaled 1 fun _ source => do
+    check source (← univDomain source) .concave true (some { maxWork := 128 })
+
 end
 
 section
@@ -94,6 +98,15 @@ run_elab do
   assertDCP (← `(fun x : ℝ => Real.exp (rise x) + rise x ^ 2)) .convex
   assertDCP (← `(fun (s : Finset ℕ) (x : ℝ) => (∑ _i ∈ s, rise x) ^ 2)) .convex 1
   assertDCP (← `(fun (a x : ℝ) => rise a * Real.exp x)) .convex 1
+
+-- The second rule supplies the uniform bound. Neither enumeration nor the
+-- third rule's ranges fit within the available work.
+attribute [local morew_dcp] zRise
+attribute [local irreducible] rise in
+run_elab do
+  let source ← MorewTest.Affine.elaborate (← `(fun x : Fin 100 → ℝ =>
+    (Finset.univ.sup' Finset.univ_nonempty (fun i => rise (x i))) ^ 2))
+  check source (← univDomain source) .convex true (some { maxWork := 256 })
 
 end
 

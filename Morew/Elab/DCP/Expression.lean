@@ -24,14 +24,6 @@ meta structure Certificate where
   /-- Construct the derivation in the original local context. -/
   build : ExceptT Expr.Error MetaM Expr
 
-/-- Curvature alone, the ranges of the selected rule, or ranges from all
-applicable rules when the selected one did not discharge a parent obligation. -/
-meta inductive RangeDemand where
-  | none
-  | selected
-  | all
-  deriving BEq
-
 /-- Range certificates proved by a child, closed over its own binders. -/
 meta structure OutputRanges where
   /-- Range proofs with the binders needed to instantiate them. -/
@@ -82,7 +74,7 @@ meta structure Result where
 /-- Curvature summaries are local to a typed source and its binder scope. -/
 private meta structure Summary (α : Type) where
   curvature : Curvature
-  demand : RangeDemand
+  rangeLimit : Nat
   result : α
 
 /-- A shared node retains the normalized expression and its actual type. -/
@@ -100,10 +92,10 @@ meta structure Context where
   session : AnalysisContext
   /-- Independent local facts, collected once before examining any alternatives. -/
   parameters? : Option Evidence.Search.Facts
-  /-- Which bounds the enclosing expression needs. -/
-  demand : RangeDemand := .none
+  /-- How many successful variants may supply bounds at a node. Zero requests only curvature. -/
+  rangeLimit : Nat := 0
   private nodes : IO.Ref (ExprMap Node)
-  private fixed : IO.Ref (PersistentExprMap OutputRanges)
+  private fixed : IO.Ref (PersistentExprMap (Nat × OutputRanges))
   private memo : IO.Ref (PersistentExprMap (List (Summary Result)))
   private failures : IO.Ref (ExprMap (List (Summary Expr.Error)))
 
@@ -122,15 +114,16 @@ meta def Context.create (session : AnalysisContext) (domain : DomainContext)
 
 /-- Scoped parameters and support assumptions cannot escape the binder. -/
 meta def Context.enterBinder (ctx : Context) : MetaM Context := do
-  return { (← Context.create ctx.session ctx.domain) with demand := ctx.demand }
+  return { (← Context.create ctx.session ctx.domain) with rangeLimit := ctx.rangeLimit }
 
 /-- Request at least the selected rule's ranges for a side condition. -/
 meta def Context.withRanges (ctx : Context) : Context :=
-  if ctx.demand == .none then { ctx with demand := .selected } else ctx
+  if ctx.rangeLimit == 0 then { ctx with rangeLimit := 1 } else ctx
 
-/-- Include the remaining applicable rules for an unmet side condition. -/
-meta def Context.withAllRanges (ctx : Context) : Context :=
-  { ctx with demand := .all }
+/-- Double the prefix of successful variants after an unmet obligation.
+The geometric progression bounds the total number of revisited variants. -/
+meta def Context.moreRanges (ctx : Context) : Context :=
+  { ctx with rangeLimit := max 1 (2 * ctx.rangeLimit) }
 
 /-- Charge one analysis operation or report exhaustion. -/
 meta def tick (ctx : Context) (expression : Expr)
@@ -141,11 +134,11 @@ meta def tick (ctx : Context) (expression : Expr)
 /-- Fixed leaves of an affine expression are shared within the current scope. -/
 meta def Context.memoizeRanges (ctx : Context) (body : Expr) (compute : CheckM OutputRanges) :
     CheckM OutputRanges := do
-  if ctx.demand == .none then return {}
-  if let some ranges := (← ctx.fixed.get).find? body then
-    unless ctx.demand == .all && ranges.pending do return ranges
+  if ctx.rangeLimit == 0 then return {}
+  if let some (limit, ranges) := (← ctx.fixed.get).find? body then
+    if limit ≥ ctx.rangeLimit || !ranges.pending then return ranges
   let ranges ← compute
-  ctx.fixed.modify (·.insert body ranges)
+  ctx.fixed.modify (·.insert body (ctx.rangeLimit, ranges))
   return ranges
 
 /-- Intern normalized source nodes within the current binder and domain. -/
@@ -186,24 +179,24 @@ meta def Context.memoize (ctx : Context) (body : Expr) (required : Curvature)
   let summaries := ((← ctx.memo.get).find? body).getD []
   for cached in summaries do
     if cached.curvature != required then continue
-    if ctx.demand == .none then return cached.result
-    if cached.demand == .none then continue
-    unless ctx.demand == .all && cached.result.ranges.pending do return cached.result
+    if cached.rangeLimit ≥ ctx.rangeLimit then return cached.result
+    if cached.rangeLimit > 0 && !cached.result.ranges.pending then return cached.result
   let failures := (← ctx.failures.get)[body]?.getD []
-  if let some cached := failures.find? (·.curvature == required) then
+  if let some cached := failures.find? fun entry =>
+      entry.curvature == required && entry.rangeLimit == ctx.rangeLimit then
     throwThe Expr.Error cached.result
   let result ← liftM (m := MetaM) action.run
   match result with
   | .ok summary =>
     ctx.memo.modify fun memo => memo.insert body
-      (⟨required, ctx.demand, summary⟩ :: (memo.find? body).getD [])
+      (⟨required, ctx.rangeLimit, summary⟩ :: (memo.find? body).getD [])
     return summary
   | .error error =>
     -- A failed child contains no proof declarations to roll back. Remember it
     -- across sibling rules, except when failure depended on the active path.
     unless (← ctx.session.exhausted) || error.reason.hasTag (· == `morew.dcp.cycle) do
       ctx.failures.modify fun memo => memo.insert body
-        (⟨required, ctx.demand, error⟩ :: memo[body]?.getD [])
+        (⟨required, ctx.rangeLimit, error⟩ :: memo[body]?.getD [])
     throwThe Expr.Error error
 
 /-- An incomplete analysis cannot return a certificate, even when one rule

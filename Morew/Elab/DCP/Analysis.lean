@@ -38,12 +38,17 @@ private meta def retainEvidenceFailure (earlier? : Option Expr.Error)
 private meta def checkInputs (ctx : Check.Context) (domain : Expr)
     (domainProof : OutputRanges → CheckM Expr) (derive : Check.Context → CheckM (α × OutputRanges)) :
     CheckM (α × OutputRanges × Expr) := do
-  let ctx := if domain.isAppOf ``Set.univ then ctx else ctx.withRanges
-  let (cert, ranges) ← derive ctx
-  tryCatchThe Expr.Error (do return (cert, ranges, ← domainProof ranges)) fun error => do
-    unless ranges.pending && !(← ctx.session.exhausted) do throwThe Expr.Error error
-    let (_, ranges) ← derive ctx.withAllRanges
-    return (cert, ranges, ← domainProof ranges)
+  let mut request := if domain.isAppOf ``Set.univ then ctx else ctx.withRanges
+  let (cert, initial) ← derive request
+  let mut ranges := initial
+  while ranges.pending do
+    match ← liftM (m := MetaM) (domainProof ranges).run with
+    | .ok proof => return (cert, ranges, proof)
+    | .error error =>
+      if ← ctx.session.exhausted then throwThe Expr.Error error
+      request := request.moreRanges
+      ranges := (← derive request).2
+  return (cert, ranges, ← domainProof ranges)
 
 /-- Compute the summary requested by the parent. Only explicit selection
 restricts the applicable atoms. -/
@@ -78,13 +83,14 @@ where
       pure (some (← finish ctx point body certificate required))
 
     if let some derivation := constant? then
-      if ctx.demand == .none then return { derivation }
+      if ctx.rangeLimit == 0 then return { derivation }
     -- In stable declaration order, use the first applicable curvature proof.
     -- A later variant can supply a bound absent from that proof.
     let mut chosen? : Option Result := constant?.map fun derivation => { derivation }
     let mut matchError? : Option Expr.Error := none
     let mut failure? : Option Expr.Error := none
     let candidates ← Registry.candidateEntries body (some point)
+    let mut successes := 0
     for entry in candidates, i in [:candidates.size] do
       let result ← attempt ctx body do
         let matched ← liftM (m := MetaM) <|
@@ -100,15 +106,14 @@ where
           return .ok (← compose ctx point body required app)
       match result with
       | .ok (.ok summary) =>
-        if ctx.demand == .none then return summary
-        if ctx.demand == .selected then
-          let ranges := { summary.ranges with
-            pending := summary.ranges.pending || i + 1 < candidates.size }
-          chosen? := some { summary with ranges }
-          break
-        chosen? := some (match chosen? with
-          | none => summary
-          | some first => { first with ranges := first.ranges.join summary.ranges })
+        if ctx.rangeLimit == 0 then return summary
+        let first := chosen?.getD summary
+        let ranges := if successes == 0 then summary.ranges else first.ranges.join summary.ranges
+        successes := successes + 1
+        let stop := successes ≥ ctx.rangeLimit
+        let pending := ranges.pending || (stop && i + 1 < candidates.size)
+        chosen? := some { first with ranges := { ranges with pending } }
+        if stop then break
       | .error error =>
         failure? := some (preferEvidenceFailure (failure?.getD error) error)
       | .ok (.error error) =>
@@ -189,7 +194,7 @@ where
     let failures ← IO.mkRef ([] : List (OutputRanges × Expr.Error))
     let domainProof (ranges : OutputRanges) : CheckM Expr := do
       for (previous, error) in ← failures.get do
-        if previous.entries.isEqv ranges.entries (fun a b =>
+        if previous.pending == ranges.pending && previous.entries.isEqv ranges.entries (fun a b =>
             a.arity == b.arity && a.proof == b.proof) then
           throwThe Expr.Error error
       tryCatchThe Expr.Error (inputRange ctx source app ranges) fun error => do
@@ -499,34 +504,34 @@ where
       let scalar : Q(ℝ) := if division then q($coefficient⁻¹) else coefficient
       let signGoal (nonnegative : Bool) :=
         if nonnegative then RealOrder.le q(0) scalar else RealOrder.le scalar q(0)
-      let ranges ← fixedRanges ctx.withRanges point #[coefficient]
-      let facts := ranges.independentProofs
-      let signEvidence (goal : Expr) : CheckM (Except Evidence.Failure Expr) := do
-        let result ← proveEvidence ctx goal facts
-        if result.isOk || !ranges.pending then return result
-        let extra ← fixedRanges ctx.withAllRanges point #[coefficient]
-        proveEvidence ctx goal extra.independentProofs
-      let scaled : CheckM (Result × Certificate) := do
+      let scaled : CheckM (Result × Certificate × OutputRanges) := do
         let mut failure? : Option Expr.Error := none
         let mut signLimit? : Option (Expr × Evidence.Failure) := none
-        -- Zero has both signs; a failed child check must leave the other rule available.
-        for nonnegative in #[true, false] do
-          let goal := signGoal nonnegative
-          let signed ← attempt ctx body do
-            match ← signEvidence goal with
-            | .error failure => return Except.error failure
-            | .ok sign =>
-              let child ← analyze ctx point value (if nonnegative then required else required.neg)
-              let result := application (if nonnegative then ``Morew.DCP.Derivation.smulNonneg
-                else ``Morew.DCP.Derivation.smulNonpos)
-                #[.inr child.derivation, .inl scalar, .inl sign]
-              return .ok (child, result)
-          match signed with
-          | .ok (.ok result) => return result
-          | .ok (.error failure) =>
-            if failure != .unavailable && signLimit?.isNone then signLimit? := some (goal, failure)
-          | .error error =>
-            if failure?.isNone then failure? := some error
+        let mut request := ctx.withRanges
+        let mut ranges ← fixedRanges request point #[coefficient]
+        repeat
+          let facts := ranges.independentProofs
+          -- Zero has both signs; a failed child check must leave the other rule available.
+          for nonnegative in #[true, false] do
+            let goal := signGoal nonnegative
+            let signed ← attempt ctx body do
+              match ← proveEvidence ctx goal facts (deferSplits := ranges.pending) with
+              | .error failure => return Except.error failure
+              | .ok sign =>
+                let child ← analyze ctx point value (if nonnegative then required else required.neg)
+                let result := application (if nonnegative then ``Morew.DCP.Derivation.smulNonneg
+                  else ``Morew.DCP.Derivation.smulNonpos)
+                  #[.inr child.derivation, .inl scalar, .inl sign]
+                return .ok (child, result, ranges)
+            match signed with
+            | .ok (.ok result) => return result
+            | .ok (.error failure) =>
+              if failure != .unavailable && signLimit?.isNone then signLimit? := some (goal, failure)
+            | .error error =>
+              if failure?.isNone then failure? := some error
+          if !ranges.pending || (← ctx.session.exhausted) then break
+          request := request.moreRanges
+          ranges ← fixedRanges request point #[coefficient]
         if let some error := failure? then throwThe Expr.Error error
         let curvature := if required == .constant then Curvature.constant else .affine
         let child ← tryCatchThe Expr.Error (analyze ctx point value curvature) fun error => do
@@ -541,8 +546,8 @@ where
         let result := application (if required == .constant then ``Morew.DCP.Derivation.smulConstant
           else ``Morew.DCP.Derivation.smulAffine)
           #[.inr child.derivation, .inl scalar]
-        pure (child, result)
-      let (child, result) ← scaled
+        pure (child, result, ranges)
+      let (child, result, ranges) ← scaled
       -- Transport multiplication orientation and total division by a fixed scalar.
       let sourceFunction ← mkLambdaFVars #[point] (← mkAppM ``HSMul.hSMul #[scalar, value])
       let equality ← withLocalDeclD `x (← inferType point) fun x => do

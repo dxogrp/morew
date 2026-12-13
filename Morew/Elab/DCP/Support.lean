@@ -24,12 +24,12 @@ namespace Check
 
 /-- Search for evidence while preserving shared budget diagnostics. -/
 meta def proveEvidence (ctx : Context) (goal : Expr) (facts : Array Expr := #[])
-    (ranges : OutputRanges := {}) (point? : Option Expr := none) :
+    (ranges : OutputRanges := {}) (point? : Option Expr := none) (deferSplits : Bool := false) :
     MetaM (Except Evidence.Failure Expr) := do
   let domainFacts? ← if goal.isAppOf ``Set.MapsTo then ctx.session.domainFacts? ctx.domain.domain
     else pure none
   Evidence.Search.prove goal {
-    facts, domainFacts?
+    facts, domainFacts?, deferSplits := ranges.pending || deferSplits
     charge := charge ctx.session .evidence, remaining? := some ctx.session.remaining
     ranges := ranges.entries, evaluation? := point?.map (·, ctx.domain.domain) } ctx.parameters?
 
@@ -135,7 +135,7 @@ meta def outputRanges (ctx : Context) (point body source : Expr) (app : Match.Ap
     (range? : Option Expr := none)
     (fixedInputs : Context → CheckM OutputRanges := fun _ => pure {}) :
     CheckM OutputRanges := do
-  if ctx.demand == .none then return {}
+  if ctx.rangeLimit == 0 then return {}
   let mut list ← exposeRanges (← mkProjection app.atom `ranges)
   unless list.isAppOf ``List.cons do return {}
   -- Parameter signs require a proof independent of the evaluation domain.
@@ -149,12 +149,14 @@ meta def outputRanges (ctx : Context) (point body source : Expr) (app : Match.Ap
     let independent? (inputs : OutputRanges) : MetaM (Option Expr) := do
       let facts := inputs.independentProofs
       if facts.isEmpty then return none
-      return (← proveEvidence ctx goal facts).toOption
-    let mut inputs ← fixedInputs ctx
-    if let some proof ← independent? inputs then return (proof, true)
-    if inputs.pending then
-      inputs ← fixedInputs ctx.withAllRanges
+      return (← proveEvidence ctx goal facts (deferSplits := inputs.pending)).toOption
+    let mut request := ctx
+    let mut inputs ← fixedInputs request
+    while true do
       if let some proof ← independent? inputs then return (proof, true)
+      if !inputs.pending || (← ctx.session.exhausted) then break
+      request := request.moreRanges
+      inputs ← fixedInputs request
     pure (← inputRange ctx source app inputs, false)
   let (range, independent) ← getRange
   let mut entries := #[]

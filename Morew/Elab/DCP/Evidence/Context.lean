@@ -112,6 +112,8 @@ structure Context where
   charge : MetaM Bool := pure true
   /-- Available work before finite decomposition. -/
   remaining? : Option (MetaM Nat) := none
+  /-- Try the remaining symbolic range proofs before enumerating finite coordinates. -/
+  deferSplits : Bool := false
   /-- Range inclusions from the current children. -/
   ranges : Array Range := #[]
   /-- Decision point and evaluation domain of the current obligation. -/
