@@ -79,6 +79,9 @@ public import MorewTest.DCP.Evidence.Transactions
 public import MorewTest.DCP.Expressions
 public import MorewTest.DCP.ExtendedAtoms
 public import MorewTest.DCP.Form
+public import MorewTest.DCP.Form.Domains
+public import MorewTest.DCP.Form.Manual
+public import MorewTest.DCP.Form.Support
 public import MorewTest.DCP.MatrixAtoms
 public import MorewTest.DCP.Registry
 public import MorewTest.DCP.Registry.Source
