@@ -111,13 +111,16 @@ meta def manualCertificateTypes (presentation : PresentationState)
   let constraints ← predicates.mapM (certificateType ``Morew.DCP.CertifiedConstraint)
   return (domain, objective, constraints)
 
+-- Keep the source type on proof projections. Domain discovery still needs
+-- the original certificate to expose its affine operations and intersections.
 private meta def checkCertificate (input source certificate : Expr) (kind : Name) :
-    MetaM DomainContext := do
+    MetaM (DomainContext × Expr) := do
   unless ← Morew.Elab.Evidence.complete certificate do
     throwError "explicit certificate contains unresolved terms or placeholders"
   let expected ← mkAppM kind #[source]
+  let checked ← mkExpectedTypeHint certificate expected
   try
-    checkWithKernel (← mkExpectedTypeHint certificate expected)
+    checkWithKernel checked
   catch error =>
     if error.isInterrupt || error.isMaxHeartbeat || error.isMaxRecDepth then throw error
     throwError "explicit certificate does not match the exact source, objective sense, or decision algebra; expected {expected}"
@@ -125,7 +128,7 @@ private meta def checkCertificate (input source certificate : Expr) (kind : Name
   let convexity ← mkAppM (kind ++ `domain_convex) #[certificate]
   unless ← isDefEq (← inferType domain) (← mkAppM ``Set #[input]) do
     throwError "explicit domain has the wrong decision space"
-  return { domain, convexity }
+  return ({ domain, convexity }, checked)
 
 -- Only expose certificate projections and standard affine operations. In particular,
 -- a named certificate and its inline value yield the same coordinate predicates.
@@ -155,7 +158,7 @@ private meta def exposeDomain (domain : Expr) : MetaM Expr := do
 
 private meta def checkManual (input source certificate : Expr) (kind : Name)
     (label : MessageData) : MetaM Domain.Manual := do
-  let domain ← checkCertificate input source certificate kind
+  let (domain, certificate) ← checkCertificate input source certificate kind
   let domain := { domain with domain := ← exposeDomain domain.domain }
   let derivation ← mkAppM (kind ++ `derivation) #[certificate]
   return { domain, derivation, source, label }
@@ -190,7 +193,8 @@ private meta def buildWithAlgebra (presentation : PresentationState)
   let feasible ← mkAppM ``Morew.Problem.feasible #[canonical]
   let supplied? ← manual.domain?.mapM fun certificate =>
     checkAt feasible m!"evaluation domain" do
-      let context ← checkCertificate input feasible certificate ``Morew.DCP.CertifiedDomain
+      let (context, certificate) ←
+        checkCertificate input feasible certificate ``Morew.DCP.CertifiedDomain
       let included ← mkAppM ``Morew.DCP.CertifiedDomain.feasible_mem_domain #[certificate]
       return ({ context with domain := ← exposeDomain context.domain }, included)
   let mut manuals : Array Domain.Manual := #[]

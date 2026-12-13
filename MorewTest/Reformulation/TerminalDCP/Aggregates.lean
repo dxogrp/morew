@@ -60,6 +60,22 @@ reformulation certifiedLeastSquaresEpigraph : boundedLeastSquares := by
   epigraph t
   dcp
 
+-- Both named certificates refer to the projected epigraph data.
+section
+variable (f : DCP.CertifiedDomain boundedLeastSquares.epigraph.feasible)
+  (d : DCP.ConstraintDerivation Set.univ
+    (fun p : (Fin 500 → ℝ) × ℝ => boundedLeastSquares.objective p.1 ≤ p.2))
+
+def leastSquaresRow : DCP.CertifiedConstraint
+    (fun p : (Fin 500 → ℝ) × ℝ => boundedLeastSquares.objective p.1 ≤ p.2) :=
+  ⟨Set.univ, convex_univ, d⟩
+
+reformulation namedLeastSquaresEpigraph : boundedLeastSquares := by
+  epigraph t as objective_bound
+  dcp (domain := f) at objective_bound using leastSquaresRow d
+
+end
+
 def residualNorm {m n : ℕ} (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ) :=
   problem (x : Fin n → ℝ)
     minimize ‖WithLp.toLp 2 (A *ᵥ x - b)‖
