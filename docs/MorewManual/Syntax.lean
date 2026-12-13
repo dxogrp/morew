@@ -160,7 +160,7 @@ tag := "dcp"
 convex for minimization or concave for maximization. For $`f(x)\leq g(x)`,
 it checks that $`f` is convex and $`g` is concave. For equality, it checks that
 both sides are affine. A convex problem can fall outside the composition
-rules for the {ref "functions"}[atomic functions].
+rules for atomic functions.
 
 Use `dcp` alone for automatic verification. The following clauses are optional.
 
@@ -176,8 +176,7 @@ constraint under its current label, including any conjunction or finite family.
 Each label may occur once. See {ref "dcp-certificates"}[DCP certificates].
 
 `dcp` ends the script and preserves the variables, objective, and constraints.
-To obtain a solver representation, start a new reformulation from `q`, as in
-the {ref "quick-start"}[Quick start].
+To obtain a solver representation, start a new reformulation from `q`.
 
 ## Conic, quadratic conic, and smooth NLP forms
 

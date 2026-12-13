@@ -66,14 +66,22 @@ explicitly. The rule may be unregistered.
 tag := "dcp-atoms"
 %%%
 
-Register a [`DCP.Atom domain curvature f`](api/Morew/DCP/Atom.html) with
-`@[morew_dcp]` to make it available to the
-[expression checker](api/Morew/Elab/DCP/Check.html). The field `sound` proves
-the curvature of `f` on `domain`. Optional `monotonicity` and `ranges` supply
-proofs of scalar or coordinatewise monotonicity and bounds on the output.
+A `DCP.Atom domain curvature f` certifies the curvature of `f` on `domain`.
+Supply the proof in `sound` and register the atom with `@[morew_dcp]`.
 
-The {ref "Morew--Examples--Advanced--Custom-rules--A-custom-DCP-atom"}[exponential example]
-uses convex, nondecreasing composition to certify $`e^{x^2}`.
+The arguments must lie in the atom's domain. For a convex atom $`f`, the
+composition $`f\circ g` is convex if $`g` is affine, if $`g` is convex and
+$`f` is nondecreasing, or if $`g` is concave and $`f` is nonincreasing.
+For a concave atom, interchange convex and concave. For several arguments,
+apply the rule to each coordinate.
+
+The optional field `monotonicity` records scalar or coordinatewise monotonicity.
+The optional field `ranges` records proved output bounds that can establish
+domain conditions in subsequent compositions.
+
+In the {ref "Morew--Examples--Advanced--Custom-rules--A-custom-DCP-atom"}[exponential example],
+$`e^{x^2}` is convex because $`x^2` is convex and the exponential is convex and
+nondecreasing on $`\mathbf{R}`.
 
 # Custom substitutions
 %%%
@@ -143,7 +151,7 @@ The [affine API](api/Morew/Affine.html) and
 tag := "dcp-certificates"
 %%%
 
-{ref "dcp"}[`dcp`] checks the objective and all constraints on a common convex
+`dcp` checks the objective and all constraints on a common convex
 domain containing every feasible point. It uses parameter assumptions and
 existing constraints such as affine bounds and positive definiteness of an
 affine matrix. It adds no constraints.
@@ -155,9 +163,8 @@ the checker cannot infer $`y>0` from the nonlinear constraint $`e^x\leq y`.
 The certificate proves it using $`0<e^x\leq y`.
 
 Use `DCP.CertifiedMin` or `DCP.CertifiedMax` for the objective and
-`DCP.CertifiedConstraint` for a named constraint. Each
-{ref "Morew--Examples--Advanced--Objective-certificates--DCP-certificates"}[certificate]
-supplies a convex domain and a `DCP.Derivation` or `DCP.ConstraintDerivation`.
+`DCP.CertifiedConstraint` for a named constraint. Each certificate supplies
+a convex domain and a `DCP.Derivation` or `DCP.ConstraintDerivation`.
 Its domain must contain the common evaluation domain.
 
 # Options
