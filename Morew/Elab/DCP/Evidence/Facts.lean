@@ -57,9 +57,6 @@ private def exposeMembership? (proof type : Expr) : MetaM (Option Expr) := do
   if reduced != type then return some (← mkAppOptM ``id #[some reduced, some proof])
   return none
 
-private def support (type : Expr) : Bool :=
-  type.isAppOfArity ``Membership.mem 5 && type.getAppArgs[1]!.isAppOfArity ``Finset 1
-
 private def headKey (type : Expr) : Name :=
   match type.consumeMData with
   | .forallE _ _ body _ => if body.isConstOf ``False then ``Ne else `forall
@@ -123,9 +120,15 @@ partial def Facts.add (index : Facts) (proof : Expr) (parameters : Array Expr :=
   unless ← spend do return index
   let index := if parameters.isEmpty then { index with exact := index.exact.insert type proof }
     else index
-  let type ← Expr.reduceStructure type
-  if type.isAppOfArity ``Set.MapsTo 5 then return ← index.insert type proof parameters
-  if let some cmp ← realComparison? type then
+  -- Expose predicate aliases before dispatch, stopping at the operation so
+  -- comparison and membership rules still see the original instances.
+  let shape ← withReducible <| whnfHeadPred (← Expr.reduceStructure type) fun t =>
+    pure (!t.isForall && !isMatrixPredicate t &&
+      !#[``And, ``Eq, ``Ne, ``Not, ``Set.MapsTo, ``Membership.mem,
+        ``LT.lt, ``LE.le, ``GT.gt, ``GE.ge].any t.isAppOf)
+  let proof ← if shape == type then pure proof else mkAppOptM ``id #[some shape, some proof]
+  if shape.isAppOfArity ``Set.MapsTo 5 then return ← index.insert shape proof parameters
+  if let some cmp ← realComparison? shape then
     let normalized ← normalizeComparisonOperands cmp spend
     let proof ← mkAppOptM ``id #[some normalized, some proof]
     if parameters.isEmpty then
@@ -134,26 +137,20 @@ partial def Facts.add (index : Facts) (proof : Expr) (parameters : Array Expr :=
         exact := index.exact.insert normalized proof
         comparisons := index.comparisons.push proof }
     return ← index.insert normalized proof parameters
-  if let some bound ← vectorBound? type then
+  if let some bound ← vectorBound? shape then
     return ← index.add (← mkAppOptM ``id #[some bound, some proof]) parameters
-  if isMatrixPredicate type then return ← index.insert type proof parameters
-  if support type then
+  if isMatrixPredicate shape then return ← index.insert shape proof parameters
+  if ← isFinsetMembership shape then
     return if parameters.isEmpty then { index with memberships := index.memberships.push proof }
       else index
-  if let some exposed ← exposeMembership? proof type then
+  if let some exposed ← exposeMembership? proof shape then
     return ← index.add exposed parameters
-  let shape ← withReducible <| whnfHeadPred type fun t =>
-    pure (!t.isForall && !isMatrixPredicate t && !support t &&
-      !#[``And, ``Eq, ``Ne, ``Not, ``Set.MapsTo].any t.isAppOf)
-  if support shape then
-    return if parameters.isEmpty then { index with memberships := index.memberships.push proof }
-      else index
   if shape.isAppOfArity ``And 2 then
     let left ← index.add (← mkAppM ``And.left #[proof]) parameters
     return ← left.add (← mkAppM ``And.right #[proof]) parameters
   if let .forallE name domain body info := shape then
     let allowed ← if ← isProp domain then
-        support <$> withReducible (whnfHeadPred domain fun t => pure (!support t))
+        isFinsetMembership (← exposeMembership domain)
       else pure true
     if allowed then
       return ← withLocalDecl name info domain fun argument =>
@@ -199,8 +196,8 @@ partial def specialize (fact : ScopedFact) (memberships : Array Expr) (i : Nat :
   if !arg.isMVar then return ← specialize fact memberships (i + 1)
   let premise ← instantiateMVars (← inferType arg)
   unless ← isProp premise do return ← specialize fact memberships (i + 1)
-  let premise ← withReducible <| whnfHeadPred premise fun t => pure (!support t)
-  unless support premise do return #[]
+  let premise ← exposeMembership premise
+  unless ← isFinsetMembership premise do return #[]
   if !premise.hasMVar then
     if let some proof ← supportProof? premise then
       arg.mvarId!.assign proof
@@ -232,8 +229,8 @@ private def matchSupport (fact : ScopedFact) (indices args : Array Expr) : MetaM
     let type := subtype.getAppArgs[0]!
     unless ← withReducible (isDefEq type (← inferType y)) do continue
     let predicate := subtype.appArg!
-    let premise ← withReducible <| whnfHeadPred (mkApp predicate y) fun e => pure (!support e)
-    unless support premise do continue
+    let premise ← exposeMembership (mkApp predicate y)
+    unless ← isFinsetMembership premise do continue
     let h ← mkFreshExprMVar premise
     let arg ← mkAppOptM ``Subtype.mk #[some type, some predicate, some y, some h]
     i.mvarId!.assign arg

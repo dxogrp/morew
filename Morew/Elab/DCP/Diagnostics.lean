@@ -109,9 +109,10 @@ meta def describeCondition (condition : Expr) : MetaM MessageData := do
     if decl.isImplementationDetail then continue
     if condition.containsFVar decl.fvarId then
       context := context ++ m!"\n  {decl.toExpr} : {decl.type}"
-    else if decl.type.isAppOfArity ``Membership.mem 5 &&
-        decl.type.getAppArgs[1]!.isAppOf ``Finset then
-      let i := decl.type.appArg!
+    else
+      let premise ← exposeMembership decl.type
+      unless ← isFinsetMembership premise do continue
+      let i := premise.appArg!
       if i.isFVar && condition.containsFVar i.fvarId! then
         context := context ++ m!"\n  {decl.type}"
   return m!"{condition}{context}"

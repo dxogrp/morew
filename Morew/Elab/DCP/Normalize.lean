@@ -36,7 +36,9 @@ private partial def expose (e : Expr) (point? : Option Expr) (preserveLets : Boo
   let some name := e.getAppFn.constName? | return e
   unless getReducibilityStatusCore (← getEnv) name == .reducible do return e
   if e.isAppOf ``Matrix.vecCons || e.isAppOf ``Matrix.vecEmpty ||
-      (← getProjectionFnInfo? name).isSome || (← isType e) then return e
+      (← getProjectionFnInfo? name).isSome then return e
+  if ← isType e then
+    unless ← isProp e do return e
   let some expanded ← delta? e | return e
   if expanded == e then return e
   expose expanded point? preserveLets check

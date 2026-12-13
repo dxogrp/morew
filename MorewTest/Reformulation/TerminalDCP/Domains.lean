@@ -154,22 +154,40 @@ example : (certifiedShiftedRootWithScopedBound.dcpForm i).data.toProblem =
 
 end
 
+abbrev Support (n : ℕ) := Finset (Fin n)
+abbrev LowerBound (x : ℝ) : Prop := 1 ≤ x
+
 -- The two bounds on the radicand and the offset use the summand's support.
-def supportedRootUtility {n : ℕ} (s : Finset (Fin n)) :=
+def supportedRootUtility {n : ℕ} (s : Support n) :=
   problem (x y z w : Fin n → ℝ)
     maximize ∑ i ∈ s, Real.log (Real.sqrt (x i - y i) + w i - 1)
     subject to
       margin : ∀ i ∈ s, y i + 1 ≤ z i
       bridge : ∀ i ∈ s, z i ≤ x i
-      lower : ∀ i ∈ s, 1 ≤ w i
+      lower : ∀ i ∈ s, LowerBound (w i)
 
 section
-variable {n : ℕ} (s : Finset (Fin n))
+variable {n : ℕ} (s : Support n)
 
 reformulation certifiedSupportedRootUtility : (supportedRootUtility s) := by dcp
 
 example : (certifiedSupportedRootUtility.dcpForm s).data.toProblem = supportedRootUtility s :=
   (certifiedSupportedRootUtility.dcpForm s).represents
+
+end
+
+abbrev positiveScale (a : ℝ) : Prop := a ∈ Set.Ici 1
+abbrev nonnegativeWeights {n : ℕ} (w : Fin n → ℝ) : Prop := 0 ≤ w
+
+def scaledSquares {n : ℕ} (a : ℝ) (w : Fin n → ℝ) :=
+  problem (x : Fin n → ℝ)
+    minimize a * ∑ i, w i * (x i)^2
+
+section
+variable {n : ℕ} (a : ℝ) (w : Fin n → ℝ) (ha : positiveScale a) (hw : nonnegativeWeights w)
+
+include ha hw in
+reformulation certifiedScaledSquares : (scaledSquares a w) := by dcp
 
 end
 
