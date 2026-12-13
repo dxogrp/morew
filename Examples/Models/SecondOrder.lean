@@ -35,9 +35,8 @@ namespace Examples.Models.SecondOrder
 namespace NonnegLS
 
 -- ANCHOR: nonnegLS
-variable (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ)
-
-noncomputable def nonnegLS :=
+noncomputable def nonnegLS
+    (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ) :=
   problem (x : Fin n → ℝ)
     minimize Fn.norm2 (A *ᵥ x - b)
     subject to
@@ -45,6 +44,8 @@ noncomputable def nonnegLS :=
 -- ANCHOR_END: nonnegLS
 
 -- ANCHOR: dcpNonnegLS
+variable (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ)
+
 reformulation dcpNonnegLS : (nonnegLS A b) := by
   dcp
 -- ANCHOR_END: dcpNonnegLS

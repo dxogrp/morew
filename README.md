@@ -37,13 +37,14 @@ import Morew
 open Morew
 open scoped Matrix
 
-variable (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ)
-
-noncomputable def nonnegLS :=
+noncomputable def nonnegLS
+    (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ) :=
   problem (x : Fin n → ℝ)
     minimize Fn.norm2 (A *ᵥ x - b)
     subject to
       nonneg : x ≥ 0
+
+variable (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ)
 
 reformulation dcpNonnegLS : (nonnegLS A b) := by
   dcp
