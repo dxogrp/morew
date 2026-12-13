@@ -71,6 +71,7 @@ public import Morew.Elab.Conic.Form
 public import Morew.Elab.Conic.Objective
 public import Morew.Elab.Conic.Terminal
 public import Morew.Elab.DCP.Analysis
+public import Morew.Elab.DCP.AnalysisContext
 public import Morew.Elab.DCP.Atoms
 public import Morew.Elab.DCP.Certificate
 public import Morew.Elab.DCP.Check

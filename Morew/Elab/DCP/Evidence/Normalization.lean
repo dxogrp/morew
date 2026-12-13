@@ -125,7 +125,7 @@ private initialize coordinateExtension : EnvExtension (Option SimpTheorems × Op
   registerEnvExtension (pure (none, none)) (asyncMode := .local)
 
 /-- Definitional rules for pointwise operations and standard coordinate maps. -/
-def coordinateTheorems : MetaM SimpTheorems := do
+private def coordinateTheorems : MetaM SimpTheorems := do
   let env ← getEnv
   let (internal, exported) := coordinateExtension.getState env
   if let some rules := (if env.isExporting then exported else internal) then return rules

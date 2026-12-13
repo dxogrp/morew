@@ -40,7 +40,7 @@ meta partial def analyze (ctx : Check.Context) (point original : Expr) (required
   let node ← ctx.node point original
   unless ← isDefEq node.type q(ℝ) do reject original "expected a real expression"
   let body := node.body
-  ctx.memoize body required selection? <| ctx.withActive body required do
+  ctx.memoize body required selection? <| ctx.session.withActive body required do
     tryCatchThe Expr.Error (summarize ctx point body required selection?) fun error =>
       throwThe Expr.Error (clearArgumentFailure error)
 where
