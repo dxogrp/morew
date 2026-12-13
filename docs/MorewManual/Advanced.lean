@@ -13,17 +13,19 @@ file := "advanced"
 htmlSplit := .never
 %%%
 
-Define custom rules, supply objective certificates, and configure the expansion
-of helper functions.
+Define custom rules and substitutions, supply certificates, and configure
+verification limits.
 
 # Custom rules
 %%%
 tag := "custom-rules"
 %%%
 
+## Conic and NLP representations
+
 A conic or NLP rule proves $`P(x)\iff\exists u,\ Q(x,u)`, with source constraint
-$`P`, replacement $`Q`, and auxiliary values $`u`. Define it with `def`
-using one of these representations:
+$`P`, replacement $`Q`, and auxiliary values $`u`. Use `def` to define a
+[representation](api/Morew/Rewrite/Basic.html) for the source condition.
 
 :::table +header
 *
@@ -43,16 +45,13 @@ using one of these representations:
   * $`P(x)`
 :::
 
-## Required fields
+Set `Auxiliary` to the type of $`u` and `target` to the replacement condition.
+Prove the equivalence in `source_iff_exists`. If no auxiliary variable is
+needed, use `Unit` for `Auxiliary`. For $`P(x)\iff Q(x)`, `ConstraintRepr.ofIff`
+constructs the representation directly.
 
-Supply `Auxiliary`, the type of auxiliary values; `target`, the replacement
-condition; and `source_iff_exists`, a proof of this equivalence. Use `Unit`
-when the replacement needs no auxiliary variable.
-
-For equivalent conditions $`P(x)\iff Q(x)`, `ConstraintRepr.ofIff`
-constructs a representation directly.
-
-## Registration and selection
+Express an input domain with a subtype, such as `{x : ℝ // 0 < x}`.
+The remaining constraints supply the domain proof required to apply the rule.
 
 Register a definition with `@[morew_conic]`, `@[morew_nlp]`, or both.
 The corresponding commands select registered rules, infer their parameters
@@ -61,13 +60,6 @@ The `qconic` command uses the same constraint rules as `conic`.
 
 Use `conic at label using rule` or `nlp at label using rule` to select a rule
 explicitly. The rule may be unregistered.
-
-## Domain assumptions
-
-Express an input domain with a subtype, such as `{x : ℝ // 0 < x}`.
-The remaining constraints supply the domain proof required to apply the rule.
-
-The [representation API](api/Morew/Rewrite/Basic.html) lists the definitions.
 
 ## DCP atoms
 %%%
@@ -103,7 +95,12 @@ parameterization explicitly. The clause `using proof` instead supplies a
 certificate from a parameterization, decompositions of the source and target
 decision spaces into retained and selected coordinates, and a range-coverage proof.
 
-# Objective certificates
+# Manual certificates
+%%%
+tag := "manual-certificates"
+%%%
+
+## Affine and quadratic objectives
 %%%
 tag := "objective-certificates"
 %%%
