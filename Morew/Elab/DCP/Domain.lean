@@ -87,6 +87,7 @@ private def inclusionError (session : AnalysisSession) (input : Expr) (manual : 
       let goal ← mkAppM ``Set.Mem #[manual.domain.domain, point]
       let condition ← Evidence.Search.reduceMembership goal
       let hint := Evidence.Search.missingDomainEvidence m!"{condition}\n  {point} : {input}"
+        session.hasSuppliedDomain
       addMessageContext m!"{obligation}\n{hint}"
   | failure => addMessageContext m!"{obligation}\nDCP analysis {session.evidenceFailure failure}."
 

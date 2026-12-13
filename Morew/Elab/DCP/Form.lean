@@ -306,7 +306,7 @@ private meta def buildFormCore (presentation : PresentationState)
       unless ← isDefEq type predicateType do
         throwError "predicate has type{indentExpr type}\nbut expected{indentExpr predicateType}"
   let canonical ← presentation.canonicalProblem
-  let session ← AnalysisSession.create config? evidence
+  let session ← AnalysisSession.create config? evidence manual.domain?.isSome
   try
     let instances ← presentationFiniteInstances presentation
     State.withInstances `_dcpFinite instances do

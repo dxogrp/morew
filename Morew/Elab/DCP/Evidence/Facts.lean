@@ -53,10 +53,13 @@ def reduceMembership (expression : Expr) : MetaM Expr :=
       ``True, ``False].any expression.isAppOf))
 
 /-- Tell the user which condition needs an independent domain certificate. -/
-def missingDomainEvidence (obligation : MessageData) : MessageData :=
-  m!"missing domain evidence: {obligation}\n\n\
-    Automatic domain inference could not establish this condition.\n\n\
-    Supply a certified evaluation domain with\n  dcp (domain := ...)"
+def missingDomainEvidence (obligation : MessageData) (supplied : Bool) : MessageData :=
+  let message := m!"missing domain evidence: {obligation}\n\n"
+  if supplied then
+    message ++ m!"DCP could not establish this condition from the supplied evaluation domain and guards."
+  else
+    message ++ m!"Automatic domain inference could not establish this condition.\n\n\
+      Supply a certified evaluation domain with\n  dcp (domain := ...)"
 
 private def exposeMembership? (proof type : Expr) : MetaM (Option Expr) := do
   unless type.isAppOf ``Membership.mem do return none

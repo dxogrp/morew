@@ -62,6 +62,8 @@ initialize registerTraceClass `morew.dcp.search
 meta structure AnalysisSession where
   /-- Limits for this analysis. -/
   config : Config
+  /-- Whether the caller has already supplied a certified evaluation domain. -/
+  hasSuppliedDomain : Bool := false
   /-- The caller's checked evidence provider. -/
   evidence : EvidenceProvider
   private state : IO.Ref Session
@@ -70,10 +72,10 @@ meta structure AnalysisSession where
 
 /-- Start an analysis whose failed alternatives retain their consumed resources. -/
 meta def AnalysisSession.create (config? : Option Config := none)
-    (evidence : EvidenceProvider := {}) : MetaM AnalysisSession := do
+    (evidence : EvidenceProvider := {}) (hasSuppliedDomain : Bool := false) : MetaM AnalysisSession := do
   let config := config?.getD (Config.ofOptions (← getOptions))
   return {
-    config, evidence
+    config, evidence, hasSuppliedDomain
     state := ← IO.mkRef {}
     reduction := ← Reduction.create config.expansion
     finiteInventory := ← DomainFiniteInventory.create }
