@@ -291,5 +291,63 @@ example : (certifiedScopedSquaredMargin.dcpForm a s ha).data.toProblem =
 
 end
 
+section
+variable (n : ℕ) (s : Finset (Fin n))
+
+abbrev secondVector : ((Fin n → ℝ) × (Fin n → ℝ)) →ᵃ[ℝ] (Fin n → ℝ) := AffineMap.snd
+
+def rootUtility :=
+  problem (x y : Fin n → ℝ)
+    maximize ∑ i, Real.sqrt (y i)
+    subject to
+      bound : ∀ i, Real.exp (x i) ≤ y i
+
+reformulation certifiedRootUtility : (rootUtility n) := by
+  dcp (domain := CertifiedDomain.affinePreimage (secondVector n) (Set.Ici 0) (convex_Ici _)
+    (fun p h i => ((Real.exp_pos (p.1 i)).trans_le (h i)).le))
+
+def supportedUtility :=
+  problem (x y : Fin n → ℝ)
+    maximize ∑ i ∈ s, Real.log (y i)
+    subject to
+      bound : ∀ i ∈ s, Real.exp (x i) ≤ y i
+
+reformulation certifiedSupportedUtility : (supportedUtility n s) := by
+  dcp (domain := CertifiedDomain.all (fun i : s =>
+    CertifiedDomain.positive ((AffineMap.proj i.val).comp (secondVector n))
+      (fun p h => (Real.exp_pos (p.1 i)).trans_le (h i.val i.property))))
+
+end
+
+-- An arbitrary convex set is usable as an exact domain, including as one
+-- component of a certified intersection.
+def restrictedSquare (_s : Set ℝ) (x : ℝ) := x ^ 2
+
+def restrictedAtom (s : Set ℝ) (hs : Convex ℝ s) : Atom s .convex (restrictedSquare s) :=
+  Atoms.square.restrict (Set.subset_univ s) hs
+
+attribute [local morew_dcp] restrictedAtom
+
+def restrictedCost (s : Set ℝ) :=
+  problem (x : ℝ)
+    minimize restrictedSquare s x
+    subject to
+      bound : 0 ≤ x
+
+section
+variable (d : CertifiedDomain (fun x : ℝ => 0 ≤ x)) (hs : Convex ℝ d.domain)
+
+include hs in
+reformulation certifiedRestrictedCost : (restrictedCost d.domain) := by
+  dcp (domain := d.inter .univ)
+
+abbrev costDomain (s : Set ℝ) := s
+
+reformulation manualRestrictedCost : (restrictedCost d.domain) := by
+  dcp (domain := CertifiedDomain.inter .univ d) using
+    ⟨costDomain d.domain, d.domain_convex, .atom (restrictedAtom _ d.domain_convex)⟩
+
+end
+
 end
 end MorewTest.Reformulation.TerminalDCP

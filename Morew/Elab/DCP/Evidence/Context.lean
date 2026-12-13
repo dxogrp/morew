@@ -75,8 +75,8 @@ structure DomainFacts where
   hasBase : Bool := false
   /-- Admitted guards in intersection order. -/
   guards : Array DomainGuard := #[]
-  /-- Raw and canonical predicates for exact lookup. -/
-  positions : ExprMap Nat := {}
+  /-- Predicate to guard position and projections within a joint guard. -/
+  positions : ExprMap (Nat × Array Nat) := {}
   /-- Ground comparisons by term. -/
   occurrences : ExprMap (Array Nat) := {}
   /-- Quantified guards by the head of a varying term. -/

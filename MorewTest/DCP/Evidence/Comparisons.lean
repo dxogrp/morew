@@ -43,6 +43,13 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x y : ℝ) (_ : 1 ≤ @Nat.cast ℝ ⟨fun _ => 7⟩ 2 * x + y) =>
     0 < weighted x y)) false
 
+-- A subtype carries its support. A bare index still needs a membership.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (s : Finset ℕ) (i : s) (x : s → ℝ)
+    (_ : ∀ j : s, 1 ≤ x j) => 0 < x i))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (x : ℕ → ℝ)
+    (_ : ∀ j : s, 1 ≤ x j) => 0 < x i)) false
+
 -- Linear evidence uses bounds connected to the requested comparison.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (x y : ℝ) (_ : x ≤ 0) (_ : 1 ≤ x) => 0 < y)) false

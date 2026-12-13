@@ -46,8 +46,14 @@ Expose their predicates without reducing the instances of real comparisons. -/
 def reduceMembership (expression : Expr) : MetaM Expr :=
   whnfHeadPred expression fun expression =>
     pure (!(isMatrixPredicate expression || expression.isForall ||
-      #[``And, ``Or, ``Not, ``Eq, ``Ne, ``LE.le, ``LT.lt,
+      #[``And, ``Or, ``Not, ``Eq, ``Ne, ``LE.le, ``LT.lt, ``GE.ge, ``GT.gt,
       ``True, ``False].any expression.isAppOf))
+
+/-- Tell the user which condition needs an independent domain certificate. -/
+def missingDomainEvidence (obligation : MessageData) : MessageData :=
+  m!"missing domain evidence: {obligation}\n\n\
+    Automatic domain inference could not establish this condition.\n\n\
+    Supply a certified evaluation domain with\n  dcp (domain := ...)"
 
 private def exposeMembership? (proof type : Expr) : MetaM (Option Expr) := do
   unless type.isAppOf ``Membership.mem do return none
@@ -99,9 +105,9 @@ private def Facts.link (index : Facts) (comparison : Expr) : MetaM Facts := do
     links := links.insert term ((links[term]?.getD #[]).push first)
   return { index with links }
 
--- A pointwise vector bound supplies exactly its coordinate comparisons.
--- Check the whole proposition so a local order instance cannot change the rule.
-private def vectorBound? (type : Expr) : MetaM (Option Expr) := do
+/-- A pointwise vector bound supplies exactly its coordinate comparisons.
+Check the whole proposition so a local order instance cannot change the rule. -/
+def vectorBound? (type : Expr) : MetaM (Option Expr) := do
   let reversed := type.isAppOfArity ``GE.ge 4
   unless reversed || type.isAppOfArity ``LE.le 4 do return none
   let args := type.getAppArgs
@@ -230,6 +236,28 @@ def Facts.direct? (index : Facts) (goal : Expr) : SearchM (Option Expr) := do
     if result.isSome then return result
   return none
 
+-- When a family uses the value of an index in a finset subtype, match that
+-- value to an observed coordinate and keep membership as a separate premise.
+-- Leave indices used at their original subtype unchanged.
+private def matchSupport (fact : ScopedFact) (indices args : Array Expr) : MetaM ScopedFact := do
+  let mut pending := fact.pending
+  for x in indices, y in args do
+    let .proj ``Subtype 0 i := x | continue
+    unless i.isMVar && fact.pending.contains i && !(← i.mvarId!.isAssigned) do continue
+    if let .proj ``Subtype 0 _ := y then continue
+    let subtype ← withReducible (whnf (← inferType i))
+    unless subtype.isAppOfArity ``Subtype 2 do continue
+    let type := subtype.getAppArgs[0]!
+    unless ← withReducible (isDefEq type (← inferType y)) do continue
+    let predicate := subtype.appArg!
+    let premise ← withReducible <| whnfHeadPred (mkApp predicate y) fun e => pure (!support e)
+    unless support premise do continue
+    let h ← mkFreshExprMVar premise
+    let arg ← mkAppOptM ``Subtype.mk #[some type, some predicate, some y, some h]
+    i.mvarId!.assign arg
+    pending := pending.push h
+  return { fact with pending }
+
 /-- Instantiate at existing typed operands only. Specialized facts cannot
 supply new indices, so a reindexing lemma cannot grow its own input. -/
 def Facts.atOperands (index : Facts) (goal : Expr) : SearchM (Array Expr) := do
@@ -254,6 +282,7 @@ def Facts.atOperands (index : Facts) (goal : Expr) : SearchM (Array Expr) := do
             indices.size == args.size) do continue
         unless ← spend do return result
         let matches' ← controlAt MetaM fun run => withoutModifyingMCtx <| run do
+          let fact ← matchSupport fact indices args
           if sameHead then
             unless ← withReducible (isDefEq pattern target) do return #[]
           else
