@@ -86,7 +86,7 @@ private def inclusionError (session : AnalysisContext) (input : Expr) (manual : 
     withLocalDeclD `point input fun point => do
       let goal ← mkAppM ``Set.Mem #[manual.domain.domain, point]
       let condition ← Evidence.Search.reduceMembership goal
-      let hint := Evidence.Search.missingDomainEvidence m!"{condition}\n  {point} : {input}"
+      let hint := Check.missingDomainEvidence (← Check.describeCondition condition)
       addMessageContext m!"{obligation}\n{hint}"
   | failure => addMessageContext m!"{obligation}\nDCP analysis {session.evidenceFailure failure}."
 

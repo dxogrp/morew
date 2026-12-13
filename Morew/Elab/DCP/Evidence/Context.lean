@@ -76,7 +76,7 @@ structure DomainFacts where
   guards : Array DomainGuard := #[]
   /-- Predicate to guard position and projections within a joint guard. -/
   positions : ExprMap (Nat × Array Nat) := {}
-  /-- Membership families indexed by their fixed target set. -/
+  /-- Membership families indexed by the target set or its fixed head. -/
   bySet : ExprMap (Array Nat) := {}
   /-- Ground comparisons by term. -/
   occurrences : ExprMap (Array Nat) := {}
@@ -88,10 +88,12 @@ structure DomainFacts where
 /-- The source and domain of a checked range remain in its proof type.
 Leading binders are closed by the enclosing sum or coordinate family. -/
 structure Range where
-  /-- The range inclusion, closed over all enclosing indices. -/
+  /-- A range inclusion or independent membership, closed over all enclosing indices. -/
   proof : Expr
   /-- Number of leading index or membership binders. -/
   arity : Nat := 0
+  /-- Membership proved from parameters alone, without a decision point. -/
+  independent : Bool := false
 
 /-- Domain and hypotheses are fixed throughout an evaluation. Only a binder
 can introduce another local fact. -/

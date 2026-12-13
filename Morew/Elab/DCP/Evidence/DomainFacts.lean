@@ -37,9 +37,13 @@ private partial def collect (point type : Expr) (position : Nat)
     let predicate ← predicateKey point type
     modify fun index => { index with positions := index.positions.insert predicate (position, path) }
   else if let .proj ``Set 0 set := type.getAppFn then
-    -- A quantified membership can only discharge an obligation on the same set.
-    unless parameters.any (fun i => set.containsFVar i.fvarId!) do
-      let target := (← whnf set).abstract #[point]
+    -- For a varying set, index its fixed head. Facts.direct? still matches
+    -- the entire membership, including the set and the observed coordinate.
+    let set ← whnf set
+    let varies := fun (e : Expr) => parameters.any (fun i => e.containsFVar i.fvarId!)
+    let target := if varies set then (familyView set).1 else set
+    unless varies target do
+      let target := target.abstract #[point]
       modify fun index =>
         let existing := index.bySet[target]?.getD #[]
         if existing.back? == some position then index
@@ -191,7 +195,13 @@ def select (goal : Expr) : SearchM (Array Expr) := do
     selected := selected.push base
   let positions ← if isMatrixPredicate goal then pure guards.matrices
     else if let .proj ``Set 0 set := goal.getAppFn then
-      pure (guards.bySet[(← whnf set).abstract #[point]]?.getD #[])
+      let set ← whnf set
+      let head := (familyView set).1
+      let fixed := guards.bySet[set.abstract #[point]]?.getD #[]
+      if head == set then pure fixed
+      else
+        let varying := guards.bySet[head.abstract #[point]]?.getD #[]
+        pure (fixed ++ varying.filter fun pos => !fixed.contains pos)
     else if let some cmp ← realComparison? goal then guards.connected ctx.index.links point cmp
     else pure #[]
   for position in positions do

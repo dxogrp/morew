@@ -31,7 +31,7 @@ def membershipContext : MetaM Simp.Context := do
     else do
       let mut theorems : SimpTheorems := {}
       for name in #[``Set.mem_univ, ``Set.mem_setOf_eq, ``Set.mem_inter_iff,
-          ``Set.mem_Ioi, ``Set.mem_Iio, ``Set.mem_Ici, ``Set.mem_Iic,
+          ``Set.mem_preimage, ``Set.mem_Ioi, ``Set.mem_Iio, ``Set.mem_Ici, ``Set.mem_Iic,
           ``Set.mem_Icc, ``Set.mem_Ico, ``Set.mem_Ioc, ``Set.mem_Ioo, ``Set.mem_pi, ``Finset.mem_coe,
           ``true_implies] do
         theorems ← theorems.addConst name
@@ -48,12 +48,6 @@ def reduceMembership (expression : Expr) : MetaM Expr :=
     pure (!(isMatrixPredicate expression || expression.isForall ||
       #[``And, ``Or, ``Not, ``Eq, ``Ne, ``LE.le, ``LT.lt, ``GE.ge, ``GT.gt,
       ``True, ``False].any expression.isAppOf))
-
-/-- Tell the user which condition needs an independent domain certificate. -/
-def missingDomainEvidence (obligation : MessageData) : MessageData :=
-  m!"missing domain evidence: {obligation}\n\n\
-    Automatic domain inference could not establish this condition.\n\n\
-    Supply a certified evaluation domain with\n  dcp (domain := ...)"
 
 private def exposeMembership? (proof type : Expr) : MetaM (Option Expr) := do
   unless type.isAppOf ``Membership.mem do return none
@@ -111,13 +105,13 @@ def vectorBound? (type : Expr) : MetaM (Option Expr) := do
   let reversed := type.isAppOfArity ``GE.ge 4
   unless reversed || type.isAppOfArity ``LE.le 4 do return none
   let args := type.getAppArgs
-  let .forallE _ index target _ ← whnf args[0]! | return none
-  unless (← whnf index).isAppOfArity ``Fin 1 && !target.hasLooseBVars &&
-      (← isDefEq target q(ℝ)) do return none
-  let expected ← withLocalDeclD `i index fun i => do
-    let left : Q(ℝ) := mkApp args[if reversed then 3 else 2]! i
-    let right : Q(ℝ) := mkApp args[if reversed then 2 else 3]! i
-    mkForallFVars #[i] (RealOrder.le left right)
+  unless (← whnf args[0]!).isForall do return none
+  let some expected ← forallTelescopeReducing args[0]! fun indices target => do
+    unless ← isDefEq target q(ℝ) do return none
+    let left : Q(ℝ) := mkAppN args[if reversed then 3 else 2]! indices
+    let right : Q(ℝ) := mkAppN args[if reversed then 2 else 3]! indices
+    return some (← mkForallFVars indices (RealOrder.le left right))
+    | return none
   return if ← isDefEq type expected then some expected else none
 
 /-- Split conjunctions once, retaining the actual proof and support binders.
@@ -187,6 +181,13 @@ def ScopedTemplate.openFact (template : ScopedTemplate) : MetaM ScopedFact := do
   let (pending, _, _) ← lambdaMetaTelescope template.proof (some template.arity)
   return { proof := template.proof.beta pending, pending }
 
+-- A coordinate i : s already carries the proof of i.val ∈ s.
+private def supportProof? (premise : Expr) : MetaM (Option Expr) := do
+  if let .proj ``Subtype 0 i ← Expr.reduceStructure premise.appArg! (reduceSubtypes := true) then
+    let proof := mkProj ``Subtype 1 i
+    if ← withReducible (isDefEq (← inferType proof) premise) then return some proof
+  proveFinsetMembership? premise
+
 /-- Match only a complete support proposition. An unassigned coordinate without
 a corresponding membership is never guessed from the local context. -/
 partial def specialize (fact : ScopedFact) (memberships : Array Expr) (i : Nat := 0) :
@@ -201,7 +202,7 @@ partial def specialize (fact : ScopedFact) (memberships : Array Expr) (i : Nat :
   let premise ← withReducible <| whnfHeadPred premise fun t => pure (!support t)
   unless support premise do return #[]
   if !premise.hasMVar then
-    if let some proof ← proveFinsetMembership? premise then
+    if let some proof ← supportProof? premise then
       arg.mvarId!.assign proof
       return ← specialize fact memberships (i + 1)
   let mut result := #[]
@@ -238,6 +239,16 @@ private def matchSupport (fact : ScopedFact) (indices args : Array Expr) : MetaM
     pending := pending.push h
   return { fact with pending }
 
+-- Only inspect the value arguments of recognized predicates. The entire
+-- proposition must still match after assigning any observed coordinates.
+private def directOperands (type : Expr) : Array Expr := Id.run do
+  if type.isApp && (isMatrixPredicate type || type.getAppFn.isProj) then return #[type.appArg!]
+  if type.isAppOfArity ``Ne 3 then return comparisonEndpoints type
+  let some eq := (if type.isAppOfArity ``Not 1 then some type.appArg!
+    else if type.isForall && type.bindingBody!.isConstOf ``False then some type.bindingDomain!
+    else none) | return #[]
+  return if eq.isAppOfArity ``Eq 3 then comparisonEndpoints eq else #[]
+
 /-- Exact matching includes quantified matrix predicates and nonzero premises. -/
 def Facts.direct? (index : Facts) (goal : Expr) : SearchM (Option Expr) := do
   if let some proof := index.exact[goal]? then return some proof
@@ -248,21 +259,21 @@ def Facts.direct? (index : Facts) (goal : Expr) : SearchM (Option Expr) := do
     let result ← controlAt MetaM fun run => withoutModifyingMCtx <| run do
       let fact ← template.openFact
       let type ← inferType fact.proof
-      let fact ← if template.arity > 0 && (isMatrixPredicate goal || goal.getAppFn.isProj) &&
-          type.isApp && goal.isApp then do
-          let pattern ← Expr.reduceStructure type.appArg!
-          let target ← Expr.reduceStructure goal.appArg!
-          matchSupport fact (familyView pattern).2 (familyView target).2
-        else pure fact
+      let mut matched := fact
+      if template.arity > 0 then
+        for pattern in directOperands type, target in directOperands goal do
+          let pattern ← Expr.reduceStructure pattern
+          let target ← Expr.reduceStructure target
+          matched ← matchSupport matched (familyView pattern).2 (familyView target).2
       -- Certified preimages and matrix aliases can contain projections
       -- through a standard affine or linear map.
       let mode := if isMatrixPredicate goal then TransparencyMode.default else .reducible
       unless ← withTransparency mode (isDefEq type goal) do return none
       -- The conclusion must determine every index. A support premise
       -- discharges membership, but cannot select an unrelated coordinate.
-      for arg in fact.pending do
+      for arg in matched.pending do
         if (← instantiateMVars arg).isMVar && !(← isProp (← inferType arg)) then return none
-      return (← specialize fact index.memberships)[0]?
+      return (← specialize matched index.memberships)[0]?
     if result.isSome then return result
   return none
 
@@ -315,6 +326,7 @@ def Facts.withRanges (index : Facts) (point domain h : Expr) (ranges : Array Ran
   for entry in hypotheses ++ ranges do
     unless ← spend do break
     index ← lambdaBoundedTelescope entry.proof entry.arity fun args proof => do
+      if entry.independent then return ← index.add proof args
       let type ← Expr.reduceStructure (← inferType proof)
       unless type.isAppOfArity ``Set.MapsTo 5 && (← isDefEq type.getAppArgs[3]! domain) do
         return index

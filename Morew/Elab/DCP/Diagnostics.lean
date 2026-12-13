@@ -116,6 +116,12 @@ meta def describeCondition (condition : Expr) : MetaM MessageData := do
         context := context ++ m!"\n  {decl.type}"
   return m!"{condition}{context}"
 
+/-- Tell the user which condition needs an independent domain certificate. -/
+def missingDomainEvidence (obligation : MessageData) : MessageData :=
+  m!"missing domain evidence: {obligation}\n\n\
+    Automatic domain inference could not establish this condition.\n\n\
+    Supply a certified evaluation domain with\n  dcp (domain := ...)"
+
 end Check
 
 end Morew.Elab.DCP

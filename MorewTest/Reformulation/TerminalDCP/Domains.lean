@@ -296,15 +296,32 @@ variable (n : ℕ) (s : Finset (Fin n))
 
 abbrev secondVector : ((Fin n → ℝ) × (Fin n → ℝ)) →ᵃ[ℝ] (Fin n → ℝ) := AffineMap.snd
 
+section
+variable (ι : Type) [Fintype ι]
+
 def rootUtility :=
+  problem (x y : ι → Fin n → ℝ)
+    maximize ∑ i, ∑ j, Real.sqrt (y i j)
+    subject to
+      bound : ∀ i j, Real.exp (x i j) ≤ y i j
+
+reformulation certifiedRootUtility : (rootUtility n ι) := by
+  dcp (domain := CertifiedDomain.affinePreimage
+    (AffineMap.snd : ((ι → Fin n → ℝ) × (ι → Fin n → ℝ)) →ᵃ[ℝ] (ι → Fin n → ℝ))
+    (Set.Ici 0) (convex_Ici _) (fun p h i j => ((Real.exp_pos (p.1 i j)).trans_le (h i j)).le))
+
+end
+
+def logUtility :=
   problem (x y : Fin n → ℝ)
-    maximize ∑ i, Real.sqrt (y i)
+    maximize ∑ i, Real.log (y i)
     subject to
       bound : ∀ i, Real.exp (x i) ≤ y i
 
-reformulation certifiedRootUtility : (rootUtility n) := by
-  dcp (domain := CertifiedDomain.affinePreimage (secondVector n) (Set.Ici 0) (convex_Ici _)
-    (fun p h i => ((Real.exp_pos (p.1 i)).trans_le (h i)).le))
+reformulation certifiedLogUtility : (logUtility n) := by
+  dcp (domain := CertifiedDomain.affinePreimage (secondVector n)
+    (Set.pi Set.univ (fun _ => Set.Ioi 0)) (convex_pi (fun _ _ => convex_Ioi _))
+    (fun p h i _ => (Real.exp_pos (p.1 i)).trans_le (h i)))
 
 def supportedUtility :=
   problem (x y : Fin n → ℝ)
@@ -374,6 +391,27 @@ include hd in
 reformulation manualRestrictedCost : (scalarCost f d) := by
   dcp (domain := CertifiedDomain.inter .univ d) using
     ⟨costDomain d.domain, d.domain_convex, .atom (restrictedAtom _ f hd)⟩
+
+end
+
+section
+variable (n : ℕ) (f : ℝ → ℝ) (s : Fin n → Set ℝ)
+  (hf : ∀ i, ConvexOn ℝ (s i) f) (h : ∀ i, ∀ x : ℝ, 0 ≤ x → x ∈ s i)
+
+def indexedCost :=
+  problem (y : Fin n → ℝ)
+    minimize ∑ i, restrictedValue (s i) f (y i)
+    subject to
+      bound : 0 ≤ y
+
+include hf in
+reformulation certifiedIndexedCost : (indexedCost n f s) := by
+  dcp (domain := CertifiedDomain.all (fun i : Fin n =>
+    CertifiedDomain.affinePreimage (AffineMap.proj i) (s i) (hf i).1
+      (fun _ hp => h i _ (hp i))))
+
+example : (certifiedIndexedCost.dcpForm n f s hf h).data.toProblem = indexedCost n f s :=
+  (certifiedIndexedCost.dcpForm n f s hf h).represents
 
 end
 

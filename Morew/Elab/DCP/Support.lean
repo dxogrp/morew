@@ -60,7 +60,7 @@ meta def mapsTo (ctx : Context) (goal argument : Expr)
     let condition ← Evidence.Search.reduceMembership predicate
     let obligation ← describeCondition condition
     let reason := match failure with
-      | .unavailable => Evidence.Search.missingDomainEvidence obligation
+      | .unavailable => missingDomainEvidence obligation
       | failure => m!"{ctx.session.evidenceFailure failure} while proving {obligation}"
     reject argument (.tagged domainEvidenceTag reason)
 
