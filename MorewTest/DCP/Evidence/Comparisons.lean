@@ -45,6 +45,8 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 
 -- A subtype carries its support. A bare index still needs a membership.
 run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (s : Finset ℕ) (g : ℕ → ↥s) (x : ℕ → ℝ)
+    (_ : ∀ i, 0 < x (g i).val) (j : ℕ) => 0 ≤ x (g j).val))
   checkEvidence (← `(fun (s : Finset ℕ) (i : s) (x : s → ℝ)
     (_ : ∀ j : s, 1 ≤ x j) => 0 < x i))
   checkEvidence (← `(fun (s : Finset ℕ) (i : s) (x : ℕ → ℝ)

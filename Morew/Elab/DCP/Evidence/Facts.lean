@@ -223,7 +223,8 @@ private def matchSupport (fact : ScopedFact) (indices args : Array Expr) : MetaM
   for x in indices, y in args do
     unless x.hasMVar do continue
     let .proj ``Subtype 0 i ← Expr.reduceStructure x (reduceSubtypes := true) | continue
-    unless i.isMVar && fact.pending.contains i && !(← i.mvarId!.isAssigned) do continue
+    unless i.isMVar && fact.pending.contains i do continue
+    if ← i.mvarId!.isAssigned then continue
     let subtype ← withReducible (whnf (← inferType i))
     if let .proj ``Subtype 0 j ← Expr.reduceStructure y (reduceSubtypes := true) then
       if ← withReducible (isDefEq subtype (← inferType j)) then continue
@@ -328,8 +329,8 @@ def Facts.withRanges (index : Facts) (point domain h : Expr) (ranges : Array Ran
     index ← lambdaBoundedTelescope entry.proof entry.arity fun args proof => do
       if entry.independent then return ← index.add proof args
       let type ← Expr.reduceStructure (← inferType proof)
-      unless type.isAppOfArity ``Set.MapsTo 5 && (← isDefEq type.getAppArgs[3]! domain) do
-        return index
+      unless type.isAppOfArity ``Set.MapsTo 5 do return index
+      unless ← isDefEq type.getAppArgs[3]! domain do return index
       index.add (mkApp2 proof point h) args
   return index
 
