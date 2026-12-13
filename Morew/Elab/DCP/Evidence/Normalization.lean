@@ -74,11 +74,12 @@ private def reduceFiniteIndex (term : Expr) : MetaM TransformStep := do
   let size := if size.isRawNatLit then size else args[0]!
   return .done (mkApp3 (mkConst ``Fin.mk) size value args[2]!)
 
-/-- Key a comparison term by the dimension and value of its explicit finite
-indices. The key is used for discovery, while the actual terms retain their proofs. -/
+/-- Ignore proof arguments in explicit finite indices and standard numeral
+instances. Keep dimensions, values and cast instances in the discovery key. -/
 def comparisonTermKey (term : Expr) : Expr :=
-  term.replace fun index =>
-    if index.isAppOfArity ``Fin.mk 3 then some index.appFn! else none
+  term.replace fun e =>
+    if e.isAppOfArity ``Fin.mk 3 || e.isAppOfArity ``instOfNatAtLeastTwo 4 then some e.appFn!
+    else none
 
 /-- Inspect the head and operands of a comparison or elementary arithmetic
 application without entering its types or instances. -/
@@ -218,6 +219,7 @@ private def normalizeCoordinates [Monad m] [MonadLiftT MetaM m] [MonadControlT M
     if term.isApp || term.isProj || term.isFVar then
       -- Leave named problem fields opaque during comparison indexing.
       let reduced ← Expr.reduceStructure term (preserveLets := true) (unfoldProblems := false)
+        (reduceSubtypes := true)
       if reduced != term then return .visit reduced
     if operands then return .done (← realScalarProduct term)
     return .done term

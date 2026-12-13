@@ -23,11 +23,13 @@ def isMatrixPredicate (type : Expr) : Bool :=
 The sign remains a premise of the same scoped proof. -/
 private def positiveMargin? (matrix premise : Expr) (fact : ScopedFact) :
     SearchM (Option (ScopedFact × Option Expr)) := do
-  let bound ← Expr.reduceStructure premise.appArg!
+  let bound ← withReducible <| whnfHeadPred (← Expr.reduceStructure premise.appArg!) fun e =>
+    pure (!e.isAppOf ``HSub.hSub)
   unless bound.isAppOfArity ``HSub.hSub 6 do return none
   unless ← isDefEq bound.getAppArgs[4]! matrix do return none
   let some dimension ← Expr.squareRealMatrixDimension? (← inferType matrix) | return none
-  let lower ← Expr.reduceStructure bound.appArg!
+  let lower ← withReducible <| whnfHeadPred (← Expr.reduceStructure bound.appArg!) fun e =>
+    pure (!e.isAppOf ``OfNat.ofNat && !e.isAppOf ``HSMul.hSMul)
   let unitMargin := q(fun (n : ℕ) (P : Matrix (Fin n) (Fin n) ℝ) => P - 1)
   let expectedBound := unitMargin.beta #[dimension, matrix]
   unless ← canonical bound expectedBound 2 do return none

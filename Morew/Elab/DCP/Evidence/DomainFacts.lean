@@ -18,19 +18,42 @@ open Lean Lean.Meta Qq Comparison
 private def key (point term : Expr) : Expr :=
   (linkKey term).abstract #[point]
 
+-- Membership can get stuck on the predicate projection of an opaque set.
+-- Expose the set itself so aliases of that set have the same key.
+private def predicateKey (point type : Expr) : MetaM Expr := do
+  if let .proj ``Set 0 set := type.getAppFn then
+    let pred := mkProj ``Set 0 (← whnf set)
+    let value ← Expr.reduceStructure type.appArg!
+    return (mkApp pred value).abstract #[point]
+  return type.abstract #[point]
+
 -- Record all the terms of a joint predicate at the same projection. Keep open
 -- families as templates, to be specialized by the usual scoped proof search.
-private partial def collect (point type : Expr) (parameters : Array Expr := #[])
-    (whole : Bool := true) : MetaM (DomainGuard × Bool) := do
+private partial def collect (point type : Expr) (position : Nat)
+    (parameters : Array Expr := #[]) (path : Array Nat := #[]) :
+    StateT DomainFacts MetaM (DomainGuard × Bool) := do
   let type ← reduceMembership type
+  if parameters.isEmpty then
+    let predicate ← predicateKey point type
+    modify fun index => { index with positions := index.positions.insert predicate (position, path) }
+  else if let .proj ``Set 0 set := type.getAppFn then
+    -- A quantified membership can only discharge an obligation on the same set.
+    unless parameters.any (fun i => set.containsFVar i.fvarId!) do
+      let target := (← whnf set).abstract #[point]
+      modify fun index =>
+        let existing := index.bySet[target]?.getD #[]
+        if existing.back? == some position then index
+        else { index with bySet := index.bySet.insert target (existing.push position) }
+    return ({}, false)
   if isMatrixPredicate type then return ({}, true)
   if type.isAppOfArity ``And 2 then
-    let (a, ma) ← collect point type.appFn!.appArg! parameters false
-    let (b, mb) ← collect point type.appArg! parameters false
+    let (a, ma) ← collect point type.appFn!.appArg! position parameters (path.push 0)
+    let (b, mb) ← collect point type.appArg! position parameters (path.push 1)
     return ({ terms := a.terms ++ b.terms, families := a.families ++ b.families }, ma || mb)
+  let type := (← vectorBound? type).getD type
   if let .forallE name domain body info := type then
     return ← withLocalDecl name info domain fun i =>
-      collect point (body.instantiate1 i) (parameters.push i) false
+      collect point (body.instantiate1 i) position (parameters.push i) path
   let some comparison ← realComparison? type | return ({}, false)
   let comparison ← normalizeComparisonOperands comparison (pure true : MetaM Bool)
   let mut terms := #[]
@@ -44,26 +67,26 @@ private partial def collect (point type : Expr) (parameters : Array Expr := #[])
       terms := terms.push (key point term)
   return ({
     terms, families
-    comparison? := if whole then some (comparison.abstract #[point]) else none }, false)
+    comparison? := if parameters.isEmpty && path.isEmpty then
+      some (comparison.abstract #[point]) else none }, false)
 
 /-- Extend the current index by one intersection, retaining only abstracted terms. -/
 def admit (index : DomainFacts) (domain right : Expr) : MetaM DomainFacts := do
   let position := index.guards.size
   withLocalDeclD `point domain.getAppArgs[0]! fun point => do
-    let (row, matrix) ← collect point (← mkAppM ``Set.Mem #[right, point])
+    let membership ← mkAppM ``Set.Mem #[right, point]
+    let ((row, matrix), index) ← (collect point membership position).run index
     let mut positions := index.positions
-    if right.isAppOfArity ``Set.ofPred 2 then
-      positions := positions.insert right.appArg! position
     if let some body := row.comparison? then
       let comparison := body.instantiate1 point
-      positions := positions.insert (← mkLambdaFVars #[point] (comparisonTermKey comparison)) position
+      positions := positions.insert ((comparisonTermKey comparison).abstract #[point]) (position, #[])
     let mut occurrences := index.occurrences
     for term in row.terms do
       occurrences := occurrences.insert term ((occurrences[term]?.getD #[]).push position)
     let mut families := index.families
     for head in row.families do
       families := families.insert head ((families[head]?.getD #[]).push position)
-    return {
+    return { index with
       domain, guards := index.guards.push row, positions, occurrences, families
       matrices := if matrix then index.matrices.push position else index.matrices }
 
@@ -75,28 +98,23 @@ private def project (index : DomainFacts) (h : Expr) (position : Nat) : Expr := 
 
 /-- Prove exact MapsTo obligations without opening a general proof search. -/
 def projection? (index : DomainFacts) (source target : Expr) : MetaM (Option Expr) := do
-  let interval := #[``Set.Ioi, ``Set.Iio, ``Set.Ici, ``Set.Iic].any target.isAppOf
-  unless interval || target.isAppOf ``Set.ofPred || target.isAppOf ``setOf do return none
   let domain := index.domain
   -- Set.MapsTo and Set.inter use Set.Mem even under a local Membership instance.
   withLocalDeclD `point domain.getAppArgs[0]! fun point => do
     let value := (mkApp source point).headBeta
-    let goal ← if interval then do
-        let goal ← reduceMembership (← mkAppM ``Set.Mem #[target, value])
-        pure ((← realComparison? goal).getD goal)
-      else
-        pure (mkApp target.appArg! value).headBeta
-    let predicate ← mkLambdaFVars #[point] goal
+    let goal ← reduceMembership (← mkAppM ``Set.Mem #[target, value])
+    let predicate ← predicateKey point goal
     let position? ← match index.positions[predicate]? with
       | some position => pure (some position)
       | none => do
         let some comparison ← realComparison? goal | pure none
         let comparison ← normalizeComparisonOperands comparison (pure true : MetaM Bool)
-        let predicate ← mkLambdaFVars #[point] (comparisonTermKey comparison)
+        let predicate := (comparisonTermKey comparison).abstract #[point]
         pure index.positions[predicate]?
-    let some position := position? | return none
+    let some (position, path) := position? | return none
     withLocalDeclD `h (← mkAppM ``Set.Mem #[domain, point]) fun h => do
-      return some (← mkLambdaFVars #[point, h] (index.project h position))
+      let proof := path.foldl (fun p i => mkProj ``And i p) (index.project h position)
+      return some (← mkLambdaFVars #[point, h] proof)
 
 -- A single comparison can be used without opening the whole membership again.
 -- Its type was normalized definitionally when the guard was admitted.
@@ -172,6 +190,8 @@ def select (goal : Expr) : SearchM (Array Expr) := do
     for _ in [:guards.guards.size] do base := mkProj ``And 0 base
     selected := selected.push base
   let positions ← if isMatrixPredicate goal then pure guards.matrices
+    else if let .proj ``Set 0 set := goal.getAppFn then
+      pure (guards.bySet[(← whnf set).abstract #[point]]?.getD #[])
     else if let some cmp ← realComparison? goal then guards.connected ctx.index.links point cmp
     else pure #[]
   for position in positions do

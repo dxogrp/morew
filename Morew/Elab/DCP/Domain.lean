@@ -72,22 +72,23 @@ private def manualInclusion (session : AnalysisContext) (input : Expr) (domain :
   if ← isDefEq target (← mkAppOptM ``Set.univ #[some input]) then
     return .ok (← mkAppM ``Set.subset_univ #[domain.domain])
   let identity ← withLocalDeclD `x input fun x => mkLambdaFVars #[x] x
+  if let some subset ← session.guardProjection? domain.domain identity target then
+    return .ok subset
   let goal ← mkAppM ``Set.MapsTo #[identity, domain.domain, target]
   session.proveWithReason domain goal
 
--- Project the final intersections in reverse, sharing the common prefix of
--- each subset proof. The first entry in domains is the independent base.
-private def manualSubsets (domains : Array Expr) (manuals : Array Manual) : MetaM (Array Expr) := do
-  let mut subset ← mkAppM ``Set.Subset.refl #[domains.back!]
-  let mut subsets := #[]
-  for i in [:manuals.size] do
-    let index := manuals.size - i - 1
-    let args := #[none, some domains[index]!, some manuals[index]!.domain.domain]
-    let right ← mkAppOptM ``Set.inter_subset_right args
-    subsets := subsets.push (← mkAppM ``Set.Subset.trans #[subset, right])
-    let left ← mkAppOptM ``Set.inter_subset_left args
-    subset ← mkAppM ``Set.Subset.trans #[subset, left]
-  return subsets.reverse
+private def inclusionError (session : AnalysisContext) (input : Expr) (manual : Manual)
+    (failure : Evidence.Failure) : MetaM MessageData := do
+  let obligation := m!"{manual.label}: could not prove original feasibility implies membership in " ++
+    m!"the supplied domain {manual.domain.domain}"
+  match failure with
+  | .unavailable =>
+    withLocalDeclD `point input fun point => do
+      let goal ← mkAppM ``Set.Mem #[manual.domain.domain, point]
+      let condition ← Evidence.Search.reduceMembership goal
+      let hint := Evidence.Search.missingDomainEvidence m!"{condition}\n  {point} : {input}"
+      addMessageContext m!"{obligation}\n{hint}"
+  | failure => addMessageContext m!"{obligation}\nDCP analysis {session.evidenceFailure failure}."
 
 /-- Collect affine guards on the whole space, check all manual inclusions
 against one common base, then certify the remaining rows on the fixed domain. -/
@@ -111,10 +112,6 @@ def infer (session : AnalysisContext) (input feasible : Expr)
   let onSubset := fun (domain : DomainContext) predicate proof => do
     let subset ← mkAppM ``Set.subset_univ #[domain.domain]
     return mkAppN restrict #[domain.domain, predicate, proof, subset, domain.convexity]
-  let intersectConvex := fun (a b : DomainContext) =>
-    mkAppOptM ``Convex.inter
-      (convexArgs ++ #[some a.domain, some b.domain, some a.convexity, some b.convexity])
-
   -- Defer non-affine guards. No objective or nonlinear expression is checked
   -- while deciding which facts may enter the evaluation domain.
   let mut primitive := #[]
@@ -128,7 +125,8 @@ def infer (session : AnalysisContext) (input feasible : Expr)
   let mut included ← mkAppM ``Set.subset_univ #[feasibleSet]
   if let some (supplied, membership) := supplied? then
     (current, included) ← intersect session feasibleSet current included supplied.domain
-      (← intersectConvex current supplied) membership
+      (← mkAppOptM ``Convex.inter (convexArgs ++ #[some current.domain, some supplied.domain,
+        some current.convexity, some supplied.convexity])) membership
   for guard in guards, proof? in primitive do
     let some proof := proof? | continue
     let target ← mkAppM ``Set.ofPred #[guard.predicate]
@@ -136,34 +134,24 @@ def infer (session : AnalysisContext) (input feasible : Expr)
     let convex ← mkAppM ``Morew.DCP.ConstraintDerivation.sound #[restricted]
     (current, included) ← intersect session feasibleSet current included target convex guard.included
 
-  -- Check every manual domain before adjoining any of them.
-  let mut memberships := #[]
+  -- Restrict every manual derivation to the same independently proved domain.
+  -- Intersecting it again with a superset would only enlarge the proof.
+  let mut cache : ExprMap Expr := {}
+  let mut subsets := #[]
   for manual in manuals do
-    -- An explicit inclusion also works for an opaque domain with no recognizable guards.
-    if let some (supplied, membership) := supplied? then
-      if ← isDefEq supplied.domain manual.domain.domain then
-        memberships := memberships.push membership
-        continue
-    match ← manualInclusion session input current manual.domain.domain with
-    | .ok subset =>
-      let membership ← mkAppOptM ``Set.Subset.trans #[none, some feasibleSet, some current.domain,
-        some manual.domain.domain, some included, some subset]
-      memberships := memberships.push membership
+    let target := manual.domain.domain
+    if let some subset := cache[target]? then
+      subsets := subsets.push subset
+      continue
+    match ← manualInclusion session input current target with
+    | .ok proof =>
+      let subset := mkExpectedPropHint proof (← mkAppM ``Set.Subset #[current.domain, target])
+      cache := cache.insert target subset
+      subsets := subsets.push subset
     | .error failure =>
-      let obligation := m!"could not prove original feasibility implies membership in " ++
-        m!"the supplied domain {manual.domain.domain}"
-      let reason := match failure with
-        | .unavailable => obligation
-        | failure => m!"{obligation}\nDCP analysis {session.evidenceFailure failure}."
       return .error {
         expression := manual.source
-        reason := ← addMessageContext m!"{manual.label}: {reason}" }
-  let mut domains := #[current.domain]
-  for manual in manuals, membership in memberships do
-    (current, included) ← intersect session feasibleSet current included manual.domain.domain
-      (← intersectConvex current manual.domain) membership
-    domains := domains.push current.domain
-  let subsets ← manualSubsets domains manuals
+        reason := ← inclusionError session input manual failure }
 
   let mut checked := #[]
   for guard in guards, proof? in primitive do

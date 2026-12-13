@@ -56,6 +56,18 @@ run_elab do
   check source strict .concave
   check source weak .concave false
 
+-- Appending an indexed guard must retain the original evaluation domain.
+open Qq in
+run_elab do
+  let ctx ← AnalysisContext.create
+  let domain ← ctx.intersectDomain q(Set.Ioi (0 : ℝ)) q(Set.Iic (2 : ℝ))
+  let dc : DomainContext := {
+    domain
+    convexity := q((convex_Ioi (𝕜 := ℝ) (0 : ℝ)).inter (convex_Iic (2 : ℝ))) }
+  let .ok proof ← ctx.derive q(fun x : ℝ => Real.log x) dc .concave
+    | throwError "the indexed analysis lost the lower bound"
+  checkWithKernel proof
+
 section
 open Morew Morew.DCP
 

@@ -217,7 +217,7 @@ private partial def certify (session : AnalysisContext) (prepared : PreparedDoma
   if let some expanded ← interval? point body then
     return ← certify session prepared affineOnly point expanded
   if let some convexity := matrixDomain? body then
-    let matrix := body.appArg!
+    let matrix ← Evidence.Comparison.normalizeComparisonOperand body.appArg! session.spend
     let some n ← Expr.squareRealMatrixDimension? (← inferType matrix)
       | reject body "expected a real square matrix indexed by Fin"
     let convex ← mkAppOptM convexity #[some n]

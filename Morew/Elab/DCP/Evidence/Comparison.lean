@@ -151,15 +151,32 @@ private def needsArithmeticNormalization (term : Expr) : Bool := Id.run do
       pending := operands.toList ++ pending
   return false
 
+-- Numeral and scalar-action rewrites can introduce definitionally equal
+-- instances through class projections. Restore ordinary real syntax for keys.
 private def arithmeticMethods : Simp.Methods where
   pre := fun term => do
     if isNumeralCast term then
-      if let .done result ← Mathlib.Meta.NormNum.tryNormNum (e := term) then return .done result
+      if let .done result ← Mathlib.Meta.NormNum.tryNormNum (e := term) then
+        if result.expr != term then return .visit result
       return .done { expr := term }
+    if term.isAppOfArity ``OfNat.ofNat 3 && term.getAppArgs[0]!.isConstOf ``Real then
+      if let some n := term.getAppArgs[1]!.rawNatLit? then
+        let literal ← withLCtx (← getLCtx) #[] (mkNumeral q(ℝ) n)
+        if ← withReducibleAndInstances (isDefEq term literal) then return .done { expr := literal }
     if (arithmeticApplication? term).isSome then return .continue
     return .done { expr := term }
   post := fun term => do
     if term.isAppOfArity ``HSMul.hSMul 6 then return ← Simp.postDefault #[] term
+    if term.isAppOfArity ``Neg.neg 3 then
+      let a : Q(ℝ) := term.appArg!
+      if (← withReducibleAndInstances (Expr.operationPrefixMismatch? term q(-$a) 1)).isNone then
+        return .done { expr := q(-$a) }
+    if term.isAppOfArity ``HMul.hMul 6 || term.isAppOfArity ``HDiv.hDiv 6 then
+      let a : Q(ℝ) := term.appFn!.appArg!
+      let b : Q(ℝ) := term.appArg!
+      let value := if term.isAppOf ``HMul.hMul then q($a * $b) else q($a / $b)
+      if (← withReducibleAndInstances (Expr.operationPrefixMismatch? term value 2)).isNone then
+        return .done { expr := value }
     return .done { expr := term }
 
 /-- Normalize standard scalar actions and closed numeral casts for arithmetic,

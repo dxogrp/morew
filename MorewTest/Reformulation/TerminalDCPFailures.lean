@@ -380,12 +380,12 @@ assert_dcp_atomic%
 reformulation wrongObjective : minimum := by
   dcp using (⟨Set.univ, convex_univ, .atom Atoms.abs⟩ : CertifiedMin (fun x : ℝ => |x|))
 
-#guard_error_fragments ["objective", "supplied domain"] in
+#guard_error_fragments ["objective", "supplied domain", "0 < point", "dcp (domain := ...)"] in
 assert_dcp_atomic%
 reformulation unprovedDomain : minimum := by
   dcp using narrow
 
-#guard_error_fragments ["constraint `bound`", "supplied domain"] in
+#guard_error_fragments ["constraint `bound`", "supplied domain", "0 < point", "dcp (domain := ...)"] in
 assert_dcp_atomic%
 reformulation unprovedConstraintDomain : minimum := by
   dcp at bound using narrowLower
