@@ -85,6 +85,14 @@ partial def pointComponents (point : Expr) : Nat → MetaM (Array Expr)
       let last ← mkAppM ``Prod.snd #[point]
       return (← pointComponents first (n + 1)).push last
 
+/-- Select the objective of an explicit constructor without unfolding its body.
+Comparing the projection to the function can otherwise enumerate a large sum. -/
+def PresentationState.objectiveFunction (state : PresentationState) : Expr :=
+  if state.objective.isAppOfArity ``Morew.Problem.objective 3 &&
+      state.objective.appArg!.headBeta.isAppOfArity ``Morew.Problem.mk 4 then
+    state.objective.appArg!.headBeta.getAppArgs[2]!
+  else state.objective
+
 /-- Build the canonical problem with `True`, a single predicate, or right-associated conjunction. -/
 def PresentationState.canonicalProblem (state : PresentationState) : MetaM Expr := do
   ensureIsType state.domainType "presentation decision domain"
@@ -106,7 +114,7 @@ def PresentationState.canonicalProblem (state : PresentationState) : MetaM Expr 
   let feasible ← mkFeasibleFunction state.domainType (state.constraints.map (·.predicate))
   -- Retain the declared `OrderDual` value type for maximization.
   mkAppOptM ``Morew.Problem.mk
-    #[some state.domainType, some state.valueType, some state.objective, some feasible]
+    #[some state.domainType, some state.valueType, some state.objectiveFunction, some feasible]
 
 /-- Collect the names used by a typed problem description. -/
 def PresentationState.nameInventory (state : PresentationState) : NameInventory :=

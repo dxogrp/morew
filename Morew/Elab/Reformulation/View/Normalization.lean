@@ -298,7 +298,7 @@ def checkedPointwiseNormalization (sourceName : Name)
       simp only [$[$simpLemmas],*] <;> rfl)
   let objectiveEquality ← elabTerm proofSyntax (some objectiveType)
   synthesizeSyntheticMVarsNoPostponing
-  let objectiveEquality ← instantiateMVars objectiveEquality
+  let objectiveEquality := mkExpectedPropHint (← instantiateMVars objectiveEquality) objectiveType
   let feasibleIff ← elabTerm proofSyntax (some feasibleType)
   synthesizeSyntheticMVarsNoPostponing
   let feasibleIff ← instantiateMVars feasibleIff
