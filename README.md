@@ -26,7 +26,8 @@ Then run `lake update`.
 
 ## Quickstart
 
-Reformulate nonnegative least squares as a second-order cone program:
+Use disciplined convex programming (DCP) to verify convexity of a nonnegative
+least-squares problem, then reformulate it as a second-order cone program.
 
 ```lean
 module
@@ -36,7 +37,8 @@ import Morew
 open Morew
 open scoped Matrix
 
-noncomputable def nonnegLS (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ) :=
+noncomputable def nonnegLS
+    (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ) :=
   problem (x : Fin n → ℝ)
     minimize Fn.norm2 (A *ᵥ x - b)
     subject to
@@ -44,19 +46,25 @@ noncomputable def nonnegLS (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ) 
 
 variable (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ)
 
-reformulation conicNonnegLS : (nonnegLS A b) := by
+reformulation dcpNonnegLS : (nonnegLS A b) := by
+  dcp
+
+reformulation conicNonnegLS : (dcpNonnegLS A b) := by
   epigraph t as residualBound
   conic at residualBound
   rename residualBound_conic_1 to residualCone
   conic
 
+example : IsDCP (dcpNonnegLS A b) := dcpNonnegLS.isDCP A b
+example : IsConic (conicNonnegLS A b) := conicNonnegLS.isConic A b
+
 noncomputable example : GlobalEquiv (nonnegLS A b) (conicNonnegLS A b) :=
-  conicNonnegLS.equiv A b
+  (dcpNonnegLS.equiv A b).trans (conicNonnegLS.equiv A b)
 
 #printp conicNonnegLS
 ```
 
-`#printp conicNonnegLS` outputs:
+`#printp` displays the resulting cone program.
 
 ```text
 problem (x : Fin n → ℝ) (t : ℝ)

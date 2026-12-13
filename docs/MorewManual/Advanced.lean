@@ -13,17 +13,19 @@ file := "advanced"
 htmlSplit := .never
 %%%
 
-Define custom rules, supply objective certificates, and configure the expansion
-of helper functions.
+Define custom rules and substitutions, supply certificates, and configure
+verification limits.
 
 # Custom rules
 %%%
 tag := "custom-rules"
 %%%
 
-A custom rule proves $`P(x)\iff\exists u,\ Q(x,u)`, with source constraint
-$`P`, replacement $`Q`, and auxiliary values $`u`. Define it with `def`
-using one of these representations:
+## Conic and NLP representations
+
+A conic or NLP rule proves $`P(x)\iff\exists u,\ Q(x,u)`, with source constraint
+$`P`, replacement $`Q`, and auxiliary values $`u`. Use `def` to define a
+[representation](api/Morew/Rewrite/Basic.html) for the source condition.
 
 :::table +header
 *
@@ -43,16 +45,13 @@ using one of these representations:
   * $`P(x)`
 :::
 
-## Required fields
+Set `Auxiliary` to the type of $`u` and `target` to the replacement condition.
+Prove the equivalence in `source_iff_exists`. If no auxiliary variable is
+needed, use `Unit` for `Auxiliary`. For $`P(x)\iff Q(x)`, `ConstraintRepr.ofIff`
+constructs the representation directly.
 
-Supply `Auxiliary`, the type of auxiliary values; `target`, the replacement
-condition; and `source_iff_exists`, a proof of this equivalence. Use `Unit`
-when the replacement needs no auxiliary variable.
-
-For equivalent conditions $`P(x)\iff Q(x)`, `ConstraintRepr.ofIff`
-constructs a representation directly.
-
-## Registration and selection
+Express an input domain with a subtype, such as `{x : ℝ // 0 < x}`.
+The remaining constraints supply the domain proof required to apply the rule.
 
 Register a definition with `@[morew_conic]`, `@[morew_nlp]`, or both.
 The corresponding commands select registered rules, infer their parameters
@@ -62,12 +61,25 @@ The `qconic` command uses the same constraint rules as `conic`.
 Use `conic at label using rule` or `nlp at label using rule` to select a rule
 explicitly. The rule may be unregistered.
 
-## Domain assumptions
+## DCP atoms
+%%%
+tag := "dcp-atoms"
+%%%
 
-Express an input domain with a subtype, such as `{x : ℝ // 0 < x}`.
-The remaining constraints supply the domain proof required to apply the rule.
+A [`DCP.Atom domain curvature f`](api/Morew/DCP/Atom.html#Morew.DCP.Atom) certifies the `curvature` of `f` on `domain`.
+Supply the proof in `sound` and register the atom with `@[morew_dcp]`.
 
-The [representation API](api/Morew/Rewrite/Basic.html) lists the definitions.
+The arguments must lie in the atom's domain. For a convex atom $`f`, the
+composition $`f\circ g` is convex if $`g` is affine, if $`g` is convex and
+$`f` is nondecreasing, or if $`g` is concave and $`f` is nonincreasing.
+For a concave atom, interchange convex and concave. For several arguments,
+apply the rule to each coordinate.
+See [disciplined convex programming](https://www.cvxpy.org/tutorial/dcp/index.html)
+for more explanation.
+
+The optional field `monotonicity` records scalar or coordinatewise monotonicity.
+The optional field `ranges` records proved output bounds that can establish
+domain conditions in subsequent compositions.
 
 # Custom substitutions
 %%%
@@ -89,14 +101,19 @@ parameterization explicitly. The clause `using proof` instead supplies a
 certificate from a parameterization, decompositions of the source and target
 decision spaces into retained and selected coordinates, and a range-coverage proof.
 
-# Objective certificates
+# Manual certificates
+%%%
+tag := "manual-certificates"
+%%%
+
+## Affine and quadratic objectives
 %%%
 tag := "objective-certificates"
 %%%
 
-An objective certificate gives an exact affine or quadratic representation
-of the current objective $`f`. Define it with `def` and supply it when
-automatic recognition cannot establish this representation:
+For `conic` and `qconic`, an objective certificate gives an exact affine or
+quadratic representation of the current objective $`f`. Supply it when
+automatic recognition cannot establish this representation.
 
 :::table +header
 *
@@ -126,6 +143,47 @@ parts are allowed.
 
 The [affine API](api/Morew/Affine.html) and
 [quadratic API](api/Morew/QuadConic/Objective.html) list the definitions.
+
+## DCP certificates
+%%%
+tag := "dcp-certificates"
+%%%
+
+Supply a DCP certificate when automatic verification cannot establish a domain
+condition, the required curvature of the objective, or convexity of a constraint
+set. Let `p` be the current problem, `f` its objective, and `P` the predicate
+of the constraint named `label`.
+
+:::table +header
+*
+  * Clause and direction
+  * Certificate type
+*
+  * `(domain := cert)`
+  * `DCP.CertifiedDomain p.feasible`
+*
+  * `using cert`, minimization
+  * `DCP.CertifiedMin f`
+*
+  * `using cert`, maximization
+  * `DCP.CertifiedMax f`
+*
+  * `at label using cert`
+  * `DCP.CertifiedConstraint P`
+:::
+
+Each certificate specifies a `domain` and a proof `domain_convex` of its convexity.
+
+For a domain certificate, supply `feasible_mem_domain`, a proof that every
+feasible point belongs to the domain. The checker intersects this domain with
+the inferred domain to obtain the common evaluation domain. Note that this manual
+certificate adds no constraints to the problem. See the {ref "Morew--Examples--Advanced--Manual-certificates--A-certified-evaluation-domain"}[logarithm example].
+
+For objective and constraint certificates, supply `derivation`, a
+`DCP.Derivation` or `DCP.ConstraintDerivation`, respectively. The domain of
+each certificate must contain the common evaluation domain.
+
+The [DCP API](api/Morew/DCP/Basic.html) lists the certificate definitions.
 
 # Options
 %%%
@@ -161,3 +219,6 @@ reformulation to change the affine expansion depth. Use
 `morew.smooth.maxExpansionDepth` for smoothness certification.
 The other options have the same scope. Setting any limit to zero disables
 helper expansion while retaining direct recognition of supported expressions.
+
+`morew.dcp.maxWork` limits the total work for expression analysis, rule
+selection, and domain proofs in one `dcp` command. The default is `16384`.
