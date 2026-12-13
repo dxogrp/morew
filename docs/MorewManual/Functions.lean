@@ -14,9 +14,11 @@ file := "functions"
 htmlSplit := .never
 %%%
 
-These tables give the mathematical properties of the supported functions on
-the stated domains. All inputs are real, and parameters are fixed. Convexity is
-joint in the arguments; monotonicity is coordinatewise unless specified otherwise.
+The `dcp` command recognizes the expressions marked convex, concave, or affine
+under the stated domain and parameter assumptions. All inputs are real, and
+parameters are fixed. Convexity is joint in the arguments. Monotonicity is
+coordinatewise unless specified otherwise. For nonlinear arguments, `dcp`
+also requires an applicable [composition rule](api/Morew/DCP/Composition.html).
 
 We use the following symbols for convexity and monotonicity.
 
@@ -135,7 +137,10 @@ positive real numbers, respectively.
   * {functionSymbol notMonotone}[]
 :::
 
-`Fn.entr x` is defined as `Real.negMulLog x`; both forms are supported.
+`dcp` also recognizes `Real.negMulLog x`, `-x * Real.log x`, and `-(x * Real.log x)`
+for entropy, `Real.log (1 + Real.exp x)` for softplus, `x * Real.log (x / y)`
+for relative entropy, and `x * Real.log (x / y) - x + y` for KL divergence.
+
 Entropy and relative entropy have value zero at $`x=0`. KL divergence has value
 $`y` at $`x=0` and value zero at $`x=y`; its denominator remains positive.
 
@@ -215,7 +220,7 @@ also accept empty vectors, with value zero on their stated domains.
 *
   * `‖WithLp.toLp p x‖`
   * $`(\sum_i |x_i|^p)^{1/p}`
-  * $`x\in\mathbf{R}^n`, $`1<p<\infty`
+  * $`x\in\mathbf{R}^n`, $`1\leq p<\infty`
   * {functionSymbol convex}[]
   * {functionSymbol increasing}[] in $`|x_i|`
 *
@@ -274,8 +279,10 @@ also accept empty vectors, with value zero on their stated domains.
   * {functionSymbol decreasing}[]
 :::
 
-The native norm of `Fin n → ℝ` is the infinity norm. `EuclideanSpace` uses
-the Euclidean norm, with squared norm `‖x‖ ^ 2`.
+The native norm of `Fin n → ℝ` is the infinity norm. Write the sum of squares
+as `x ⬝ᵥ x` or `Fn.norm2 x ^ 2` on `Fin n → ℝ`, or as `‖x‖ ^ 2` on
+`EuclideanSpace`. Each form can also serve as the numerator in
+the quadratic-over-linear function.
 
 For `WithLp.toLp p` with `p : ℝ≥0∞`, the finite formula uses `p.toReal`.
 The exponents `1`, `2`, and `∞` give the three named norms.
@@ -284,12 +291,16 @@ For finite extrema, `s` is a `Finset` and `hs : s.Nonempty`.
 For `Fn.sumLargest`, $`x_{[1]}\geq\cdots\geq x_{[n]}` are the sorted coordinates.
 The value is zero for $`k=0` and the full sum for $`k\geq n`.
 Its linear epigraph representation requires $`k\leq n`.
+`Fn.cvar β x` is affine for $`\beta=0` or $`n=1`.
+`Fn.logSumExp x` may also be written `Real.log (∑ i, Real.exp (x i))`.
 
 # Matrix functions
 
 The sets $`\mathbf{S}^n`, $`\mathbf{S}_+^n`, and $`\mathbf{S}_{++}^n` contain
 the symmetric, positive semidefinite, and positive definite $`n\times n`
 matrices, respectively. The order $`A\preceq B` means $`B-A\in\mathbf{S}_+^n`.
+The `dcp` command requires matrix arguments to be affine in the optimization
+variables. In `Fn.matFrac x P`, both `x` and `P` may vary affinely.
 
 :::table (tag := "functions-matrix") +header
 *
@@ -301,13 +312,13 @@ matrices, respectively. The order $`A\preceq B` means $`B-A\in\mathbf{S}_+^n`.
 *
   * [`Fn.lambdaMax A`](api/Morew/Fn/Matrix.html#Morew.Fn.lambdaMax)
   * $`\lambda_{\max}(A)`
-  * $`A\in\mathbf{S}^n`
+  * $`A\in\mathbf{S}^n`, $`n>0`
   * {functionSymbol convex}[]
   * {functionSymbol increasing}[] under $`\preceq`
 *
   * [`Fn.lambdaMin A`](api/Morew/Fn/Matrix.html#Morew.Fn.lambdaMin)
   * $`\lambda_{\min}(A)`
-  * $`A\in\mathbf{S}^n`
+  * $`A\in\mathbf{S}^n`, $`n>0`
   * {functionSymbol concave}[]
   * {functionSymbol increasing}[] under $`\preceq`
 *
@@ -337,16 +348,17 @@ matrices, respectively. The order $`A\preceq B` means $`B-A\in\mathbf{S}_+^n`.
 *
   * [`Fn.logDet P`](api/Morew/Fn/Matrix.html#Morew.Fn.logDet)
   * $`\log\det P`
-  * $`P\in\mathbf{S}_{++}^n`
+  * $`P\in\mathbf{S}_{++}^n`, $`n>0`
   * {functionSymbol concave}[]
   * {functionSymbol increasing}[] under $`\preceq`
 :::
 
 For the spectral norm, use `open scoped Matrix.Norms.L2Operator`.
 The numbers $`\sigma_i(A)` are the singular values of $`A`.
-`Fn.matFrac x P` and `Fn.logDet P` may also be written
-`x ⬝ᵥ (P⁻¹ *ᵥ x)` and `Real.log P.det`, respectively.
+`Fn.quadForm x Q`, `Fn.matFrac x P`, and `Fn.logDet P` may also be written
+`x ⬝ᵥ (Q *ᵥ x)`, `x ⬝ᵥ (P⁻¹ *ᵥ x)`, and `Real.log P.det`, respectively.
 `Fn.quadForm x Q` is defined for every real square `Q` and is zero on empty vectors.
+For fixed $`Q\preceq0`, `dcp` certifies concavity using `(-Q).PosSemidef`.
 
 The [matrix constraints](api/Morew/Conic/PSD.html) `P.IsSymm`, `P.PosSemidef`,
 and `P.PosDef` express membership in the convex sets $`\mathbf{S}^n`,

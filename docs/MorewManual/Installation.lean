@@ -58,6 +58,12 @@ For basic modeling commands:
 import Morew.Reformulation.Basic
 ```
 
+The module for `dcp` includes basic modeling commands and the default atoms.
+
+```imports
+import Morew.Reformulation.DCP
+```
+
 For `conic`, `qconic`, and `conic at`, including basic modeling commands and
 default rules:
 
@@ -71,8 +77,7 @@ For NLP commands and default rules, including basic modeling commands:
 import Morew.Reformulation.NLP
 ```
 
-Import both command modules to use conic and NLP reformulations,
-or import `Morew.Reformulation` for all reformulation commands.
+Combine these imports as needed or import `Morew.Reformulation` for all commands.
 
 For predefined atomic functions:
 
@@ -85,6 +90,7 @@ For mathematical definitions and proofs:
 ```imports
 import Morew.Core
 import Morew.Transform
+import Morew.DCP
 import Morew.Conic
 import Morew.QuadConic
 import Morew.NLP
@@ -92,5 +98,5 @@ import Morew.NLP
 
 These cover problems and equivalence, transformations, and target forms.
 
-Register custom rules for automatic selection with `@[morew_conic]` or
-`@[morew_nlp]`; see {ref "custom-rules"}[Custom rules].
+Register {ref "dcp-atoms"}[DCP atoms] with `@[morew_dcp]` and
+{ref "custom-rules"}[custom representations] with `@[morew_conic]` or `@[morew_nlp]`.

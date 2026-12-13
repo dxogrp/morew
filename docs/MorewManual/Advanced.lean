@@ -21,7 +21,7 @@ of helper functions.
 tag := "custom-rules"
 %%%
 
-A custom rule proves $`P(x)\iff\exists u,\ Q(x,u)`, with source constraint
+A conic or NLP rule proves $`P(x)\iff\exists u,\ Q(x,u)`, with source constraint
 $`P`, replacement $`Q`, and auxiliary values $`u`. Define it with `def`
 using one of these representations:
 
@@ -69,6 +69,20 @@ The remaining constraints supply the domain proof required to apply the rule.
 
 The [representation API](api/Morew/Rewrite/Basic.html) lists the definitions.
 
+## DCP atoms
+%%%
+tag := "dcp-atoms"
+%%%
+
+Register a [`DCP.Atom domain curvature f`](api/Morew/DCP/Atom.html) with
+`@[morew_dcp]` to make it available to the
+[expression checker](api/Morew/Elab/DCP/Check.html). The field `sound` proves
+the curvature of `f` on `domain`. Optional `monotonicity` and `ranges` supply
+proofs of scalar or coordinatewise monotonicity and bounds on the output.
+
+The {ref "Morew--Examples--Advanced--Custom-rules--A-custom-DCP-atom"}[exponential example]
+uses convex, nondecreasing composition to certify $`e^{x^2}`.
+
 # Custom substitutions
 %%%
 tag := "custom-substitutions"
@@ -94,9 +108,9 @@ decision spaces into retained and selected coordinates, and a range-coverage pro
 tag := "objective-certificates"
 %%%
 
-An objective certificate gives an exact affine or quadratic representation
-of the current objective $`f`. Define it with `def` and supply it when
-automatic recognition cannot establish this representation:
+For `conic` and `qconic`, an objective certificate gives an exact affine or
+quadratic representation of the current objective $`f`. Supply it when
+automatic recognition cannot establish this representation.
 
 :::table +header
 *
@@ -126,6 +140,28 @@ parts are allowed.
 
 The [affine API](api/Morew/Affine.html) and
 [quadratic API](api/Morew/QuadConic/Objective.html) list the definitions.
+
+## DCP certificates
+%%%
+tag := "dcp-certificates"
+%%%
+
+{ref "dcp"}[`dcp`] checks the objective and all constraints on a common convex
+domain containing every feasible point. It uses parameter assumptions and
+existing constraints such as affine bounds and positive definiteness of an
+affine matrix. It adds no constraints.
+
+If a domain condition remains unproved, supply a `DCP.CertifiedDomain p.feasible`
+with `dcp (domain := cert)`. The checker intersects this domain with the inferred
+one. In the {ref "Morew--Examples--Advanced--Objective-certificates--A-certified-evaluation-domain"}[logarithm example],
+the checker cannot infer $`y>0` from the nonlinear constraint $`e^x\leq y`.
+The certificate proves it using $`0<e^x\leq y`.
+
+Use `DCP.CertifiedMin` or `DCP.CertifiedMax` for the objective and
+`DCP.CertifiedConstraint` for a named constraint. Each
+{ref "Morew--Examples--Advanced--Objective-certificates--DCP-certificates"}[certificate]
+supplies a convex domain and a `DCP.Derivation` or `DCP.ConstraintDerivation`.
+Its domain must contain the common evaluation domain.
 
 # Options
 %%%
@@ -161,3 +197,6 @@ reformulation to change the affine expansion depth. Use
 `morew.smooth.maxExpansionDepth` for smoothness certification.
 The other options have the same scope. Setting any limit to zero disables
 helper expansion while retaining direct recognition of supported expressions.
+
+`morew.dcp.maxWork` limits the total work for expression analysis, rule
+selection, and domain proofs in one `dcp` command. The default is `16384`.

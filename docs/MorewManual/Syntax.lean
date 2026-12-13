@@ -151,6 +151,34 @@ Without either clause, Morew selects a registered rule automatically.
   * Add a condition and prove that every feasible point has a representative satisfying it with an objective at least as good.
 :::
 
+## Disciplined convex programming
+%%%
+tag := "dcp"
+%%%
+
+`dcp` verifies that the feasible set is convex and that the objective is
+convex for minimization or concave for maximization. For $`f(x)\leq g(x)`,
+it checks that $`f` is convex and $`g` is concave. For equality, it checks that
+both sides are affine. A convex problem can fall outside the composition
+rules for the {ref "functions"}[atomic functions].
+
+Use `dcp` alone for automatic verification. The following clauses are optional.
+
+```
+reformulation q : p := by
+  dcp (domain := domainCert) using objectiveCert
+    at bound using boundCert
+```
+
+`domain` supplies an evaluation domain for the whole problem. `using` supplies
+an objective certificate. Each indented `at` clause certifies the complete
+constraint under its current label, including any conjunction or finite family.
+Each label may occur once. See {ref "dcp-certificates"}[DCP certificates].
+
+`dcp` ends the script and preserves the variables, objective, and constraints.
+To obtain a solver representation, start a new reformulation from `q`, as in
+the {ref "quick-start"}[Quick start].
+
 ## Conic, quadratic conic, and smooth NLP forms
 
 `conic at label` and `nlp at label` replace one constraint by an equivalent
@@ -211,19 +239,26 @@ tag := "certificates"
   * `q.equiv`
   * The global equivalence between the source and `q`.
 *
+  * `q.dcpForm`
+  * A `DCP.Form q` with derivations for the objective and constraints.
+*
   * `q.conicForm`, `q.quadConicForm`, or `q.nlpForm`
   * A conic, quadratic conic, or smooth NLP representation of `q`, with its proof.
 *
-  * `q.conicForm.represents`, `q.quadConicForm.represents`, or `q.nlpForm.represents`
+  * `q.dcpForm.represents`, `q.conicForm.represents`, `q.quadConicForm.represents`, or `q.nlpForm.represents`
   * Equality of the represented problem with `q`, including its objective and feasibility conditions.
 *
-  * `q.isConic`, `q.isQuadConic`, or `q.isSmoothNLP`
+  * `q.isDCP`, `q.isConic`, `q.isQuadConic`, or `q.isSmoothNLP`
   * A proof that the problem has the corresponding form.
 :::
 
 For problem families, apply the generated declaration to the parameters first,
 as in `(q.conicForm A b).represents`.
 The target data also records whether the objective is minimized or maximized.
+
+For `h := q.dcpForm`, `h.feasibleSetConvex` proves convexity of the feasible set.
+When `h.data.sense` is `.minimize`, `h.obj_convexOn_feasible rfl` proves convexity
+of the objective on that set. For `.maximize`, use `h.obj_concaveOn_feasible rfl`.
 
 ## Global equivalence
 
