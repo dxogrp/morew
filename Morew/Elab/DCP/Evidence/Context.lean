@@ -55,6 +55,8 @@ structure Operands where
   terms : Array Expr := #[]
   /-- Heads of terms depending on quantified indices. -/
   families : Array Expr := #[]
+  /-- All varying terms use the same tuple of coordinates. -/
+  sameIndices : Bool := false
   deriving Inhabited
 
 /-- Shared selection of local proofs and projections from the evaluation domain. -/

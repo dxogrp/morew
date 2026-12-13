@@ -22,6 +22,16 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     (_ : ∀ j, g j ≤ 1) (_ : ∀ j, g j ≤ 2) (_ : ∀ j, g j ≤ 3) (_ : ∀ j, g j ≤ 4)
     (_ : ∀ j, x j ≤ y j) (_ : ∀ j, y j ≤ 1) => x i < 2)) (maxSteps := 80)
 
+-- Quantified comparisons can refer to a projection or permutation of the
+-- observed tuple, and use both the subtype index and its value.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (i j : Fin 3) (f : Fin 3 → ℝ) (g : Fin 3 → Fin 3 → ℝ)
+    (_ : ∀ k l, f k ≤ g k l) (_ : 1 ≤ f i) => 0 < g i j))
+  checkEvidence (← `(fun (i j : Fin 3) (f g : Fin 3 → Fin 3 → ℝ)
+    (_ : ∀ k l, f l k ≤ g k l) (_ : 1 ≤ f j i) => 0 < g i j))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : s) (f : ℕ → ℝ) (g : s → ℝ)
+    (_ : ∀ k : s, f k ≤ g k) (_ : 1 ≤ f i) => 0 < g i))
+
 -- Linear evidence accepts both orientations of canonical real order.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => fun (_ : x ≥ 1) => 0 < x))

@@ -93,14 +93,19 @@ def comparisonOperands (comparison : Expr) (parameters : Array Expr)
     (key : Expr → Expr) : MetaM Operands := do
   let mut terms := #[]
   let mut families := #[]
+  let mut indices? := none
+  let mut sameIndices := true
   for term in ← connectedTerms comparison do
     if parameters.any (fun i => term.containsFVar i.fvarId!) then
-      let head := (familyView term).1
+      let (head, indices) := familyView term
+      if let some previous := indices? then
+        if previous != indices then sameIndices := false
+      else indices? := some indices
       unless parameters.any (fun i => head.containsFVar i.fvarId!) do
         families := families.push (key head)
     else
       terms := terms.push (key term)
-  return { terms, families }
+  return { terms, families, sameIndices }
 
 /-- Record every comparison before looking up any of its neighbors. -/
 def OperandIndex.push (index : OperandIndex α) (row : Operands) (value : α) : OperandIndex α := Id.run do
@@ -108,6 +113,11 @@ def OperandIndex.push (index : OperandIndex α) (row : Operands) (value : α) : 
   let mut occurrences := index.occurrences
   for term in row.terms do
     occurrences := occurrences.insert term ((occurrences[term]?.getD #[]).push position)
+    -- A quantified comparison may permute or project indices. Keep each
+    -- observed application available when its family becomes relevant.
+    if term.isApp then
+      let head := term.getAppFn
+      occurrences := occurrences.insert head ((occurrences[head]?.getD #[]).push position)
   let mut families := index.families
   for head in row.families do
     families := families.insert head ((families[head]?.getD #[]).push position)
@@ -140,7 +150,11 @@ def OperandIndex.connected [Inhabited α] (index : OperandIndex α) (roots : Arr
       visited := visited.insert position
       selected := selected.push position
       let row := index.rows[position]!.1
-      pending := pending ++ row.terms ++ row.families
+      pending := pending ++ row.terms
+      -- A pointwise comparison such as x i ≤ y i only needs that tuple.
+      -- A reordered family or a fixed endpoint can require other observed indices.
+      unless term.isApp && row.sameIndices && row.terms.isEmpty do
+        pending := pending ++ row.families
   return selected.qsort (· < ·)
 
 /-- A pointwise vector bound supplies exactly its coordinate comparisons.
@@ -236,12 +250,6 @@ def ScopedTemplate.openFact (template : ScopedTemplate) : MetaM ScopedFact := do
   for arg in args do
     let type ← withReducible (whnf (← inferType arg))
     if type.isAppOfArity ``Subtype 2 then
-      -- An index used at its original subtype should match as a whole.
-      let projected := (← inferType proof).find? fun e =>
-        e == mkProj ``Subtype 0 arg || (e.isAppOfArity ``Subtype.val 3 && e.appArg! == arg)
-      if projected.isNone then
-        pending := pending.push arg
-        continue
       let base := type.getAppArgs[0]!
       let predicate := type.appArg!
       let x ← mkFreshExprMVar base
