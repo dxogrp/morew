@@ -185,6 +185,8 @@ For objective and constraint certificates, supply `derivation`, a
 `DCP.Derivation` or `DCP.ConstraintDerivation`, respectively. The domain of
 each certificate must contain the common evaluation domain.
 
+The [DCP API](api/Morew/DCP/Basic.html) lists the certificate definitions.
+
 # Options
 %%%
 tag := "options"
