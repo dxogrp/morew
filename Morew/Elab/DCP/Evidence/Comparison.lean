@@ -159,17 +159,7 @@ private def arithmeticMethods : Simp.Methods where
     return .done { expr := term }
   post := fun term => do
     if term.isAppOfArity ``HSMul.hSMul 6 then return ← Simp.postDefault #[] term
-    if term.isAppOfArity ``Neg.neg 3 then
-      let a : Q(ℝ) := term.appArg!
-      if (← withReducibleAndInstances (Expr.operationPrefixMismatch? term q(-$a) 1)).isNone then
-        return .done { expr := q(-$a) }
-    if term.isAppOfArity ``HMul.hMul 6 || term.isAppOfArity ``HDiv.hDiv 6 then
-      let a : Q(ℝ) := term.appFn!.appArg!
-      let b : Q(ℝ) := term.appArg!
-      let value := if term.isAppOf ``HMul.hMul then q($a * $b) else q($a / $b)
-      if (← withReducibleAndInstances (Expr.operationPrefixMismatch? term value 2)).isNone then
-        return .done { expr := value }
-    return .done { expr := term }
+    return .done { expr := ← normalizeRealOperation term }
 
 /-- Normalize standard scalar actions and closed numeral casts for arithmetic,
 transporting the comparison proofs with the resulting equalities. -/

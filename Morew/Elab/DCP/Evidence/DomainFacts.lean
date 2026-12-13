@@ -56,6 +56,9 @@ private partial def collect (point type : Expr) (position : Nat)
       collect point (body.instantiate1 i) position (parameters.push i) path
   let some comparison ← realComparison? type | return ({}, false)
   let comparison ← normalizeComparisonOperands comparison (pure true : MetaM Bool)
+  if parameters.isEmpty then
+    let predicate := (comparisonTermKey comparison).abstract #[point]
+    modify fun index => { index with positions := index.positions.insert predicate (position, path) }
   let mut terms := #[]
   let mut families := #[]
   for term in ← connectedTerms comparison do
@@ -76,10 +79,6 @@ def admit (index : DomainFacts) (domain right : Expr) : MetaM DomainFacts := do
   withLocalDeclD `point domain.getAppArgs[0]! fun point => do
     let membership ← mkAppM ``Set.Mem #[right, point]
     let ((row, matrix), index) ← (collect point membership position).run index
-    let mut positions := index.positions
-    if let some body := row.comparison? then
-      let comparison := body.instantiate1 point
-      positions := positions.insert ((comparisonTermKey comparison).abstract #[point]) (position, #[])
     let mut occurrences := index.occurrences
     for term in row.terms do
       occurrences := occurrences.insert term ((occurrences[term]?.getD #[]).push position)
@@ -87,7 +86,7 @@ def admit (index : DomainFacts) (domain right : Expr) : MetaM DomainFacts := do
     for head in row.families do
       families := families.insert head ((families[head]?.getD #[]).push position)
     return { index with
-      domain, guards := index.guards.push row, positions, occurrences, families
+      domain, guards := index.guards.push row, occurrences, families
       matrices := if matrix then index.matrices.push position else index.matrices }
 
 private def project (index : DomainFacts) (h : Expr) (position : Nat) : Expr := Id.run do
@@ -96,6 +95,19 @@ private def project (index : DomainFacts) (h : Expr) (position : Nat) : Expr := 
     proof := mkProj ``And 0 proof
   return mkProj ``And 1 proof
 
+-- Project the same predicate whether it is the entire target or a conjunct
+-- reached by recursively splitting a membership obligation.
+private def exact? (index : DomainFacts) (point goal h : Expr) : MetaM (Option Expr) := do
+  let predicate ← predicateKey point goal
+  let position? ← match index.positions[predicate]? with
+    | some position => pure (some position)
+    | none => do
+      let some comparison ← realComparison? goal | pure none
+      let comparison ← normalizeComparisonOperands comparison (pure true : MetaM Bool)
+      pure index.positions[(comparisonTermKey comparison).abstract #[point]]?
+  let some (position, path) := position? | return none
+  return some (path.foldl (fun p i => mkProj ``And i p) (index.project h position))
+
 /-- Prove exact MapsTo obligations without opening a general proof search. -/
 def projection? (index : DomainFacts) (source target : Expr) : MetaM (Option Expr) := do
   let domain := index.domain
@@ -103,17 +115,8 @@ def projection? (index : DomainFacts) (source target : Expr) : MetaM (Option Exp
   withLocalDeclD `point domain.getAppArgs[0]! fun point => do
     let value := (mkApp source point).headBeta
     let goal ← reduceMembership (← mkAppM ``Set.Mem #[target, value])
-    let predicate ← predicateKey point goal
-    let position? ← match index.positions[predicate]? with
-      | some position => pure (some position)
-      | none => do
-        let some comparison ← realComparison? goal | pure none
-        let comparison ← normalizeComparisonOperands comparison (pure true : MetaM Bool)
-        let predicate := (comparisonTermKey comparison).abstract #[point]
-        pure index.positions[predicate]?
-    let some (position, path) := position? | return none
     withLocalDeclD `h (← mkAppM ``Set.Mem #[domain, point]) fun h => do
-      let proof := path.foldl (fun p i => mkProj ``And i p) (index.project h position)
+      let some proof ← index.exact? point goal h | return none
       return some (← mkLambdaFVars #[point, h] proof)
 
 -- A single comparison can be used without opening the whole membership again.
@@ -191,6 +194,7 @@ def select (goal : Expr) : SearchM (Array Expr) := do
     selected := selected.push base
   let positions ← if isMatrixPredicate goal then pure guards.matrices
     else if let .proj ``Set 0 set := goal.getAppFn then
+      if let some proof ← guards.exact? point goal h then selected := selected.push proof
       pure (guards.bySet[(← whnf set).abstract #[point]]?.getD #[])
     else if let some cmp ← realComparison? goal then guards.connected ctx.index.links point cmp
     else pure #[]
