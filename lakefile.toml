@@ -1,5 +1,5 @@
 name = "morew"
-version = "0.4.0"
+version = "0.5.0"
 description = "Mathematical optimization rewriting system in Lean 4"
 keywords = ["optimization", "convex-optimization", "formal-verification"]
 homepage = "https://dxogrp.github.io/morew/"
