@@ -32,6 +32,16 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun (s : Finset ℕ) (i : s) (f : ℕ → ℝ) (g : s → ℝ)
     (_ : ∀ k : s, f k ≤ g k) (_ : 1 ≤ f i) => 0 < g i))
 
+-- Transfer the observed coordinate in either direction. A different
+-- support needs its own membership proof.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  checkEvidence (← `(fun (s : Finset ℕ) (i : s) (f : ℕ → ℝ) (g : s → ℝ)
+    (_ : ∀ k : s, f k ≤ g k) (_ : ∀ k : s, 1 ≤ f k) => 0 < g i))
+  checkEvidence (← `(fun (s : Finset ℕ) (i : ℕ) (_ : i ∈ s) (f : ℕ → ℝ) (g : s → ℝ)
+    (_ : ∀ k : s, g k ≤ f k) (_ : ∀ k : s, 1 ≤ g k) => 0 < f i))
+  checkEvidence (← `(fun (s t : Finset ℕ) (i : s) (f : ℕ → ℝ) (g : s → ℝ)
+    (_ : ∀ k : s, f k ≤ g k) (_ : ∀ k ∈ t, 1 ≤ f k) => 0 < g i)) false
+
 -- Linear evidence accepts both orientations of canonical real order.
 run_cmd Lean.Elab.Command.liftTermElabM do
   checkEvidence (← `(fun x : ℝ => fun (_ : x ≥ 1) => 0 < x))
