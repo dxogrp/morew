@@ -156,11 +156,8 @@ Without either clause, Morew selects a registered rule automatically.
 tag := "dcp"
 %%%
 
-`dcp` verifies that the feasible set is convex and that the objective is
-convex for minimization or concave for maximization. For $`f(x)\leq g(x)`,
-it checks that $`f` is convex and $`g` is concave. For equality, it checks that
-both sides are affine. A convex problem can fall outside the composition
-rules for atomic functions.
+`dcp` verifies a given problem as a
+[disciplined convex program](https://www.cvxpy.org/tutorial/dcp/index.html).
 
 Use `dcp` alone for automatic verification. The following clauses are optional.
 
@@ -172,11 +169,11 @@ reformulation q : p := by
 
 `domain` supplies an evaluation domain for the whole problem. `using` supplies
 an objective certificate. Each indented `at` clause certifies the complete
-constraint under its current label, including any conjunction or finite family.
-Each label may occur once. See {ref "dcp-certificates"}[DCP certificates].
+constraint under its current label. Each label may occur once.
+See {ref "dcp-certificates"}[DCP certificates].
 
 `dcp` ends the script and preserves the variables, objective, and constraints.
-To obtain a solver representation, start a new reformulation from `q`.
+To further obtain a solver representation, start a new reformulation from `q`.
 
 ## Conic, quadratic conic, and smooth NLP forms
 

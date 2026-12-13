@@ -14,6 +14,8 @@ file := "functions"
 htmlSplit := .never
 %%%
 
+These tables give the mathematical properties of the supported functions on
+the stated domains.
 The `dcp` command recognizes the expressions marked convex, concave, or affine
 under the stated domain and parameter assumptions. All inputs are real, and
 parameters are fixed. Convexity is joint in the arguments. Monotonicity is

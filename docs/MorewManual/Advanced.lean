@@ -66,7 +66,7 @@ explicitly. The rule may be unregistered.
 tag := "dcp-atoms"
 %%%
 
-A [`DCP.Atom domain curvature f`](api/Morew/DCP/Atom.html#Morew.DCP.Atom) certifies the curvature of `f` on `domain`.
+A [`DCP.Atom domain curvature f`](api/Morew/DCP/Atom.html#Morew.DCP.Atom) certifies the `curvature` of `f` on `domain`.
 Supply the proof in `sound` and register the atom with `@[morew_dcp]`.
 
 The arguments must lie in the atom's domain. For a convex atom $`f`, the
@@ -74,14 +74,12 @@ composition $`f\circ g` is convex if $`g` is affine, if $`g` is convex and
 $`f` is nondecreasing, or if $`g` is concave and $`f` is nonincreasing.
 For a concave atom, interchange convex and concave. For several arguments,
 apply the rule to each coordinate.
+See [disciplined convex programming](https://www.cvxpy.org/tutorial/dcp/index.html)
+for more explanation.
 
 The optional field `monotonicity` records scalar or coordinatewise monotonicity.
 The optional field `ranges` records proved output bounds that can establish
 domain conditions in subsequent compositions.
-
-In the {ref "Morew--Examples--Advanced--Custom-rules--A-custom-DCP-atom"}[exponential example],
-$`e^{x^2}` is convex because $`x^2` is convex and the exponential is convex and
-nondecreasing on $`\mathbf{R}`.
 
 # Custom substitutions
 %%%
@@ -178,8 +176,8 @@ Each certificate specifies a `domain` and a proof `domain_convex` of its convexi
 
 For a domain certificate, supply `feasible_mem_domain`, a proof that every
 feasible point belongs to the domain. The checker intersects this domain with
-the inferred domain to obtain the common evaluation domain. It adds no
-constraints. See the {ref "Morew--Examples--Advanced--Objective-certificates--A-certified-evaluation-domain"}[logarithm example].
+the inferred domain to obtain the common evaluation domain. Note that this manual
+certificate adds no constraints to the problem. See the {ref "Morew--Examples--Advanced--Objective-certificates--A-certified-evaluation-domain"}[logarithm example].
 
 For objective and constraint certificates, supply `derivation`, a
 `DCP.Derivation` or `DCP.ConstraintDerivation`, respectively. The domain of
