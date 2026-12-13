@@ -66,7 +66,7 @@ explicitly. The rule may be unregistered.
 tag := "dcp-atoms"
 %%%
 
-A `DCP.Atom domain curvature f` certifies the curvature of `f` on `domain`.
+A [`DCP.Atom domain curvature f`](api/Morew/DCP/Atom.html#Morew.DCP.Atom) certifies the curvature of `f` on `domain`.
 Supply the proof in `sound` and register the atom with `@[morew_dcp]`.
 
 The arguments must lie in the atom's domain. For a convex atom $`f`, the
