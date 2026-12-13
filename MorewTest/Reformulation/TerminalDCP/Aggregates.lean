@@ -17,6 +17,40 @@ open Morew Matrix
 
 noncomputable section
 
+-- A fixed dimension must not force evaluation of the finite sum.
+def largeSelfDot := problem (x : Fin 500 → ℝ) minimize x ⬝ᵥ x
+
+reformulation certifiedLargeSelfDot : largeSelfDot := by dcp
+
+section
+variable (d : DCP.Derivation Set.univ .convex (fun x : Fin 500 → ℝ => x ⬝ᵥ x))
+
+reformulation suppliedLargeSelfDot : largeSelfDot := by
+  dcp using by exact ⟨Set.univ, convex_univ, d⟩
+
+end
+
+-- Reduction of an empty block should leave the outer sum symbolic.
+def sumWithEmptyBlock := problem (x : Fin 500 → ℝ)
+  minimize ∑ i, (x i ^ 2 + ∑ _j : Fin 0, x i)
+
+section
+variable (d : DCP.Derivation Set.univ .convex (fun x : Fin 500 → ℝ => ∑ i, (x i ^ 2 + 0)))
+
+reformulation suppliedSumWithEmptyBlock : sumWithEmptyBlock := by
+  dcp using ⟨Set.univ, convex_univ, d⟩
+
+variable (u : DCP.Derivation Set.univ .convex sumWithEmptyBlock.objective)
+
+reformulation suppliedProjectedSum : sumWithEmptyBlock := by
+  dcp using ⟨Set.univ, convex_univ, u⟩
+
+end
+
+def largeMaxSum := problem (x : Fin 500 → ℝ) maximize ∑ i, -(x i ^ 2)
+
+reformulation certifiedLargeMaxSum : largeMaxSum := by dcp
+
 def residualNorm {m n : ℕ} (A : Matrix (Fin m) (Fin n) ℝ) (b : Fin m → ℝ) :=
   problem (x : Fin n → ℝ)
     minimize ‖WithLp.toLp 2 (A *ᵥ x - b)‖

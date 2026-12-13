@@ -42,10 +42,12 @@ private meta def AnalysisContext.deriveCore (session : AnalysisContext) (source 
       withLocalDeclD `point prepared.input fun point => do
         let summary ← analyze ctx point (mkApp source point) required selection?
         summary.derivation.build
-  let result ← instantiateMVars result
+  -- Let the kernel compare the derivation with its exact source. The meta
+  -- unifier may otherwise enumerate a projected finite sum during reduction.
   let expected ← prepared.derivationType source required
-  unless (← isDefEq (← inferType result) expected) && (← Morew.Elab.Evidence.complete result) do
-    throwError "DCP analysis returned incomplete or mismatched evidence"
+  let result ← mkExpectedTypeHint (← instantiateMVars result) expected
+  unless ← Morew.Elab.Evidence.complete result do
+    throwError "DCP analysis returned incomplete evidence"
   checkWithKernel result
   return result
 

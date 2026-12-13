@@ -107,7 +107,7 @@ meta def manualCertificateTypes (presentation : PresentationState)
   let feasible ← mkFeasibleFunction presentation.domainType (presentation.constraints.map (·.predicate))
   let domain ← certificateType ``Morew.DCP.CertifiedDomain feasible
   let objective ← certificateType (objectiveCertificateKind presentation.sense)
-    presentation.objective
+    presentation.objectiveFunction
   let constraints ← predicates.mapM (certificateType ``Morew.DCP.CertifiedConstraint)
   return (domain, objective, constraints)
 
@@ -116,9 +116,11 @@ private meta def checkCertificate (input source certificate : Expr) (kind : Name
   unless ← Morew.Elab.Evidence.complete certificate do
     throwError "explicit certificate contains unresolved terms or placeholders"
   let expected ← mkAppM kind #[source]
-  unless ← isDefEq (← inferType certificate) expected do
+  try
+    checkWithKernel (← mkExpectedTypeHint certificate expected)
+  catch error =>
+    if error.isInterrupt || error.isMaxHeartbeat || error.isMaxRecDepth then throw error
     throwError "explicit certificate does not match the exact source, objective sense, or decision algebra; expected {expected}"
-  checkWithKernel certificate
   let domain ← mkAppM (kind ++ `domain) #[certificate]
   let convexity ← mkAppM (kind ++ `domain_convex) #[certificate]
   unless ← isDefEq (← inferType domain) (← mkAppM ``Set #[input]) do
@@ -273,10 +275,11 @@ private meta def buildWithAlgebra (presentation : PresentationState)
     | .minimize => ``Morew.ObjectiveSense.minimize
     | .maximize => ``Morew.ObjectiveSense.maximize
   let builder ← mkAppM ``Morew.DCP.Form.ofRows #[canonical, sense, inferred.domain.domain,
-    inferred.domain.convexity, objective, table, feasibleIff]
-  -- All implicit arguments are fixed. Let the kernel check inclusion below,
-  -- avoiding a second traversal of the nested domain by the unifier.
-  let form ← instantiateMVars (mkApp builder inferred.included)
+    inferred.domain.convexity]
+  -- The row count is known. Let the kernel check the remaining arguments
+  -- without unfolding a large objective or traversing the nested domain again.
+  let form ← instantiateMVars (mkAppN builder
+    #[objective, mkNatLit rows.size, table, feasibleIff, inferred.included])
   let expected ← mkAppM ``Morew.DCP.Form #[canonical]
   unless (← isDefEq (← inferType form) expected) && (← Morew.Elab.Evidence.complete form) do
     throwError "DCP form contains incomplete evidence or does not represent the exact original problem"
