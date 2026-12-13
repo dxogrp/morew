@@ -80,7 +80,6 @@ public import Morew.Elab.DCP.Domain
 public import Morew.Elab.DCP.Evidence
 public import Morew.Elab.DCP.Evidence.Bounds
 public import Morew.Elab.DCP.Evidence.Comparison
-public import Morew.Elab.DCP.Evidence.ComparisonIndex
 public import Morew.Elab.DCP.Evidence.Context
 public import Morew.Elab.DCP.Evidence.DomainFacts
 public import Morew.Elab.DCP.Evidence.Facts
