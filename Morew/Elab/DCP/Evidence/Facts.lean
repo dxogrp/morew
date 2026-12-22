@@ -33,7 +33,7 @@ def membershipContext : MetaM Simp.Context := do
   let theorems ← if let some theorems := theorems? then pure theorems
     else do
       let mut theorems : SimpTheorems := {}
-      for name in #[``Set.mem_univ, ``Set.mem_setOf_eq, ``Set.mem_inter_iff,
+      for name in #[``Set.mem_univ, ``Set.mem_ofPred_eq, ``Set.mem_inter_iff,
           ``Set.mem_preimage, ``Set.mem_Ioi, ``Set.mem_Iio, ``Set.mem_Ici, ``Set.mem_Iic,
           ``Set.mem_Icc, ``Set.mem_Ico, ``Set.mem_Ioc, ``Set.mem_Ioo, ``Set.mem_pi, ``Finset.mem_coe,
           ``true_implies] do

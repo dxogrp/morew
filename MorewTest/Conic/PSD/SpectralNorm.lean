@@ -84,7 +84,7 @@ example (a t : ℝ) : |a| ≤ t ↔
 example : 4 < ‖(!![3, 4] : Matrix (Fin 1) (Fin 2) ℝ)‖ := by
   have h := (Matrix.l2_opNorm_mulVec
     (!![3, 4] : Matrix (Fin 1) (Fin 2) ℝ)
-    (WithLp.toLp 2 ![3, 4]))
+    ![3, 4])
   norm_num [EuclideanSpace.norm_eq, Matrix.mulVec, dotProduct,
     Fin.sum_univ_succ] at h
   have h25 : Real.sqrt 25 = 5 := by

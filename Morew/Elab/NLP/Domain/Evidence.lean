@@ -143,7 +143,7 @@ private def attempt? (action : MetaM Expr) : MetaM (Option Expr) := do
 private def simpContext (facts : Array Expr := #[]) : MetaM Simp.Context := do
   let mut theorems : SimpTheorems := {}
   for name in [``Real.exp_pos, ``Real.exp_ne_zero, ``Real.log_exp, ``Real.log_one,
-      ``Finset.notMem_empty, ``Set.mem_setOf_eq, ``Set.mem_univ,
+      ``Finset.notMem_empty, ``Set.mem_ofPred_eq, ``Set.mem_univ,
       ``zero_add, ``add_zero, ``zero_mul, ``mul_zero,
       ``one_mul, ``mul_one, ``neg_zero, ``and_true, ``true_and] do
     theorems ← theorems.addConst name
