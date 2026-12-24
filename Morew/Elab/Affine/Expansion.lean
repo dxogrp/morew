@@ -89,7 +89,7 @@ private def operandStart? (name : Name) (arity : Nat) : Option Nat := do
         `Real.arcsin, `Real.arccos, `Real.arctan, `Real.sinh, `Real.cosh,
         `Real.tanh, `Complex.exp, `Complex.log].contains name) then some 0
     else if name == `Real.rpow then some 0
-    else if ([``Norm.norm, ``NNNorm.nnnorm, ``ENorm.enorm, `Inv.inv,
+    else if ([``Norm.norm, ``NNNorm.nnNorm, ``ENorm.eNorm, `Inv.inv,
         `PosPart.posPart].contains name) then some 2
     else if name == `abs then some 3
     else if ([`Min.min, `Max.max].contains name) then some 2

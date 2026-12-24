@@ -78,7 +78,7 @@ theorem negativeMulRight (a b : ℝ) (ha : 0 < a) (hb : b < 0) : a * b < 0 :=
 theorem nonnegInv (a : ℝ) (h : 0 ≤ a) : 0 ≤ a⁻¹ := inv_nonneg.mpr h
 theorem nonposInv (a : ℝ) (h : a ≤ 0) : a⁻¹ ≤ 0 := inv_nonpos.mpr h
 theorem positiveInv (a : ℝ) (h : 0 < a) : 0 < a⁻¹ := inv_pos.mpr h
-theorem negativeInv (a : ℝ) (h : a < 0) : a⁻¹ < 0 := inv_neg''.mpr h
+theorem negativeInv (a : ℝ) (h : a < 0) : a⁻¹ < 0 := inv_neg_iff.mpr h
 theorem nonnegDiv (a b : ℝ) (ha : 0 ≤ a) (hb : 0 ≤ b) : 0 ≤ a / b :=
   div_nonneg ha hb
 theorem nonnegDivNegative (a b : ℝ) (ha : a ≤ 0) (hb : b ≤ 0) : 0 ≤ a / b :=

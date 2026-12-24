@@ -71,13 +71,13 @@ example (n : Nat) (hn : 0 < n) (a : Fin n → ℝ) (t : ℝ) :
   simp [he, sub_nonneg]
 
 example : Morew.Fn.lambdaMin (Matrix.diagonal ![-3, -2]) = -3 := by
-  norm_num [Morew.Fn.lambdaMin, spectrum_diagonal, Matrix.range_cons_cons_empty, csInf_pair]
+  norm_num [Morew.Fn.lambdaMin, spectrum_diagonal, Matrix.range_cons_cons_empty, sInf_pair]
 
 example : Morew.Fn.lambdaMin (Matrix.diagonal ![-3, 2]) = -3 := by
-  norm_num [Morew.Fn.lambdaMin, spectrum_diagonal, Matrix.range_cons_cons_empty, csInf_pair]
+  norm_num [Morew.Fn.lambdaMin, spectrum_diagonal, Matrix.range_cons_cons_empty, sInf_pair]
 
 example : Morew.Fn.lambdaMin (Matrix.diagonal ![-3, -3]) = -3 := by
-  norm_num [Morew.Fn.lambdaMin, spectrum_diagonal, Matrix.range_cons_cons_empty, csInf_pair]
+  norm_num [Morew.Fn.lambdaMin, spectrum_diagonal, Matrix.range_cons_cons_empty, sInf_pair]
 
 example (n : Nat) (hn : 0 < n) (c : ℝ) :
     Morew.Fn.lambdaMin (c • (1 : Matrix (Fin n) (Fin n) ℝ)) = c := by
