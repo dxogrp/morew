@@ -19,7 +19,7 @@ Add Morew from Reservoir to your `lakefile.toml`.
 [[require]]
 name = "morew"
 scope = "dxogrp"
-rev = "v0.5.0"
+rev = "v0.5.1"
 ```
 
 Then run `lake update`.
